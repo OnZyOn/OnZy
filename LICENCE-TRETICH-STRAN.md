@@ -1,6 +1,6 @@
 # Licence třetích stran
 
-Dovednosti Grilling a Domain Modeling v `Sources/OnZyCore/Skills.swift` jsou česká úprava dovedností `grilling` a `domain-modeling` z https://github.com/mattpocock/skills.
+Dovednosti Grilling a Domain Modeling v `src/grillingText.txt` a `src/domainText.txt` jsou česká úprava dovedností `grilling` a `domain-modeling` z https://github.com/mattpocock/skills.
 
 MIT License
 

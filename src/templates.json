@@ -1,0 +1,62 @@
+{
+  "Psaní": [
+    {
+      "title": "Napsat e-mail",
+      "hint": "Zdvořilý a k věci",
+      "text": "Napiš e-mail pro [komu] o tom, že [co potřebuji sdělit]. Tón zdvořilý a věcný, nejvýš 120 slov.",
+      "icon": "envelope"
+    },
+    {
+      "title": "Zjednodušit text",
+      "hint": "Srozumitelně a kratší",
+      "text": "Přepiš tento text srozumitelněji a kratší, význam zachovej:\n\n[text]",
+      "icon": "text.alignleft"
+    },
+    {
+      "title": "Shrnout",
+      "hint": "Hlavní body a další kroky",
+      "text": "Shrň tento text do pěti bodů a na konec napiš, co z něj pro mě plyne:\n\n[text]",
+      "icon": "list.bullet"
+    }
+  ],
+  "Kód": [
+    {
+      "title": "Napsat skript",
+      "hint": "S ukázkou použití",
+      "text": "Napiš skript v jazyce Python, který [co má dělat]. Přidej ošetření chyb a ukázku použití.",
+      "icon": "terminal"
+    },
+    {
+      "title": "Nový projekt v Rustu",
+      "hint": "Nejdřív přidejte prázdnou složku",
+      "text": "Založ v připojené složce projekt v Rustu: [co má program dělat]. Napiš testy, spusť cargo fmt, clippy a test a popiš, jak program spustit.",
+      "icon": "gearshape.2"
+    },
+    {
+      "title": "Zkontrolovat složku s kódem",
+      "hint": "Nejdřív přidejte složku",
+      "text": "Projdi kód v připojené složce. Najdi chyby a bezpečnostní rizika, seřaď je podle závažnosti a ke každému navrhni opravu.",
+      "icon": "magnifyingglass"
+    },
+    {
+      "title": "Najít chybu",
+      "hint": "Příčina a oprava",
+      "text": "Najdi příčinu této chyby, vysvětli ji a navrhni opravu:\n\n[chybová hláška a kód]",
+      "icon": "ladybug"
+    }
+  ],
+  "Rozhodování": [
+    {
+      "title": "Porovnat možnosti",
+      "hint": "Tabulka a doporučení",
+      "text": "Porovnej [možnost A] a [možnost B] pro [můj účel]. Udělej tabulku výhod, nevýhod a ceny a jednu možnost mi doporuč.",
+      "icon": "scalemass"
+    },
+    {
+      "title": "Naplánovat projekt",
+      "hint": "Kroky, čas, rizika",
+      "text": "Připrav plán projektu: [cíl]. Rozděl ho na kroky s odhadem času, uveď rizika a čím začít.",
+      "icon": "calendar"
+    }
+  ]
+}

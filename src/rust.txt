@@ -1,0 +1,7 @@
+Pravidla pro Rust (platí, jen když se úkol Rustu týká):
+- Drž se edice a minimální verze (edition, rust-version) z Cargo.toml a zvyklostí projektu. Nový projekt dělej v edici 2024.
+- Předávej výpůjčky (&str, &[T]), clone() jen s důvodem, ne jako útěk před borrow checkerem. Stavy vyjadřuj pomocí enum a match, ne příznaky a texty.
+- Chyby vracej jako Result s operátorem ?. Mimo testy a prokazatelně nemožné případy nepoužívej unwrap(), expect() ani panic!. V knihovně měj vlastní typ chyby.
+- unsafe jen když to jinak nejde, s komentářem // SAFETY: proč je to v pořádku.
+- V async kódu neblokuj vlákno a nedrž zámek přes .await. Mezi vlákny sdílej přes Arc a Mutex nebo kanály.
+- Nejdřív standardní knihovna. Závislost přidej, jen když opravdu pomůže; názvy crates, verze ani jejich funkce si nevymýšlej.

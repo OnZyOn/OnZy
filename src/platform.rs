@@ -1,0 +1,283 @@
+//! Native macOS windows and on-device OCR, driven directly by Rust.
+use eframe::egui::*;
+use objc2::AnyThread;
+
+use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
+use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest};
+
+use std::sync::mpsc;
+
+pub fn recognize(path: &std::path::Path) -> onzy::Result<String> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str().ok_or("Neplatná cesta")?));
+    let req = VNRecognizeTextRequest::new();
+    // SAFETY: empty options, input is a user-selected image.
+    let handler = unsafe {
+        VNImageRequestHandler::initWithURL_options(
+            VNImageRequestHandler::alloc(),
+            &url,
+            &NSDictionary::new(),
+        )
+    };
+    handler
+        .performRequests_error(&NSArray::<objc2_vision::VNRequest>::from_slice(&[&req]))
+        .map_err(|e| e.to_string())?;
+    let mut lines = Vec::new();
+    if let Some(results) = req.results() {
+        for obs in results.iter() {
+            if let Some(first) = obs.topCandidates(1).firstObject() {
+                lines.push(first.string().to_string())
+            }
+        }
+    }
+    // SAFETY: the handler and both requests stay on this worker until
+    // Vision finishes. Classification and codes are optional on older systems.
+    unsafe {
+        let categories = objc2_vision::VNClassifyImageRequest::new();
+        let codes = objc2_vision::VNDetectBarcodesRequest::new();
+        if handler
+            .performRequests_error(&NSArray::<objc2_vision::VNRequest>::from_slice(&[
+                &categories,
+                &codes,
+            ]))
+            .is_ok()
+        {
+            if let Some(obs) = codes.results() {
+                for item in obs.iter().take(6) {
+                    if let Some(value) = item.payloadStringValue() {
+                        lines.push(format!("Kód · {value}"))
+                    }
+                }
+            }
+            if let Some(obs) = categories.results() {
+                for item in obs.iter().take(4) {
+                    if item.confidence() > 0.18 {
+                        lines.push(format!("Odhad obrazu · {}", item.identifier()))
+                    }
+                }
+            }
+        }
+    }
+    Ok(lines.join("\n"))
+}
+#[derive(Default)]
+pub struct Tools {
+    pub(crate) connectors: crate::connector_panel::Panel,
+    pub open: bool,
+    query: String,
+    preview: String,
+    pub browser: crate::browser::Browser,
+    pub voice: Option<crate::voice::Voice>,
+    pub note: String,
+    pub text: Option<mpsc::Receiver<String>>,
+}
+impl Tools {
+    pub fn dictate(&mut self) {
+        if self.voice.as_ref().is_some_and(|v| v.online_consent) {
+            return;
+        }
+        self.confirm_dictation()
+    }
+    pub fn confirm_dictation(&mut self) {
+        self.note.clear();
+        if let Some(v) = &mut self.voice {
+            if let Err(e) = v.finish() {
+                self.note = e.to_string();
+                self.voice = None;
+            }
+        } else {
+            match crate::voice::Voice::start() {
+                Ok(v) => self.voice = Some(v),
+                Err(e) => self.note = e.to_string(),
+            }
+        }
+    }
+    pub fn show(&mut self, ctx: &Context, input: &mut String, db: &onzy::store::Store) {
+        if let Some(v) = &mut self.voice {
+            match v.poll(ctx) {
+                Ok(Some(t)) => {
+                    if !input.is_empty() {
+                        input.push(' ')
+                    }
+                    input.push_str(&t);
+                    self.voice = None
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    self.note = e.to_string();
+                    self.voice = None;
+                }
+            }
+        }
+        if let Some(rx) = &self.text
+            && let Ok(text) = rx.try_recv()
+        {
+            self.preview = text;
+            self.open = true;
+            self.text = None;
+        }
+        self.connectors.poll(ctx, &mut self.preview, &mut self.open);
+        let mut open = self.open;
+        Window::new("Web, hlas a konektory").fade_in(false).collapsible(false).default_pos(ctx.content_rect().center()-vec2(285.,225.)).open(&mut open).min_width(420.).default_width(580.).default_height(420.).vscroll(true).show(ctx,|ui|{
+            crate::gui::control_spacing(ui);
+            if self.connectors.confirming(){crate::gui::surface(ui,|ui|self.connectors.ui(ui,db));return;}
+            ui.horizontal(|ui|{
+ ui.selectable_value(&mut self.connectors.show,false,"Mac a web");
+ ui.selectable_value(&mut self.connectors.show,true,"Konektory Claude");
+ });
+            if !self.preview.is_empty(){
+                ui.label("Náhled před vložením");
+                ui.add(TextEdit::multiline(&mut self.preview).desired_rows(5).desired_width(f32::INFINITY));
+                ui.horizontal(|ui|{
+                    if ui.button("Vložit do zadání").clicked(){
+                        if !input.is_empty(){input.push('\n');}
+                        input.push_str(&std::mem::take(&mut self.preview));
+                    }
+                    if ui.button("Zahodit").clicked(){self.preview.clear()}
+                });
+            }
+            if self.connectors.show{crate::gui::surface(ui,|ui|self.connectors.ui(ui,db));return;}
+            crate::gui::surface(ui,|ui|{ui.heading("Načíst z Macu");
+                ui.weak("Vybrané údaje se nejprve zobrazí v náhledu. Pošta načte předměty posledních 20 zpráv, kalendář názvy událostí na týden.");
+                ui.horizontal_wrapped(|ui|{
+                    for kind in ["Aplikace","Obrazovka","Kalendář","Připomínky","Poznámky","Pošta"]{
+                        if ui.add_enabled(self.text.is_none(),Button::new(kind)).clicked(){
+                            let(tx,rx)=mpsc::channel();self.text=Some(rx);let ctx=ctx.clone();
+                            std::thread::spawn(move||{
+                                let _=tx.send(device(kind).unwrap_or_else(|e|e.to_string()));ctx.request_repaint();
+                            });
+                        }
+                    }
+                });
+            });
+            crate::gui::surface(ui,|ui|{ui.heading("Hlas");
+ui.weak("Pokud není dostupný místní přepis, zvuk zpracuje služba Apple.");
+if ui.button("Diktování").clicked(){self.dictate();}
+ });ui.heading("Stack Overflow");
+            ui.horizontal(|ui|{
+                ui.add(TextEdit::singleline(&mut self.query).desired_width((ui.available_width()-145.).max(80.)).hint_text("Dotaz na Stack Overflow"));
+                if ui.button("Vyhledat odkazy").clicked() && !self.query.trim().is_empty(){
+                    let(tx,rx)=mpsc::channel();self.text=Some(rx);
+                    let ctx=ctx.clone();let query=self.query.clone();
+                    std::thread::spawn(move||{
+                        let value=onzy::web::search(&query,&std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|e|e.to_string());
+                        let _=tx.send(value);ctx.request_repaint();
+                    });
+                }
+            });
+            if ui.button("Rozpoznat text na Macu").clicked() && let Some(file)=rfd::FileDialog::new().add_filter("Obrázky",&["png","jpg","jpeg","heic"]).pick_file(){
+                let(tx,rx)=mpsc::channel();self.text=Some(rx);
+                let ctx=ctx.clone();
+                std::thread::spawn(move||{
+                    let value=recognize(&file).unwrap_or_default();
+                    let _=tx.send(value);ctx.request_repaint();
+                });
+            }
+        });
+        if self.connectors.catalog {
+            self.connectors.catalog = false;
+            self.browser.open = true;
+            self.browser.catalog = true;
+            open = false;
+        }
+        if !open {
+            self.connectors.closed();
+        }
+        self.open = open;
+    }
+}
+
+fn device(kind: &str) -> onzy::Result<String> {
+    use std::process::Command;
+    if kind == "Obrazovka" {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("capture.png");
+        let done = Command::new("/usr/sbin/screencapture")
+            .args(["-i", "-x"])
+            .arg(&path)
+            .status()?;
+        if !done.success() || !path.exists() {
+            return Err("Snímek nebyl pořízen.".into());
+        }
+        return recognize(&path);
+    }
+    // Static Apple Events only. User and model input never becomes a script.
+    let command = match kind {
+        "Aplikace" => {
+            r#"tell application "System Events" to get name of every application process whose background only is false"#
+        }
+        "Poznámky" => r#"tell application "Notes" to get name of every note"#,
+        "Připomínky" => {
+            r#"tell application "Reminders" to get name of every reminder whose completed is false"#
+        }
+        "Kalendář" => {
+            r#"tell application "Calendar" to get summary of (every event of every calendar whose start date ≥ (current date) and start date < ((current date) + 7 * days))"#
+        }
+        "Pošta" => {
+            r#"tell application "Mail"
+set n to count messages of inbox
+if n is 0 then return ""
+if n > 20 then set n to 20
+return subject of messages 1 thru n of inbox
+end tell"#
+        }
+        _ => return Err("Neznámý konektor".into()),
+    };
+    let out = Command::new("/usr/bin/osascript")
+        .args(["-e", command])
+        .output()?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned().into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .chars()
+        .take(32000)
+        .collect())
+}
+
+pub fn symbol(name: &str, pixels: u32) -> Option<ColorImage> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
+        None,
+    )?;
+    // Render the SF Symbol at high resolution before filtering to the display's pixel grid.
+    let config =
+        objc2_app_kit::NSImageSymbolConfiguration::configurationWithPointSize_weight(64., 0.12);
+    let image = image.imageWithSymbolConfiguration(&config).unwrap_or(image);
+    let rep = NSBitmapImageRep::imageRepWithData(&*image.TIFFRepresentation()?)?;
+    // SAFETY: AppKit accepts an empty properties dictionary for PNG.
+    let png = unsafe {
+        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())?
+    };
+    let im = image::load_from_memory(&png.to_vec())
+        .ok()?
+        .resize(pixels, pixels, image::imageops::FilterType::Lanczos3)
+        .into_rgba8();
+    Some(ColorImage::new(
+        [im.width() as usize, im.height() as usize],
+        im.pixels()
+            .map(|p| Color32::from_white_alpha(p[3]))
+            .collect(),
+    ))
+}
+
+pub fn pasted_photo() -> onzy::Result<Option<tempfile::NamedTempFile>> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSPasteboard};
+    let Some(image) =
+        NSImage::initWithPasteboard(NSImage::alloc(), &NSPasteboard::generalPasteboard())
+    else {
+        return Ok(None);
+    };
+    let Some(tiff) = image.TIFFRepresentation() else {
+        return Ok(None);
+    };
+    let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("Neplatná fotka")?;
+    // SAFETY: default PNG properties.
+    let png = unsafe {
+        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
+    }
+    .ok_or("Nelze načíst fotku")?;
+    let file = tempfile::Builder::new().suffix(".png").tempfile()?;
+    std::fs::write(file.path(), png.to_vec())?;
+    Ok(Some(file))
+}

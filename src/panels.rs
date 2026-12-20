@@ -1,0 +1,484 @@
+use super::*;
+use eframe::egui::*;
+use setup::Component::{self, *};
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering, mpsc},
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub struct Panels {
+    pub setup: bool,
+    pub generating: bool,
+    install: Option<Component>,
+    pub open: bool,
+    catalog: bool,
+    removing: Option<String>,
+    group: String,
+    pub prompt: String,
+    file: Option<PathBuf>,
+    pub models: Vec<V>,
+    output: String,
+    pub accounts: bool,
+    pub free_catalog: bool,
+    pub profiles: Vec<(&'static str, usize, accounts::Status)>,
+    confirm: Option<(&'static str, usize)>,
+    pub notice: String,
+    rx: Option<mpsc::Receiver<Update>>,
+    stop: Arc<AtomicBool>,
+    last: Option<Instant>,
+}
+enum Update {
+    Inventory(Vec<V>),
+    Profiles(Vec<(&'static str, usize, accounts::Status)>, Vec<V>),
+    Result(String),
+    Message(String),
+}
+enum Action {
+    Install(Component),
+    StartOllama,
+    Inventory,
+    Profiles,
+    Login(&'static str, usize, bool, bool),
+    Download(String),
+    Remove(String, bool),
+    Generate(String, String, Option<PathBuf>),
+}
+impl Panels {
+    pub fn refresh(&mut self, ctx: &Context, db: &Store) {
+        if !self.busy() && std::env::var_os("ONZY_OFFLINE").is_none() {
+            self.start(Action::Profiles, ctx, db)
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.rx.is_some()
+    }
+    pub fn cancel(&self) {
+        self.stop.store(true, Ordering::Relaxed)
+    }
+    pub fn local(&mut self, catalog: bool, ctx: &Context, db: &Store) {
+        self.open = true;
+        self.file = None;
+        self.removing = None;
+        self.catalog = catalog;
+        self.group.clear();
+        if !self.busy() {
+            self.start(Action::Inventory, ctx, db);
+        }
+    }
+    fn start(&mut self, action: Action, ctx: &Context, db: &Store) {
+        self.generating = matches!(action, Action::Generate(..));
+        let status = match &action {
+            Action::Install(_) => "Stahuji a instaluji vybraný nástroj…",
+            Action::StartOllama => "Spouštím Ollamu…",
+            Action::Inventory => "Ověřuji místní modely…",
+            Action::Profiles => "Ověřuji účty a limity…",
+            Action::Login(_, _, true, _) => "Odhlašuji…",
+            Action::Login(..) => "Dokončete přihlášení v prohlížeči.",
+            Action::Remove(..) => "Odinstalovávám model…",
+            Action::Download(_) => "Stahuji a ověřuji soubory…",
+            Action::Generate(..) => "Zpracovávám místně…",
+        };
+        self.notice = status.into();
+        let db = db.clone();
+        let ctx = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.stop = Arc::default();
+        let stop = self.stop.clone();
+        std::thread::spawn(move || {
+            let profiles = || {
+                let mut rows = vec![];
+                for service in ["claude", "chatgpt"] {
+                    for i in 0..accounts::count(service) {
+                        if stop.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        rows.push((
+                            service,
+                            i,
+                            accounts::status(service, i, &stop).unwrap_or_default(),
+                        ));
+                    }
+                }
+                let settings = db.load("settings.json", json!({})).unwrap_or_default();
+                for service in ["gemini", "copilot"] {
+                    if list(&settings["off"]).contains(&json!(service)) {
+                        continue;
+                    }
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if find(if service == "gemini" {
+                        "agy"
+                    } else {
+                        "copilot"
+                    })
+                    .is_some()
+                    {
+                        rows.push((
+                            service,
+                            0,
+                            accounts::free_status(service, &stop).unwrap_or_default(),
+                        ));
+                    }
+                }
+                Update::Profiles(rows, local::inventory(&db))
+            };
+            let answer = (|| -> onzy::Result<Update> {
+                Ok(match action {
+                    Action::Install(c) => {
+                        c.install(&stop)?;
+                        Update::Message(format!("{} · instalace dokončena.", c.title()))
+                    }
+                    Action::StartOllama => {
+                        setup::start_ollama(&stop)?;
+                        Update::Inventory(local::inventory(&db))
+                    }
+                    Action::Inventory => Update::Inventory(local::inventory(&db)),
+                    Action::Remove(source, ollama) => {
+                        local::uninstall(&db, &source, ollama, &stop)?;
+                        Update::Inventory(local::inventory(&db))
+                    }
+                    Action::Download(source) => {
+                        local::download(&db, &source, &stop)?;
+                        Update::Inventory(local::inventory(&db))
+                    }
+                    Action::Generate(group, prompt, file) => Update::Result(local::generate(
+                        &db,
+                        &group,
+                        &prompt,
+                        file.as_deref(),
+                        &stop,
+                    )?),
+                    Action::Login(key, index, out, add) => {
+                        let n = if add { accounts::add(key)? } else { index };
+                        login(key, n, out, &stop)?;
+                        profiles()
+                    }
+                    Action::Profiles => profiles(),
+                })
+            })();
+            let _ = tx.send(answer.unwrap_or_else(|e| Update::Message(e.to_string())));
+            ctx.request_repaint();
+        });
+    }
+    pub fn show(&mut self, ctx: &Context, db: &Store, settings: &V, job: bool) -> bool {
+        let mut done = false;
+        if let Some(rx) = &self.rx {
+            match rx.try_recv() {
+                Ok(update) => {
+                    self.notice.clear();
+                    self.rx = None;
+                    match update {
+                        Update::Inventory(items) => self.models = items,
+                        Update::Profiles(rows, models) => {
+                            self.models = models;
+                            self.profiles = rows;
+                            self.last = Some(Instant::now())
+                        }
+                        Update::Result(text) => {
+                            self.output = text;
+                            done = true
+                        }
+                        Update::Message(msg) => {
+                            self.notice = msg;
+                            self.last = Some(Instant::now())
+                        }
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.rx = None;
+                    self.notice = "Úloha přerušena".into()
+                }
+                _ => {}
+            }
+        }
+        self.generating &= self.busy();
+        let busy = self.busy();
+        let mut action = None;
+        let mut open = self.open;
+        Window::new("Místní modely").collapsible(false).default_pos(ctx.content_rect().center()-vec2(354.,295.)).open(&mut open).min_width(475.).default_width(680.).default_height(530.).show(ctx,|ui|{
+            gui::control_spacing(ui);
+            ui.horizontal_wrapped(|ui|{
+                if ui.selectable_value(&mut self.catalog,false,"Local").changed()|ui.selectable_value(&mut self.catalog,true,"Katalog ke stažení").changed(){self.group.clear();self.file=None;self.removing=None}
+                ui.separator();ui.strong(local::chip());if local::memory()>0{ui.label(format!("{} GB RAM",local::memory()));}
+                if ui.button("Nastavit nástroje").clicked(){self.setup=true;}
+                if ui.add_enabled(!busy,Button::new("Obnovit")).clicked(){action=Some(Action::Inventory)}
+            });
+            if self.catalog{
+                ui.weak("Řazeno od nejnižší doporučené RAM. Jde o odhad, VRAM je paměť grafické karty. U Macu rozhoduje i kapacita sdílené paměti. Média vyžadují uv a stahují se celé repozitáře.");
+            }else{
+                ui.weak("OnZy vybere model pro zvolený výstup. Současně poběží nejvýše jeden místní model.");
+            }
+            let groups:Vec<_>=["Text","Obrázky","Video","Text na řeč","3D","Řeč na text","Hudba"].into_iter().filter(|g|self.models.iter().any(|m|m["group"]==*g && (self.catalog || m["installed"]==true))).collect();
+            if !self.catalog && !groups.contains(&self.group.as_str()){self.group=groups.first().copied().unwrap_or("").into();}
+            ui.horizontal_wrapped(|ui|{
+                if self.catalog && ui.selectable_value(&mut self.group,String::new(),"Vše").changed(){self.removing=None}
+                for g in &groups{
+                    if ui.selectable_value(&mut self.group,g.to_string(),*g).changed(){self.file=None;self.removing=None;}
+                }
+            });
+            if !self.catalog && groups.is_empty()&&!busy {ui.label("Žádné stažené modely. Otevřete katalog nebo spusťte Ollamu.");}
+            if !self.catalog && !self.group.is_empty(){
+                let disabled=list(&settings["off"]).contains(&json!("local"));
+                ui.add(TextEdit::multiline(&mut self.prompt).hint_text("Zadání pro Local").desired_rows(3).desired_width(f32::INFINITY));
+                if matches!(self.group.as_str(),"Řeč na text"|"3D"|"Video"){
+                    ui.horizontal(|ui|{
+                        if ui.button("Vybrat vstup").clicked(){self.file=rfd::FileDialog::new().pick_file();}
+                        if let Some(p)=&self.file && ui.button(format!("{} ×",p.display())).clicked(){self.file=None;}
+                    });
+                }
+                let selected=local::select(&self.models,&self.group,&self.prompt,self.file.is_some(),local::memory());
+                ui.horizontal(|ui|{
+                    if ui.add_enabled(!disabled&&!busy&&selected.is_some(),Button::new("Zpracovat místně")).clicked(){
+                        self.output.clear();action=Some(Action::Generate(self.group.clone(),self.prompt.clone(),self.file.clone()));
+                    }
+                    if disabled{ui.label("Zapněte Ollamu v nastavení.");}
+                    else if let Some(m)=selected{ui.label(format!("Automaticky · {}",s(&m["name"])));}
+                    else{ui.label("Chybí adaptér nebo vhodný model.");}
+                });
+            }
+            if busy{ui.spinner();if ui.button("Zastavit").clicked(){self.cancel()}}
+            if !self.notice.is_empty(){ui.label(&self.notice);}
+            ScrollArea::vertical().id_salt(("inventory",self.catalog,&self.group)).show(ui,|ui|{
+                if !self.catalog && !self.output.is_empty(){
+                    ui.group(|ui|{
+                        ui.label(&self.output);
+                        if ui.button("Kopírovat výsledek").clicked(){ctx.copy_text(self.output.clone())}
+                        if self.output.starts_with(db.0.join("Local/Outputs").to_string_lossy().as_ref()) && std::path::Path::new(&self.output).is_file() && ui.button("Ukázat ve Finderu").clicked(){
+                            let _=std::process::Command::new("/usr/bin/open").args(["-R",&self.output]).spawn();
+                        }
+                    });
+                }
+                let all=self.group.is_empty();
+                for m in self.models.iter().filter(|m|(all||m["group"]==self.group) && (self.catalog && m["extra"]!=true || !self.catalog && m["installed"]==true)){
+                    let source=s(&m["source"]);let name=s(&m["name"]);
+                    let ollama=m["engine"]=="Ollama";
+                    let installed=m["installed"]==true;
+                    let ram=m["ram"].as_u64().unwrap_or_default();
+                    ui.push_id(source,|ui|{gui::surface(ui,|ui|{
+                        ui.horizontal_top(|ui|{
+                            let action_width=110.;
+                            let left=ui.available_width()-action_width-ui.spacing().item_spacing.x;
+                            ui.allocate_ui_with_layout(vec2(left,26.),Layout::left_to_right(Align::Center).with_main_wrap(true),|ui|{
+                            ui.set_width(left);
+                            if ram>0{
+                                let low=local::memory()>0 && local::memory()<ram;
+                                let mut label=RichText::new(format!("{ram} GB RAM")).strong();
+                                if low{label=label.color(ui.visuals().warn_fg_color)}
+                                ui.allocate_ui_with_layout(vec2(90.,26.),Layout::left_to_right(Align::Center),|ui|{ui.set_width(90.);ui.label(label);});
+                            }
+                            if m["extra"]==true{ui.strong(name);}else{
+                                let base=if ollama{"https://ollama.com/library/"}else{"https://huggingface.co/"};
+                                ui.hyperlink_to(name,format!("{base}{source}"));
+                            }
+                            if all{ui.label(s(&m["group"]));}
+                            ui.weak(s(&m["engine"]));
+                            if installed && self.catalog{ui.weak("Staženo");}
+                            });
+                            if installed{
+                                if ui.add_enabled(!busy&&!job,Button::new("Odinstalovat").min_size(vec2(action_width,26.))).clicked(){self.removing=Some(source.into());}
+                            }else if ui.add_enabled(!busy,Button::new("Stáhnout").min_size(vec2(action_width,26.))).clicked(){if ollama && !setup::ollama_running(){self.setup=true;self.notice="Nejdřív spusťte Ollamu a pak zopakujte stažení.".into();}
+                            else if !ollama && !Media.installed(){self.setup=true;self.install=Some(Media);}
+                            else{action=Some(Action::Download(source.into()));}}
+                        });
+                        if self.removing.as_deref()==Some(source) && installed{
+                            ui.group(|ui|{
+                                ui.strong(format!("Odinstalovat {name}?"));
+                                ui.label(if ollama{"Model se odstraní z místní Ollamy i pro ostatní aplikace. Sdílené vrstvy zůstanou."}else{"Odstraní se stažená složka tohoto modelu. Prostředí, adaptéry a výsledky zůstanou."});
+                                ui.horizontal(|ui|{
+                                    if ui.button("Zrušit").clicked(){self.removing=None;}
+                                    if ui.add_enabled(!busy&&!job,Button::new("Ano, odinstalovat")).clicked(){
+                                        action=Some(Action::Remove(source.into(),ollama));self.removing=None;
+                                    }
+                                });
+                            });
+                        }
+                        if m["extra"]==true{ui.small("Vlastní model Ollamy · nároky na RAM a GPU nejsou známé");}
+                        else{
+                            ui.label(format!("{} · {}",s(&m["mac"]),s(&m["gpu"])));
+                            if local::memory()>0 && ram>local::memory(){
+                                ui.colored_label(ui.visuals().warn_fg_color,format!("Tomuto Macu chybí {} GB do doporučené RAM.",ram-local::memory()));
+                            }
+                            ui.weak(s(&m["use"]));
+                        }
+                        if m["engine"]=="Adaptér" && m["ready"]!=true{ui.small(format!("Vyžaduje Local/Runners/{}",local::slug(m)));}
+                        });
+                    });
+                }
+            });
+        });
+        if !open {
+            self.removing = None;
+        }
+        self.open = open;
+        let mut accounts_open = self.accounts;
+        if accounts_open
+            && action.is_none()
+            && !busy
+            && !job
+            && self
+                .last
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(300))
+            && std::env::var_os("ONZY_OFFLINE").is_none()
+        {
+            action = Some(Action::Profiles);
+        }
+        Window::new("Účty a limity").collapsible(false).default_pos(ctx.content_rect().center()-vec2(280.,240.)).open(&mut accounts_open).min_width(390.).default_width(530.).vscroll(true).show(ctx,|ui|{
+            gui::control_spacing(ui);
+            ui.weak("Účet 1 sdílíte s Terminálem. Při vyčerpání 5 hodin nebo týdne dostane práci další dostupný profil stejného modelu.");
+            if ui.button("Free · spravovat modely Groq").clicked(){self.free_catalog=true;}
+            if busy{ui.spinner();if ui.button("Zastavit").clicked(){self.cancel()}}
+            if !self.notice.is_empty(){ui.label(&self.notice);}
+            ui.add_enabled_ui(!busy&&!job,|ui|{
+                if ui.button("Obnovit limity").clicked(){action=Some(Action::Profiles)}
+                for (key,name,tool) in SERVICES.into_iter().take(2){
+                    gui::surface(ui,|ui|{ui.heading(name);
+                    if find(tool).is_none(){
+                        if ui.button("Nastavit službu").clicked(){self.setup=true;}
+                        return;
+                    }
+                    let count=self.profiles.iter().filter(|(k,_,_)|*k==key).count().max(1);
+                    for n in 0..count{
+                        let st=self.profiles.iter().find(|(k,i,_)|*k==key&&*i==n).map(|r|&r.2);
+                        ui.horizontal(|ui|{
+                            ui.label(format!("Účet {}",n+1));
+                            if let Some(st)=st {
+                                if st.signed {ui.add(Label::new(RichText::new(st.plan.as_deref().unwrap_or("Tarif neuveden")).strong()).truncate());}
+                                let width=(ui.available_width()-98.).max(20.);
+                                ui.allocate_ui_with_layout(vec2(width,26.),Layout::left_to_right(Align::Center),|ui|{
+                                    ui.add(Label::new(&st.label).truncate()).on_hover_text(&st.label);
+                                });
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                                let signed=st.is_some_and(|x|x.signed);
+                                if ui.add_sized([88.,26.],Button::new(if signed {"Odhlásit"}else{"Přihlásit"})).clicked(){
+                                    if signed{self.confirm=Some((key,n))}else{action=Some(Action::Login(key,n,false,false))}
+                                }
+                            });
+                        });
+                        if let Some(st)=st{
+                            for (label,used,reset,family) in &st.limits{
+                                let time=chrono::DateTime::from_timestamp(*reset,0).map(|d|d.with_timezone(&chrono::Local).format(" · obnova %d.%m. %H:%M").to_string()).unwrap_or_default();
+                                let countdown=accounts::countdown(*reset,chrono::Utc::now().timestamp());
+                                ui.add(ProgressBar::new(*used as f32/100.).text(format!("{label} {family} · {} · {countdown}{time}",accounts::percent(*used))));
+                            }
+                        }
+                    }
+                    if ui.button(format!("Přidat účet · {name}")).clicked(){action=Some(Action::Login(key,0,false,true))}
+ });
+                }
+                for (key,name,tool) in SERVICES.into_iter().skip(2).take(2){
+                    if find(tool).is_none(){continue}
+                    gui::surface(ui,|ui|{
+                        ui.horizontal(|ui|{
+                            ui.heading(name);
+                            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{if ui.add_sized([88.,26.],Button::new("Přihlásit")).clicked(){action=Some(Action::Login(key,0,false,false))}});
+                        });
+                        let limits=self.profiles.iter().find(|(k,_,_)|*k==key).map(|(_,_,st)|st.limits.as_slice()).unwrap_or_default();
+                        if limits.is_empty(){ui.weak("Služba neposkytla stav kvóty.");}
+                        for (title,p,reset,_) in limits{
+                            ui.add(ProgressBar::new(*p as f32/100.).text(format!("{title} · {} · {}",accounts::percent(*p),accounts::countdown(*reset,chrono::Utc::now().timestamp()))));
+                        }
+                    });
+                }
+                if ui.button("Odhlásit Gemini").clicked(){self.confirm=Some(("gemini",0))}
+                if let Some((key,n))=self.confirm{
+                    ui.separator();ui.label(format!("Odhlásit {key} · účet {}?",n+1));
+                    ui.horizontal(|ui|{
+                        if ui.button("Ano, odhlásit").clicked(){action=Some(Action::Login(key,n,true,false));self.confirm=None;}
+                        if ui.button("Zrušit").clicked(){self.confirm=None;}
+                    });
+                }
+            });
+        });
+        self.accounts = accounts_open;
+        if self.setup {
+            self.wizard(ctx, db, job, &mut action)
+        }
+        if !busy && let Some(a) = action {
+            self.start(a, ctx, db);
+        }
+        done
+    }
+
+    fn wizard(&mut self, ctx: &Context, db: &Store, job: bool, action: &mut Option<Action>) {
+        let busy = self.busy();
+        let mut close = false;
+        Modal::new(Id::new("tools_setup")).show(ctx,|ui|{
+            gui::control_spacing(ui);
+            ui.set_width(510.);
+            ui.add_space(6.);
+            ui.heading("OnZy 0.4 · Nastavení služeb");
+            ui.label("Vyberte si jen to, co chcete používat. K průvodci se můžete kdykoli vrátit v nastavení.");
+            ui.add_space(6.);
+            ScrollArea::vertical().max_height(ctx.content_rect().height()-210.).show(ui,|ui|{
+            if let Some(c)=self.install {
+                gui::surface(ui,|ui|{
+                    ui.strong(format!("Nainstalovat {}?",c.title()));
+                    ui.label(if c==Ollama {"OnZy stáhne balíček, ověří ho v macOS a uloží do ~/Applications. Při prvním spuštění můžete ponechat aplikaci v této složce. Modely si stáhnete zvlášť."}else{"OnZy stáhne a spustí oficiální instalační skript s právy vašeho uživatele. Může upravit nastavení Terminálu. Přihlášení je samostatný krok."});
+                    ui.hyperlink(c.url());
+                    ui.horizontal(|ui|{
+                        if ui.button("Zpět").clicked(){self.install=None;}
+                        if ui.add_enabled(!busy&&!job,Button::new("Stáhnout a nainstalovat")).clicked(){
+                            self.install=None;*action=Some(Action::Install(c));
+                        }
+                    });
+                });
+            } else {
+                for c in setup::ALL {
+                    let installed=c.installed();
+                    ui.push_id(c.tool(),|ui|gui::surface(ui,|ui|{
+                        ui.horizontal(|ui|{
+                            ui.allocate_ui_with_layout(vec2(104.,26.),Layout::left_to_right(Align::Center),|ui|{ui.set_width(104.);ui.strong(c.title());});
+                            ui.weak(if installed{"Nainstalováno"}else{"Volitelné"});
+                            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                                ui.add_enabled_ui(!busy&&!job,|ui|{
+                                    if !installed {
+                                        if ui.button("Nainstalovat…").clicked(){self.install=Some(c);self.notice.clear();}
+                                    }else if matches!(c,Claude|Codex){
+                                        let key=if c==Claude{"claude"}else{"chatgpt"};
+                                        if self.profiles.iter().any(|(s,_,st)|*s==key&&st.signed){
+                                            ui.label("Přihlášeno");
+                                        }else if ui.button("Účty a přihlášení").clicked(){
+                                            self.accounts=true;self.last=None;close=true;
+                                        }
+                                    }else{
+                                        if c==Ollama && ui.button("Spustit").clicked(){*action=Some(Action::StartOllama)}
+                                        if ui.button("Katalog").clicked(){self.open=true;self.catalog=true;self.group.clear();*action=Some(Action::Inventory);close=true;}
+                                    }
+                                });
+                                ui.hyperlink_to("Návod ↗",c.help());
+                            });
+                        });
+                        ui.weak(c.description());
+                    }));
+                    ui.add_space(4.);
+                }
+            }
+            if !self.notice.is_empty(){ui.label(&self.notice);}
+            });
+            ui.separator();
+            ui.horizontal(|ui|{
+                if busy{ui.spinner();if ui.button("Zastavit").clicked(){self.cancel()}}
+                else{
+                    ui.weak("Služby můžete doplnit i později.");
+                    ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                        if ui.button("Pokračovat do OnZy").clicked(){close=true;}
+                    });
+                }
+            });
+        });
+        if close {
+            if let Err(e) = db.save("setup.json", &json!(true)) {
+                self.notice = e.to_string();
+                return;
+            }
+            self.setup = false;
+            self.install = None;
+        }
+    }
+}

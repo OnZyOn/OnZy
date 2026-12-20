@@ -1,0 +1,1616 @@
+use super::*;
+mod checks;
+pub(crate) mod classic;
+mod counter;
+mod free;
+mod orbit;
+mod preferences;
+mod updates;
+const CZECH: &str = "ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž„“–…";
+fn czech_fonts() -> FontDefinitions {
+    let mut fonts = FontDefinitions::default();
+    let proportional = fonts.families[&FontFamily::Proportional].clone();
+    let mono = fonts.families[&FontFamily::Monospace].clone();
+    let helvetica = std::fs::read("/System/Library/Fonts/HelveticaNeue.ttc").unwrap_or_default();
+    let menlo = std::fs::read("/System/Library/Fonts/Menlo.ttc").unwrap_or_default();
+    for (family, name, collection, fallback) in [
+        (
+            FontFamily::Proportional,
+            "HelveticaNeue",
+            &helvetica,
+            "Arial",
+        ),
+        (
+            FontFamily::Name("Bold".into()),
+            "HelveticaNeue-Bold",
+            &helvetica,
+            "Arial Bold",
+        ),
+        (
+            FontFamily::Monospace,
+            "Menlo-Regular",
+            &menlo,
+            "Courier New",
+        ),
+    ] {
+        let mut order = if family == FontFamily::Monospace {
+            mono.clone()
+        } else {
+            proportional.clone()
+        };
+        let index = (0..ttf_parser::fonts_in_collection(collection).unwrap_or(0)).find(|&index| {
+            ttf_parser::Face::parse(collection, index).is_ok_and(|face| {
+                face.names().into_iter().any(|n| {
+                    n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME
+                        && n.to_string().as_deref() == Some(name)
+                }) && CZECH.chars().all(|c| face.glyph_index(c).is_some())
+            })
+        });
+        let data = if let Some(index) = index {
+            let mut data = FontData::from_owned(collection.clone());
+            data.index = index;
+            Some(data)
+        } else {
+            std::fs::read(format!("/System/Library/Fonts/Supplemental/{fallback}.ttf"))
+                .ok()
+                .map(FontData::from_owned)
+        };
+        if let Some(data) = data {
+            let key = format!("OnZy {name}");
+            fonts.font_data.insert(key.clone(), data.into());
+            order.insert(0, key);
+        }
+        fonts.families.insert(family, order);
+    }
+    fonts
+}
+
+#[test]
+fn czech_in_every_text_style() {
+    let fonts = czech_fonts();
+    for family in [
+        FontFamily::Proportional,
+        FontFamily::Name("Bold".into()),
+        FontFamily::Monospace,
+    ] {
+        let data = &fonts.font_data[&fonts.families[&family][0]];
+        let face = ttf_parser::Face::parse(&data.font, data.index).unwrap();
+        for ch in CZECH.chars() {
+            assert!(face.glyph_index(ch).is_some(), "Chybí {ch} v {family:?}");
+        }
+    }
+}
+
+pub(crate) fn control_spacing(ui: &mut Ui) {
+    let spacing = ui.spacing_mut();
+    spacing.interact_size.y = 26.;
+    spacing.button_padding = vec2(8., 4.);
+    spacing.item_spacing.x = 8.;
+}
+
+pub(crate) fn surface(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let dark = ui.visuals().dark_mode;
+    Frame::new()
+        .fill(color(dark, 0xffffff, 0x2f2f2b))
+        .stroke(Stroke::new(1_f32, color(dark, 0xe0e0da, 0x41413c)))
+        .corner_radius(10)
+        .inner_margin(13)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 9.;
+            body(ui)
+        });
+}
+
+use classic::*;
+use eframe::egui::*;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering, mpsc},
+};
+pub fn launch(db: Store) -> onzy::Result<()> {
+    let mut app = App::new(db)?;
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../Resources/OnZy-logo.png"))?;
+    let logo =
+        ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
+    let opts = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_icon(icon)
+            .with_inner_size(
+                if std::env::var_os("ONZY_SMOKE").is_some()
+                    && std::env::var_os("ONZY_NARROW_TEST").is_some()
+                {
+                    [1040., 640.]
+                } else {
+                    [1240., 780.]
+                },
+            )
+            .with_min_inner_size([1040., 640.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "OnZy 0.4",
+        opts,
+        Box::new(move |cc| {
+            app.classic.logo = Some(cc.egui_ctx.load_texture(
+                "OnZy",
+                logo,
+                TextureOptions {
+                    mipmap_mode: Some(TextureFilter::Linear),
+                    ..TextureOptions::LINEAR
+                },
+            ));
+            if std::env::var_os("ONZY_LIGHT").is_some() {
+                cc.egui_ctx.set_theme(Theme::Light);
+            }
+            cc.egui_ctx.set_fonts(czech_fonts());
+            cc.egui_ctx.all_styles_mut(|st| {
+                st.spacing.item_spacing = vec2(7., 7.);
+                st.spacing.button_padding = vec2(7., 4.);
+                st.text_styles
+                    .insert(TextStyle::Body, FontId::proportional(13.));
+                st.text_styles
+                    .insert(TextStyle::Button, FontId::proportional(13.));
+                st.visuals.override_text_color = Some(if st.visuals.dark_mode {
+                    Color32::from_rgb(241, 241, 236)
+                } else {
+                    Color32::from_rgb(31, 31, 28)
+                });
+                st.text_styles.insert(TextStyle::Heading, bold(18.));
+                st.text_styles
+                    .insert(TextStyle::Small, FontId::proportional(11.5));
+                let dark = st.visuals.dark_mode;
+                let v = &mut st.visuals;
+                v.window_corner_radius = 14.into();
+                v.window_fill = color(dark, 0xf5f5f2, 0x22221f);
+                v.window_stroke = Stroke::new(1_f32, color(dark, 0xdededa, 0x474742));
+                v.widgets.noninteractive.bg_stroke =
+                    Stroke::new(1_f32, color(dark, 0xe0e0da, 0x3b3b36));
+                v.widgets.inactive.weak_bg_fill = color(dark, 0xe8e8e4, 0x3a3a35);
+                v.widgets.hovered.weak_bg_fill = color(dark, 0xdededa, 0x464640);
+                v.widgets.inactive.corner_radius = 7.into();
+                v.widgets.hovered.corner_radius = 7.into();
+                v.widgets.active.corner_radius = 7.into();
+                st.spacing.window_margin = 14.into();
+                st.visuals.selection.bg_fill = Color32::from_rgb(50, 130, 240).gamma_multiply(0.35);
+                st.visuals.panel_fill = if st.visuals.dark_mode {
+                    Color32::from_rgb(34, 34, 31)
+                } else {
+                    Color32::WHITE
+                };
+            });
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| e.to_string().into())
+}
+enum Event {
+    Edited(V, String),
+    Progress(String),
+    Checked(String, bool, String),
+    Login(String),
+    Deferred(String, Vec<PathBuf>),
+    Done(std::result::Result<V, String>),
+}
+struct App {
+    pasted: Vec<tempfile::NamedTempFile>,
+    whole_mac: bool,
+    approvals: Option<mpsc::Receiver<interactive::Approval>>,
+    pending: Option<interactive::Approval>,
+    more: Vec<PathBuf>,
+    classic: Classic,
+    updates: updates::Updates,
+    free_catalog: free::Catalog,
+
+    db: Store,
+    runs: Vec<V>,
+    folders: V,
+    prompts: V,
+    settings: V,
+    usage_revision: u64,
+    totals: BTreeMap<String, [u64; 2]>,
+    thread: String,
+    folder: String,
+    site: String,
+    new_folder: String,
+    filter: String,
+    input: String,
+    skill: String,
+    project: Option<PathBuf>,
+    photos: Vec<PathBuf>,
+    delay: u64,
+    wake: Option<std::process::Child>,
+    tools: platform::Tools,
+    phone: Option<phone::Phone>,
+    remote: Option<V>,
+    panels: panels::Panels,
+    prefs: bool,
+    library: bool,
+    info: String,
+    rx: Option<mpsc::Receiver<Event>>,
+    stop: Arc<AtomicBool>,
+}
+impl App {
+    fn new(db: Store) -> onzy::Result<Self> {
+        let mut settings = db.load("settings.json", json!({}))?;
+        if !settings["effort"].is_string() {
+            settings["effort"] = json!(match s(&settings["profile"]) {
+                "Kvalita" => "High",
+                "Úsporný" => "Free",
+                _ => "Medium",
+            })
+        }
+        if !settings["priority"].is_string() {
+            settings["priority"] = json!(if settings["preferChatGPT"] == false {
+                "claude"
+            } else {
+                "chatgpt"
+            })
+        }
+        let mut panels = panels::Panels::default();
+        panels.setup = if std::env::var_os("ONZY_SMOKE").is_some() {
+            std::env::var_os("ONZY_SETUP_TEST").is_some()
+        } else {
+            db.load("setup.json", json!(false))? != true
+        };
+        Ok(Self {
+            updates: Default::default(),
+            free_catalog: Default::default(),
+            pasted: vec![],
+            whole_mac: false,
+            approvals: None,
+            pending: None,
+            classic: Classic {
+                focus: true,
+                ..Default::default()
+            },
+            more: vec![],
+            runs: db.runs()?,
+            folders: db.load("slozky.json", json!([]))?,
+            prompts: db.load("prompts.json", json!([]))?,
+            usage_revision: usage_revision(),
+            totals: db.totals(),
+            settings,
+            db,
+            thread: String::new(),
+            folder: String::new(),
+            site: String::new(),
+            new_folder: String::new(),
+            filter: String::new(),
+            input: String::new(),
+            skill: String::new(),
+            project: None,
+            photos: vec![],
+            delay: 0,
+            wake: None,
+            tools: Default::default(),
+            phone: None,
+            remote: None,
+            panels,
+            prefs: false,
+            library: true,
+            info: String::new(),
+            rx: None,
+            stop: Arc::default(),
+        })
+    }
+    fn save(&mut self, name: &str) {
+        let data = match name {
+            "settings.json" => &self.settings,
+            "prompts.json" => &self.prompts,
+            "slozky.json" => &self.folders,
+            _ => return,
+        };
+        if let Err(e) = self.db.save(name, data) {
+            self.info = e.to_string()
+        }
+    }
+    fn candidates(&self) -> Vec<V> {
+        let local = self
+            .panels
+            .models
+            .iter()
+            .filter(|m| m["installed"] == true && m["engine"] == "Ollama")
+            .map(|m| s(&m["source"]).to_owned())
+            .collect::<Vec<_>>();
+        engine::pool(
+            &self.settings,
+            "quick",
+            self.project.is_some()
+                || self.skill == "agent"
+                || engine::uses_web(&self.skill)
+                || engine::uses_graph(&self.skill),
+            !self.photos.is_empty() && !self.classic.vision,
+            &local,
+        )
+    }
+    fn can_parallel(&self) -> bool {
+        self.project.is_none()
+            && self.more.is_empty()
+            && self.photos.is_empty()
+            && self.skill.is_empty()
+    }
+    fn select(&mut self, t: String) {
+        self.classic.parallel = false;
+        self.folder = group(&self.folders, &t).to_string();
+        self.thread = t;
+        self.project = None;
+        self.more.clear();
+        self.classic.history.clear();
+        self.tools.voice = None;
+
+        self.classic.auto_apply = false;
+        self.classic.focus = true;
+        self.photos.clear();
+        self.pasted.clear();
+        self.skill.clear();
+        self.input.clear();
+        self.delay = 0;
+        self.info.clear();
+        if let Some(r) = self.runs.iter().rev().find(|r| thread(r) == self.thread) {
+            self.project = url::Url::parse(s(&r["folder"]))
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+                .filter(|p| p.is_dir());
+            self.more = list(&r["moreFolders"])
+                .iter()
+                .filter_map(local_path)
+                .filter(|p| p.is_dir())
+                .collect();
+            self.skill = if r["autoAgent"] == true {
+                String::new()
+            } else {
+                s(&r["skill"]).to_owned()
+            }
+        }
+    }
+    fn assign(&mut self) {
+        if self.thread.is_empty() {
+            return;
+        }
+        for f in self.folders.as_array_mut().into_iter().flatten() {
+            if !f["threads"].is_array() {
+                f["threads"] = json!([])
+            }
+            let selected = f["id"] == self.folder;
+            if let Some(a) = f["threads"].as_array_mut() {
+                a.retain(|v| *v != self.thread);
+                if selected {
+                    a.push(json!(self.thread))
+                }
+            }
+        }
+        self.save("slozky.json")
+    }
+    fn send(&mut self, ctx: &Context) {
+        if self.tools.voice.is_some() {
+            return;
+        }
+        if self.panels.busy() && self.panels.accounts {
+            self.info = "Počkejte na dokončení změny účtu.".into();
+            return;
+        }
+        if self.input.trim().is_empty() && self.photos.is_empty() || self.rx.is_some() {
+            return;
+        }
+        let input = self.input.trim();
+        if engine::uses_web(&self.skill) {
+            if (!engine::uses_graph(&self.skill) && self.project.is_some())
+                || !self.more.is_empty()
+                || !self.photos.is_empty()
+            {
+                self.info="Playwright vyžaduje úlohu bez fotek. Jednu složku lze připojit společně s Graphify.".into();
+                return;
+            }
+            if self.site.trim().is_empty()
+                || !input
+                    .split_whitespace()
+                    .any(|word| word.starts_with("https://") || word.starts_with("http://"))
+            {
+                self.info =
+                    "Vyplňte povolenou doménu a vložte do zadání úplnou adresu webu.".into();
+                return;
+            }
+        }
+        if input
+            .split_whitespace()
+            .next()
+            .is_some_and(|x| x.eq_ignore_ascii_case("/local"))
+        {
+            self.panels.prompt = input[6..].trim().to_string();
+            self.input.clear();
+            self.panels.local(false, ctx, &self.db);
+            return;
+        }
+        if self.skill == "agent" && !self.photos.is_empty() {
+            self.info = "Pro odeslání fotek nejprve vypněte agenta.".into();
+            return;
+        }
+        let parallel = self.classic.parallel && self.can_parallel();
+        if engine::uses_graph(&self.skill) && self.project.is_none() {
+            self.info = "Pro Graphify vyberte složku projektu.".into();
+            return;
+        }
+        let candidates = self.candidates();
+        if candidates.is_empty() {
+            self.library = true;
+            self.classic.prompts_tab = false;
+            self.classic.model_filter = None;
+            self.info =
+                "Vpravo v panelu Modely zapněte alespoň jeden model vhodný pro tuto úlohu.".into();
+            return;
+        }
+        let paid_only = candidates
+            .iter()
+            .all(|m| matches!(s(&m["provider"]), "chatgpt" | "claude"));
+        if !candidates.iter().any(|m| {
+            m["provider"] == "groq"
+                || SERVICES.iter().any(|&(key, _, tool)| {
+                    m["provider"] == key
+                        && (find(tool).is_some() || key == "local" && setup::ollama_running())
+                })
+        }) {
+            self.panels.notice =
+                "Nainstalujte službu pro vybrané modely nebo změňte výběr vpravo.".into();
+            self.panels.setup = true;
+            return;
+        }
+        let automatic = !parallel
+            && self.skill.is_empty()
+            && paid_only
+            && matches!(s(&self.settings["effort"]), "Medium" | "High")
+            && self.photos.is_empty()
+            && self.settings["autoAgent"] != false
+            && self.settings["multi"] != true
+            && self.settings["propose"] != true;
+        if (automatic || self.skill == "agent") && self.project.is_none() {
+            let name = list(&self.folders)
+                .iter()
+                .find(|f| f["id"] == self.folder)
+                .and_then(|f| uuid::Uuid::parse_str(s(&f["workspace"])).ok())
+                .map(|v| v.to_string())
+                .unwrap_or_else(id);
+            let dir = self.db.0.join("Projekty").join(name);
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                self.info = e.to_string();
+                return;
+            }
+            self.project = Some(dir);
+        }
+        let archived = list(&self.settings["archived"]);
+        let (sender, receiver) = mpsc::channel();
+        self.approvals = Some(receiver);
+        let full = self.whole_mac && self.skill == "agent" && self.photos.is_empty();
+        let mut job = Job {
+            whole_mac: full,
+            approval: (full || engine::uses_web(&self.skill)).then_some(sender),
+            task: std::mem::take(&mut self.input),
+            settings: {
+                let mut cfg = self.settings.clone();
+                cfg["parallel"] = json!(parallel);
+                cfg["allowedSite"] = json!(self.site);
+                cfg["localVision"] = json!(self.classic.vision);
+                cfg["stackResult"] = V::Null;
+                cfg["automaticTask"] = json!(automatic);
+                cfg["applyAgentChanges"] = json!(self.classic.auto_apply && self.skill == "agent");
+
+                cfg
+            },
+            thread: if engine::uses_web(&self.skill) {
+                String::new()
+            } else {
+                self.thread.clone()
+            },
+            folder: self.project.clone(),
+            more: self.more.clone(),
+            photos: std::mem::take(&mut self.photos),
+            skill: if automatic {
+                "agent".into()
+            } else {
+                self.skill.clone()
+            },
+            context: if parallel || engine::uses_web(&self.skill) {
+                String::new()
+            } else {
+                onzy::store::visible_context(
+                    &self.runs,
+                    archived,
+                    &self.folders,
+                    &self.thread,
+                    &self.folder,
+                    self.settings["acrossFolders"] == true,
+                )
+            },
+        };
+        self.classic.parallel = false;
+        self.info = job.task.clone();
+        if self.settings["whip"] != false
+            && let Ok(exe) = std::env::current_exe()
+            && let Some(base) = exe.parent().and_then(|p| p.parent())
+        {
+            let sound = base.join("Resources/bic.wav");
+            if sound.is_file() {
+                std::thread::spawn(move || {
+                    let _ = std::process::Command::new("/usr/bin/afplay")
+                        .arg(sound)
+                        .status();
+                });
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.stop = Arc::default();
+        let stop = self.stop.clone();
+        let delay = std::mem::take(&mut self.delay);
+        let db = self.db.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            if delay >= 13 {
+                let _ = tx.send(Event::Progress(
+                    if delay == 13 {
+                        "Čekám na pokles obou limitů pod 10 %"
+                    } else {
+                        "Čekám na pětihodinový limit pod 10 %"
+                    }
+                    .into(),
+                ));
+                ctx.request_repaint();
+                while !accounts::ready_for_delay(&job.settings, delay == 14, &stop) {
+                    for _ in 0..240 {
+                        if stop.load(Ordering::Relaxed) {
+                            let _ = tx.send(Event::Deferred(job.task, job.photos));
+                            ctx.request_repaint();
+                            return;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                }
+            } else if delay > 0 {
+                let until = chrono::Local::now() + chrono::Duration::hours(delay as i64);
+                let _ = tx.send(Event::Progress(format!(
+                    "Odloženo do {}",
+                    until.format("%d.%m. %H:%M")
+                )));
+                ctx.request_repaint();
+                let mut last = -1;
+                while chrono::Local::now() < until {
+                    let remaining = (until - chrono::Local::now()).num_seconds();
+                    if last != remaining {
+                        last = remaining;
+                        let _ = tx.send(Event::Progress(format!(
+                            "Odloženo · {:02}:{:02}:{:02}",
+                            remaining / 3600,
+                            remaining / 60 % 60,
+                            remaining % 60
+                        )));
+                        ctx.request_repaint();
+                    }
+
+                    if stop.load(Ordering::Relaxed) {
+                        let _ = tx.send(Event::Deferred(job.task, job.photos));
+                        ctx.request_repaint();
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            }
+            if !job.whole_mac
+                && !parallel
+                && job.settings["autoStack"] == true
+                && matches!(job.skill.as_str(), "" | "agent")
+                && std::env::var_os("ONZY_OFFLINE").is_none()
+            {
+                let terms = answers::topics(&job.task);
+                if terms.split_whitespace().count() >= 2 {
+                    let _ = tx.send(Event::Progress("Stack Overflow · ".to_owned() + &terms));
+                    ctx.request_repaint();
+                    if let Ok(refs) = answers::search(&terms, &stop) {
+                        job.settings["stackResult"] = json!(refs);
+                    }
+                }
+            }
+            if !job.photos.is_empty() {
+                let _ = tx.send(Event::Progress("Čtu fotky v Macu…".into()));
+                ctx.request_repaint();
+                for (i, p) in job.photos.iter().enumerate() {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Ok(data) = platform::recognize(p) {
+                        job.context.push_str(&format!(
+                            "\n<fotka_{}>{}</fotka_{}>",
+                            i + 1,
+                            data.chars().take(8000).collect::<String>(),
+                            i + 1
+                        ))
+                    }
+                }
+            }
+            let result = job.execute(&db, &stop, |p| {
+                let _ = tx.send(Event::Progress(p));
+                ctx.request_repaint();
+            });
+            let _ = tx.send(Event::Done(result.map_err(|e| e.to_string())));
+            ctx.request_repaint();
+        });
+    }
+    fn receive_phone(&mut self, ctx: &Context) {
+        let Some(msg) = self.phone.as_ref().and_then(phone::Phone::next) else {
+            return;
+        };
+        let busy = self.rx.is_some() || self.panels.busy();
+        let reply = match msg.operation {
+            phone::Operation::Effort(level) => {
+                let result = phone::set_effort(&self.db, &mut self.settings, &level);
+                if result.0 == 200 {
+                    self.classic.confirm_model = None;
+                }
+                result
+            }
+            phone::Operation::State(t) => (
+                200,
+                phone::state(&self.runs, &t, self.remote.as_ref(), &self.settings, busy),
+            ),
+            phone::Operation::Stop(run) if self.remote.as_ref().is_some_and(|r| r["id"] == run) => {
+                self.stop.store(true, Ordering::Relaxed);
+                (200, json!({"ok":true}))
+            }
+            phone::Operation::Send(t, text)
+                if !busy
+                    && !text.is_empty()
+                    && !list(&self.settings["archived"]).iter().any(|id| id == &t)
+                    && (t.is_empty() || self.runs.iter().any(|r| thread(r) == t && !web(r))) =>
+            {
+                if engine::pool(&self.settings, "quick", false, false, &[]).is_empty()
+                    && !self.panels.models.iter().any(|m| {
+                        m["installed"] == true
+                            && m["engine"] == "Ollama"
+                            && engine::selected(&self.settings, "local", s(&m["source"]))
+                    })
+                {
+                    let _ = msg.reply.send((
+                        409,
+                        json!({"error":"Vyberte jiný režim nebo zapněte model v OnZy na Macu."}),
+                    ));
+                    return;
+                }
+                let thread_id = if t.is_empty() { id() } else { t };
+                let mut job = Job {
+                    thread: thread_id.clone(),
+                    settings: self.settings.clone(),
+                    task: text,
+                    ..Default::default()
+                };
+                job.context = context(&self.runs, &json!([]), &thread_id, "", false);
+                self.remote =
+                    Some(json!({"id":id(),"thread":thread_id,"task":job.task,"state":"running"}));
+                let (tx, rx) = mpsc::channel();
+                self.rx = Some(rx);
+                self.stop = Arc::default();
+                let stop = self.stop.clone();
+                let db = self.db.clone();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let result = job.execute(&db, &stop, |p| {
+                        let _ = tx.send(Event::Progress(p));
+                        ctx.request_repaint();
+                    });
+                    let _ = tx.send(Event::Done(result.map_err(|e| e.to_string())));
+                    ctx.request_repaint();
+                });
+                (200, json!({"thread":thread_id}))
+            }
+            _ => (409, json!({"error":"Úloha není dostupná."})),
+        };
+        let _ = msg.reply.send(reply);
+    }
+    fn poll(&mut self) {
+        while let Some(rx) = &self.rx {
+            match rx.try_recv() {
+                Ok(Event::Deferred(task, photos)) => {
+                    if self.input.is_empty() {
+                        self.input = task
+                    } else {
+                        self.input = format!("{task}\n\n{}", self.input)
+                    }
+                    let mut restored = photos;
+                    restored.append(&mut self.photos);
+                    restored.truncate(6);
+                    self.photos = restored;
+                    self.rx = None;
+                    self.info.clear()
+                }
+                Ok(Event::Edited(run, msg)) => {
+                    self.rx = None;
+                    self.info = msg;
+                    if let Some(old) = self.runs.iter_mut().find(|r| r["id"] == run["id"]) {
+                        *old = run
+                    }
+                }
+                Ok(Event::Checked(model, ok, reason)) => {
+                    self.classic.checks.record(model, ok, reason)
+                }
+                Ok(Event::Progress(p)) => self.info = p,
+                Ok(Event::Login(msg)) => {
+                    self.classic.refresh = None;
+                    self.rx = None;
+                    self.info = msg
+                }
+                Ok(Event::Done(result)) => {
+                    self.classic.checks.finish(std::time::Instant::now());
+                    let remote = self.remote.take().is_some();
+                    self.rx = None;
+                    self.info.clear();
+                    match result {
+                        Ok(r) => {
+                            if !remote {
+                                if self.project.is_none() && r["skill"] == "agent" {
+                                    self.project = local_path(&r["folder"]);
+                                }
+                                self.thread = thread(&r).to_string();
+                                self.classic.auto_apply = false;
+                            }
+                            self.runs.push(r);
+                            if !remote && group(&self.folders, &self.thread) != self.folder {
+                                self.assign();
+                            }
+                        }
+                        Err(e) => self.info = e,
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.classic.checks.finish(std::time::Instant::now());
+                    self.rx = None;
+                    self.remote = None;
+                    self.info = "Úloha byla přerušena".into()
+                }
+                Err(_) => break,
+            }
+        }
+    }
+    fn side(&mut self, ui: &mut Ui) {
+        self.history_header(ui);
+        let mut selected = None;
+        let mut archive = None;
+        let mut trash = None;
+        let archived = list(&self.settings["archived"])
+            .iter()
+            .filter_map(V::as_str)
+            .collect::<HashSet<_>>();
+        let mut restore = None;
+        if !archived.is_empty() {
+            ui.menu_button(format!("Archiv · {}", archived.len()), |ui| {
+                for t in &archived {
+                    if let Some(run) = self.runs.iter().rev().find(|r| thread(r) == *t)
+                        && ui
+                            .button(format!(
+                                "Obnovit · {}",
+                                s(&run["task"]).chars().take(35).collect::<String>()
+                            ))
+                            .clicked()
+                    {
+                        restore = Some(t.to_string());
+                        ui.close();
+                    }
+                }
+            });
+        }
+        let mut placement = HashMap::new();
+        for folder in list(&self.folders) {
+            for thread in list(&folder["threads"]) {
+                placement.insert(s(thread), s(&folder["id"]));
+            }
+        }
+        let mut groups = HashMap::<&str, Vec<&V>>::new();
+        let mut seen = HashSet::new();
+        let needle = self.filter.to_lowercase();
+        for run in self.runs.iter().rev() {
+            let t = thread(run);
+            if archived.contains(t)
+                || seen.contains(t)
+                || (!needle.is_empty()
+                    && !s(&run["task"]).to_lowercase().contains(&needle)
+                    && !s(&run["result"]).to_lowercase().contains(&needle))
+            {
+                continue;
+            }
+            seen.insert(t);
+            groups
+                .entry(placement.get(t).copied().unwrap_or_default())
+                .or_default()
+                .push(run);
+        }
+        let mut remove_folder = None;
+        let mut toggle = None;
+        let mut moved = None;
+        ScrollArea::vertical()
+            .id_salt("history")
+            .max_height((ui.available_height() - 48.).max(100.))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for f in list(&self.folders).iter().chain(std::iter::once(&V::Null)) {
+                    let folder = s(&f["id"]);
+                    let closed = f["collapsed"] == true && needle.is_empty();
+                    if !folder.is_empty() || !list(&self.folders).is_empty() {
+                        let title = if folder.is_empty() {
+                            "Mimo složky".to_owned()
+                        } else {
+                            format!(
+                                "{}  {}  ·  {}",
+                                if closed { "▸" } else { "▾" },
+                                s(&f["name"]),
+                                groups.get(folder).map_or(0, Vec::len)
+                            )
+                        };
+                        let row = ui.horizontal(|ui| {
+                            let h = ui.add(Button::new(title).frame(false).truncate());
+                            if !folder.is_empty() {
+                                if h.clicked() {
+                                    toggle = Some(folder.to_owned())
+                                }
+                                h.context_menu(|ui| {
+                                    if ui.button("Přejmenovat složku").clicked() {
+                                        self.classic.naming = Some(folder.to_owned());
+                                        self.new_folder = s(&f["name"]).to_owned();
+                                        ui.close()
+                                    }
+                                    if ui.button("Zrušit složku a ponechat úkoly").clicked() {
+                                        remove_folder = Some(folder.to_owned());
+                                        ui.close()
+                                    }
+                                });
+                            }
+                            if ui
+                                .small_button("+")
+                                .on_hover_text("Nový úkol ve složce")
+                                .clicked()
+                            {
+                                selected = Some((String::new(), folder.to_owned()))
+                            }
+                        });
+                        if let Some(t) = row.response.dnd_release_payload::<String>() {
+                            moved = Some(((*t).clone(), folder.to_owned()))
+                        }
+                    }
+                    if closed {
+                        continue;
+                    }
+                    let mut previous = "";
+                    for r in groups.get(folder).into_iter().flatten() {
+                        if folder.is_empty() {
+                            let age = chrono::DateTime::from_timestamp(
+                                (r["createdAt"].as_f64().unwrap_or_default() + 978307200.) as i64,
+                                0,
+                            )
+                            .map(|d| {
+                                (chrono::Local::now().date_naive()
+                                    - d.with_timezone(&chrono::Local).date_naive())
+                                .num_days()
+                            })
+                            .unwrap_or(2);
+                            let heading = match age {
+                                0 => "Dnes",
+                                1 => "Včera",
+                                _ => "Starší",
+                            };
+                            if previous != heading {
+                                ui.weak(heading);
+                                previous = heading;
+                            }
+                        }
+                        let t = thread(r);
+                        let row = ui
+                            .add(
+                                Button::selectable(
+                                    t == self.thread,
+                                    s(&r["task"]).lines().next().unwrap_or("Úkol"),
+                                )
+                                .sense(Sense::click_and_drag())
+                                .truncate(),
+                            )
+                            .on_hover_text(s(&r["task"]));
+                        row.dnd_set_drag_payload(t.to_owned());
+                        row.context_menu(|ui| {
+                            ui.menu_button("Přesunout do složky", |ui| {
+                                for target in
+                                    list(&self.folders).iter().chain(std::iter::once(&V::Null))
+                                {
+                                    if target["id"] != f["id"]
+                                        && ui
+                                            .button(
+                                                target["name"].as_str().unwrap_or("Mimo složky"),
+                                            )
+                                            .clicked()
+                                    {
+                                        moved = Some((t.to_owned(), s(&target["id"]).to_owned()));
+                                        ui.close()
+                                    }
+                                }
+                            });
+                            if ui.button("Přesunout do koše").clicked() {
+                                trash = Some(t.to_owned());
+                                ui.close();
+                            }
+                            if ui.button("Archivovat konverzaci").clicked() {
+                                archive = Some(t.to_owned());
+                                ui.close();
+                            }
+                        });
+                        if row.clicked() {
+                            selected = Some((t.to_owned(), folder.to_owned()))
+                        }
+                    }
+                }
+            });
+        if let Some(t) = trash {
+            let mut removed = HashSet::new();
+            for r in self.runs.iter().filter(|r| thread(r) == t) {
+                let uid = s(&r["id"]);
+                if uuid::Uuid::parse_str(uid).is_err() {
+                    continue;
+                }
+                let path = self.db.0.join("runs").join(format!("{uid}.json"));
+                let file = objc2_foundation::NSURL::fileURLWithPath(
+                    &objc2_foundation::NSString::from_str(&path.to_string_lossy()),
+                );
+                if let Err(e) = objc2_foundation::NSFileManager::defaultManager()
+                    .trashItemAtURL_resultingItemURL_error(&file, None)
+                {
+                    self.info = e.to_string();
+                    break;
+                }
+                removed.insert(uid.to_owned());
+            }
+            self.runs.retain(|r| !removed.contains(s(&r["id"])));
+            if !self.runs.iter().any(|r| thread(r) == t) {
+                for f in self.folders.as_array_mut().into_iter().flatten() {
+                    if let Some(ts) = f["threads"].as_array_mut() {
+                        ts.retain(|v| v != &t)
+                    }
+                }
+                self.save("slozky.json");
+                if self.thread == t {
+                    self.select(String::new())
+                }
+            }
+        }
+        if let Some(uid) = toggle
+            && let Some(f) = self
+                .folders
+                .as_array_mut()
+                .and_then(|fs| fs.iter_mut().find(|f| f["id"] == uid))
+        {
+            f["collapsed"] = json!(f["collapsed"] != true);
+            self.save("slozky.json")
+        }
+        if let Some((t, to)) = moved {
+            for f in self.folders.as_array_mut().into_iter().flatten() {
+                let dest = f["id"] == to;
+                if let Some(arr) = f["threads"].as_array_mut() {
+                    arr.retain(|v| v != &t);
+                    if dest {
+                        arr.push(json!(t))
+                    }
+                }
+            }
+            if self.thread == t {
+                self.folder = to
+            }
+            self.save("slozky.json");
+        }
+        if archive.is_some() || restore.is_some() {
+            let mut ids = list(&self.settings["archived"]).to_vec();
+            if let Some(t) = restore {
+                ids.retain(|v| v != &t);
+            }
+            if let Some(t) = archive {
+                ids.push(json!(t));
+                if self.thread == t {
+                    self.select(String::new());
+                }
+            }
+            self.settings["archived"] = json!(ids);
+            self.save("settings.json");
+        }
+        if let Some(removed) = remove_folder
+            && let Some(a) = self.folders.as_array_mut()
+        {
+            a.retain(|f| f["id"] != removed);
+            if self.folder == removed {
+                self.folder.clear()
+            }
+            self.save("slozky.json")
+        }
+        if let Some((t, f)) = selected {
+            self.select(t);
+            self.folder = f
+        }
+        ui.separator();
+        control_spacing(ui);
+        ui.horizontal(|ui| {
+            if ui.button("Nastavení").clicked() {
+                self.prefs = true;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Účty").clicked() {
+                    self.panels.accounts = true;
+                }
+            });
+        });
+    }
+    fn conversation(&mut self, ui: &mut Ui) {
+        let mut action = None;
+        let mut restore = None;
+        let mut batch = None;
+
+        let mut finish = None;
+        ScrollArea::vertical()
+            .id_salt(("chat", &self.thread))
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if self.thread.is_empty() {
+                    self.welcome(ui);
+                    return;
+                }
+                for (i, r) in self
+                    .runs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| thread(r) == self.thread)
+                {
+                    ui.add_space(14.);
+                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                        Frame::new()
+                            .fill(raised(ui))
+                            .corner_radius(18)
+                            .inner_margin(Margin::symmetric(16, 11))
+                            .show(ui, |ui| {
+                                ui.set_max_width((ui.available_width() - 65.).max(120.));
+                                ui.label(RichText::new(s(&r["task"])).size(14.));
+                            });
+                    });
+                    if let Some(p) = r["folder"].as_str() {
+                        ui.small(p);
+                    }
+                    for p in list(&r["photos"]).iter().chain(list(&r["shots"])) {
+                        if let Ok(url) = url::Url::parse(s(p))
+                            && let Ok(file) = url.to_file_path()
+                            && file.starts_with(&self.db.0)
+                            && file.is_file()
+                            && !file.is_symlink()
+                            && file.extension().is_some_and(|x| {
+                                matches!(x.to_str(), Some("jpg" | "jpeg" | "png" | "heic"))
+                            })
+                        {
+                            if !self.classic.history.contains_key(&file)
+                                && let Ok(im) = image::open(&file)
+                            {
+                                let im = im.thumbnail(260, 260).into_rgba8();
+                                self.classic.history.insert(
+                                    file.clone(),
+                                    ui.ctx().load_texture(
+                                        "attachment",
+                                        ColorImage::from_rgba_unmultiplied(
+                                            [im.width() as usize, im.height() as usize],
+                                            im.as_raw(),
+                                        ),
+                                        Default::default(),
+                                    ),
+                                );
+                            }
+                            let clicked = if let Some(t) = self.classic.history.get(&file) {
+                                ui.add(
+                                    Image::new((t.id(), t.size_vec2() * 0.5))
+                                        .corner_radius(10)
+                                        .sense(Sense::click()),
+                                )
+                                .on_hover_text("Otevřít fotku")
+                                .clicked()
+                            } else {
+                                ui.link(file.file_name().unwrap_or_default().to_string_lossy())
+                                    .clicked()
+                            };
+                            if clicked {
+                                let _ = std::process::Command::new("/usr/bin/open")
+                                    .arg(file)
+                                    .spawn();
+                            }
+                        }
+                    }
+                    for step in list(&r["steps"]) {
+                        ui.push_id(s(&step["id"]), |ui| {
+                            ui.collapsing(
+                                format!("{} · {}", s(&step["model"]["model"]), s(&step["title"])),
+                                |ui| {
+                                    for note in list(&step["notes"]) {
+                                        ui.weak(s(note));
+                                    }
+                                    ui.small(s(&step["instructions"]));
+                                    let tokens =
+                                        step["usage"]["input"].as_u64().unwrap_or_default()
+                                            + step["usage"]["output"].as_u64().unwrap_or_default();
+                                    if tokens > 0 {
+                                        ui.small(format!("{tokens} tokenů"));
+                                    }
+                                    answer(ui, s(&step["output"]));
+                                },
+                            );
+                        });
+                    }
+                    if let Some(refs) = r["stack"].as_str() {
+                        ui.collapsing("Zdroje · Stack Overflow", |ui| {
+                            for line in refs.lines() {
+                                if line.starts_with("https://stackoverflow.com/a/") {
+                                    ui.hyperlink(line);
+                                } else {
+                                    ui.label(line);
+                                }
+                            }
+                        });
+                    }
+                    let answer_text = s(&r["result"]);
+                    answer(ui, answer_text.trim_end().trim_end_matches("<<<HOTOVO>>>"));
+                    if r["skill"] == "grilling"
+                        && answer_text.trim_end().ends_with("<<<HOTOVO>>>")
+                        && ui.button("Potvrdit zadání a pokračovat").clicked()
+                    {
+                        finish = Some(
+                            answer_text
+                                .trim_end()
+                                .trim_end_matches("<<<HOTOVO>>>")
+                                .trim()
+                                .to_owned(),
+                        );
+                    }
+
+                    if let Ok(url) = url::Url::parse(s(&r["map"]))
+                        && let Ok(path) = url.to_file_path()
+                        && path.starts_with(self.db.0.join("grafy"))
+                        && path.is_file()
+                        && ui.link("Mapa projektu").clicked()
+                    {
+                        let _ = std::process::Command::new("/usr/bin/open")
+                            .arg(path)
+                            .spawn();
+                    }
+                    if !web(r)
+                        && let Ok(url) = url::Url::parse(s(&r["folder"]))
+                        && let Ok(dir) = url.to_file_path()
+                    {
+                        if r["snapshot"].is_string() {
+                            CollapsingHeader::new(format!(
+                                "Záloha · {} změn",
+                                list(&r["changes"]).len()
+                            ))
+                            .id_salt(("snapshot", s(&r["id"])))
+                            .show(ui, |ui| {
+                                for item in list(&r["changes"]) {
+                                    ui.monospace(s(item));
+                                }
+                                if ui
+                                    .add_enabled(
+                                        self.rx.is_none(),
+                                        Button::new("Obnovit ze zálohy"),
+                                    )
+                                    .clicked()
+                                {
+                                    restore = Some(i)
+                                }
+                            });
+                        }
+                        let ds = list(&r["proposals"]);
+                        if !ds.is_empty() {
+                            ui.add_enabled_ui(self.rx.is_none(), |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    if ds.iter().any(|d| d["applied"] != true)
+                                        && ui.button("Uložit všechny návrhy").clicked()
+                                    {
+                                        batch = Some((i, false))
+                                    }
+                                    if ds.iter().any(|d| d["applied"] == true)
+                                        && ui.button("Vrátit změny úkolu").clicked()
+                                    {
+                                        batch = Some((i, true))
+                                    }
+                                    if ui.button("Ukázat projekt").clicked() {
+                                        let _ = std::process::Command::new("/usr/bin/open")
+                                            .arg(&dir)
+                                            .spawn();
+                                    }
+                                });
+                            });
+                        }
+                        for (j, draft) in ds.iter().enumerate() {
+                            let dir = match draft["projectIndex"].as_u64().unwrap_or_default() {
+                                0 => dir.clone(),
+                                n => {
+                                    let Some(p) = list(&r["moreFolders"])
+                                        .get(n as usize - 1)
+                                        .and_then(local_path)
+                                    else {
+                                        continue;
+                                    };
+                                    p
+                                }
+                            };
+                            ui.push_id((i, j), |ui| {
+                                ui.collapsing(
+                                    format!("Návrh · {}", dir.join(s(&draft["path"])).display()),
+                                    |ui| {
+                                        ui.strong("Původní obsah");
+                                        ui.code(
+                                            draft["before"].as_str().unwrap_or("(nový soubor)"),
+                                        );
+                                        ui.strong("Nový obsah");
+                                        ui.code(s(&draft["text"]));
+                                        if ui
+                                            .button(if draft["applied"] == true {
+                                                "Vrátit změnu"
+                                            } else {
+                                                "Schválit a uložit soubor"
+                                            })
+                                            .clicked()
+                                        {
+                                            action = Some((i, j, dir.clone()));
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                    }
+                    if let Some(err) = r["error"].as_str() {
+                        ui.colored_label(ui.visuals().error_fg_color, err);
+                    } else if r["state"] == "cancelled" {
+                        ui.weak("Přerušeno");
+                    }
+                    if ui.small_button("Exportovat výsledek").clicked()
+                        && let Some(file) =
+                            rfd::FileDialog::new().set_file_name("OnZy.md").save_file()
+                        && let Err(e) = std::fs::write(file, s(&r["result"]))
+                    {
+                        self.info = e.to_string();
+                    }
+                    if ui.small_button("Kopírovat").clicked() {
+                        ui.ctx().copy_text(s(&r["result"]).to_owned())
+                    }
+                    ui.separator();
+                }
+            });
+        if let Some(text) = finish {
+            self.skill.clear();
+            self.input = format!("Proveď toto potvrzené zadání.\n{text}");
+            self.classic.focus = true;
+        }
+        if let Some(i) = restore
+            .or_else(|| batch.map(|v| v.0))
+            .or_else(|| action.as_ref().map(|v| v.0))
+        {
+            let mut run = self.runs[i].clone();
+            let db = self.db.clone();
+            let (tx, rx) = mpsc::channel();
+            self.rx = Some(rx);
+            self.stop = Arc::default();
+            let stop = self.stop.clone();
+            let ctx = ui.ctx().clone();
+            self.info = "Kontroluji soubory projektu…".into();
+            std::thread::spawn(move || {
+                let result = if restore.is_some() {
+                    backup::restore(&db, &mut run)
+                } else {
+                    backup::edit(
+                        &db,
+                        &mut run,
+                        &stop,
+                        action.map(|(_, j, dir)| (j, dir)),
+                        batch.is_some_and(|v| v.1),
+                    )
+                };
+                let mut msg = match result {
+                    Ok(n) => format!("Změněno souborů · {n}"),
+                    Err(e) => e.to_string(),
+                };
+                if let Err(e) = db.save(&format!("runs/{}.json", s(&run["id"])), &run) {
+                    msg.push_str(&format!(" · Stav nelze uložit · {e}"))
+                }
+                let _ = tx.send(Event::Edited(run, msg));
+                ctx.request_repaint();
+            });
+        }
+    }
+}
+impl eframe::App for App {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.poll();
+        self.updates.tick(ctx);
+        self.classic.checks.show(ctx);
+        let revision = usage_revision();
+        if self.usage_revision != revision {
+            self.usage_revision = revision;
+            self.classic.refresh = None;
+            self.totals = self.db.totals();
+        }
+        if self.rx.is_none() {
+            self.approvals = None;
+            self.pending = None
+        }
+        if let Some(rx) = &self.approvals {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            if self.pending.is_none() {
+                self.pending = rx.try_recv().ok()
+            }
+        }
+        if let Some(req) = &self.pending {
+            let mut choice = None;
+            Window::new("Povolit akci?")
+                .collapsible(false)
+                .resizable(true)
+                .default_width(430.)
+                .show(ctx, |ui| {
+                    ui.label(
+                        "Zkontrolujte cíl a celý obsah. Akce může změnit data nebo je předat modelu.",
+                    );
+                    ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                        ui.monospace(&req.message);
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Zamítnout").clicked() {
+                            choice = Some(false)
+                        }
+                        if ui.button("Povolit jednou").clicked() {
+                            choice = Some(true)
+                        }
+                    });
+                });
+            if let Some(yes) = choice {
+                let _ = req.reply.send(yes);
+                self.pending = None
+            }
+        }
+
+        if self.rx.is_none()
+            && self.photos.len() < 6
+            && ctx.memory(|m| m.has_focus(Id::new("compose")))
+            && ctx.input(|i| i.key_pressed(Key::V) && (i.modifiers.command || i.modifiers.ctrl))
+        {
+            self.pasted
+                .retain(|f| self.photos.iter().any(|p| p == f.path()));
+            match platform::pasted_photo() {
+                Ok(Some(file)) => {
+                    self.photos.push(file.path().to_owned());
+                    self.pasted.push(file)
+                }
+                Err(e) => self.info = e.to_string(),
+                _ => {}
+            }
+        }
+        self.receive_phone(ctx);
+        self.tools.show(ctx, &mut self.input, &self.db);
+        if std::mem::take(&mut self.tools.connectors.setup) {
+            self.panels.setup = true;
+        }
+        if self.tools.browser.catalog {
+            self.library = false
+        }
+        if std::env::var_os("ONZY_SMOKE").is_some() {
+            if ctx.cumulative_frame_nr() == 0 {
+                if std::env::var_os("ONZY_GRAPH_WEB_TEST").is_some() {
+                    self.skill = engine::GRAPH_WEB.into();
+                    self.project = Some(self.db.0.join("Český projekt"));
+                    self.site = "example.org".into();
+                    self.input = "Porovnej mapu projektu se stránkou https://example.org/".into();
+                }
+                if std::env::var_os("ONZY_FREE_LOGIN_TEST").is_some() {
+                    self.free_catalog.preview_login();
+                }
+                if std::env::var_os("ONZY_FREE_TEST").is_some() {
+                    self.free_catalog.open = true;
+                }
+                if std::env::var_os("ONZY_CONTACT_TEST").is_some() {
+                    self.updates.preview(true);
+                }
+                if std::env::var_os("ONZY_UPDATE_TEST").is_some() {
+                    self.updates.preview(false);
+                }
+                self.tools.browser.open = std::env::var_os("ONZY_WEB_TEST").is_some();
+                if std::env::var_os("ONZY_TOOLS_TEST").is_some() {
+                    self.tools.open = true;
+                }
+                if std::env::var_os("ONZY_CONNECTORS_TEST").is_some() {
+                    self.tools.open = true;
+                    self.tools.connectors.show = true;
+                }
+                if std::env::var_os("ONZY_LOCAL_TEST").is_some() {
+                    self.panels.local(true, ctx, &self.db);
+                }
+                if std::env::var_os("ONZY_ACCOUNTS_TEST").is_some() {
+                    self.panels.accounts = true;
+                }
+                self.classic.prompts_tab = std::env::var_os("ONZY_PROMPT_TEST").is_some();
+                self.library = !self.tools.browser.open;
+                if std::env::var_os("ONZY_USAGE_TEST").is_some()
+                    && std::env::var_os("ONZY_OFFLINE").is_some()
+                {
+                    self.totals.insert("opus".into(), [14, 1234567]);
+                    self.totals
+                        .insert("gemini-4-hydrogen-medium".into(), [12345, 45678]);
+                }
+                if std::env::var_os("ONZY_LIMITS_TEST").is_some()
+                    && std::env::var_os("ONZY_OFFLINE").is_some()
+                {
+                    let now = chrono::Utc::now().timestamp();
+                    for (key, plan, p) in [
+                        ("claude", "Max", 43.),
+                        ("chatgpt", "Plus", 22.),
+                        ("gemini", "Free", 67.),
+                    ] {
+                        let mut st = accounts::Status {
+                            signed: true,
+                            plan: Some(plan.into()),
+                            ..Default::default()
+                        };
+                        if key != "gemini" {
+                            st.limits.push(("5 h".into(), p, now + 8240, String::new()));
+                        }
+                        st.limits
+                            .push(("Týden".into(), p + 19., now + 207300, String::new()));
+                        self.panels.profiles.push((key, 0, st));
+                    }
+                }
+                if std::env::var_os("ONZY_CHECK_TEST").is_some() {
+                    self.classic.checks.preview();
+                }
+                if std::env::var_os("ONZY_PARALLEL_TEST").is_some() {
+                    self.classic.parallel = true;
+                    self.input = "Pro novou kavárnu v Brně napiš:
+- Krátký slogan
+- Pozvánku na otevření
+- Popisek na Instagram"
+                        .into();
+                }
+                if std::env::var_os("ONZY_THINK_TEST").is_some() {
+                    self.classic.preview_thinking = true;
+                    self.classic.orbit.preview(ctx.input(|i| i.time));
+                }
+                if let Ok(section) = std::env::var("ONZY_PREFS_TEST") {
+                    self.prefs = true;
+                    self.classic.section = section.parse().unwrap_or_default();
+                }
+            }
+            if let Some(path) = std::env::var_os("ONZY_PREVIEW")
+                && std::env::var_os("ONZY_OFFLINE").is_some()
+            {
+                if ctx.cumulative_frame_nr() == 3 {
+                    ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
+                }
+                for event in ctx.input(|i| i.events.clone()) {
+                    if let eframe::egui::Event::Screenshot { image, .. } = event {
+                        let rgba: Vec<u8> =
+                            image.pixels.iter().flat_map(|p| p.to_array()).collect();
+                        let _ = image::save_buffer(
+                            &path,
+                            &rgba,
+                            image.width() as u32,
+                            image.height() as u32,
+                            image::ColorType::Rgba8,
+                        );
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                    }
+                }
+            }
+            if ctx.cumulative_frame_nr() > 30
+                || ctx.cumulative_frame_nr() > 3 && std::env::var_os("ONZY_PREVIEW").is_none()
+            {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+            ctx.request_repaint();
+        }
+        if self
+            .panels
+            .show(ctx, &self.db, &self.settings, self.rx.is_some())
+        {
+            self.totals = self.db.totals();
+        }
+        if self.panels.busy() && ctx.input(|i| i.viewport().close_requested()) {
+            self.panels.cancel();
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
+        if self.panels.setup {
+            self.tools.browser.open = false;
+            self.tools
+                .browser
+                .panel(ctx, true, &mut self.tools.text, &self.db);
+            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Period)) {
+                self.panels.cancel()
+            }
+            CentralPanel::default().show(ctx, |_| {});
+            return;
+        }
+        if self.rx.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N)) {
+            self.select(String::new());
+            ctx.memory_mut(|m| m.request_focus(Id::new("compose")));
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Period)) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.panels.cancel()
+        }
+
+        if self.rx.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            self.stop.store(true, Ordering::Relaxed);
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
+        if self.rx.is_none() {
+            for path in ctx.input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .filter_map(|file| file.path.clone())
+                    .collect::<Vec<_>>()
+            }) {
+                if path.is_dir() {
+                    self.attach(path)
+                } else if path.extension().is_some_and(|ext| {
+                    matches!(
+                        ext.to_string_lossy().to_lowercase().as_str(),
+                        "png" | "jpeg" | "jpg" | "heic"
+                    )
+                }) && self.photos.len() < 6
+                {
+                    self.photos.push(path)
+                }
+            }
+        }
+        if std::mem::take(&mut self.panels.free_catalog) {
+            self.panels.accounts = false;
+            self.free_catalog.open = true;
+        }
+        self.free_catalog
+            .show(ctx, &mut self.settings, &self.db, self.rx.is_some());
+        self.options(ctx);
+        self.layout(ctx);
+        if !self.panels.setup && self.pending.is_none() {
+            self.updates.dialogs(ctx);
+        }
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed)
+    }
+}
+
+#[test]
+fn classic_sidebar_restores_attached_folders() -> onzy::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(temp.path().join("db"), None)?)?;
+    let a = temp.path().join("a");
+    let b = temp.path().join("b");
+    std::fs::create_dir_all(a.join("nested"))?;
+    std::fs::create_dir_all(&b)?;
+    app.attach(a.clone());
+    app.attach(a.join("nested"));
+    app.attach(b.clone());
+    assert_eq!(app.more.len(), 1);
+    app.runs.push(json!({"id":"test","folder":url::Url::from_directory_path(&a).unwrap().to_string(),"moreFolders":[url::Url::from_directory_path(&b).unwrap().to_string()]}));
+    app.select("test".into());
+    assert_eq!(app.project.as_ref(), Some(&a));
+    assert_eq!(app.more, vec![b]);
+    app.folders = json!([{"id":"f","threads":[]}]);
+    app.folder = "f".into();
+    app.assign();
+    assert_eq!(group(&app.db.load("slozky.json", json!([]))?, "test"), "f");
+    app.select(String::new());
+    assert!(app.project.is_none() && app.more.is_empty());
+    Ok(())
+}
+
+#[test]
+fn setup_only_on_first_launch() -> onzy::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = Store::init(temp.path().join("db"), None)?;
+    assert!(App::new(db.clone())?.panels.setup);
+    db.save("setup.json", &json!(true))?;
+    assert!(!App::new(db)?.panels.setup);
+    Ok(())
+}

@@ -1,0 +1,27 @@
+[package]
+name = "onzy"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+ttf-parser = "0.25"
+semver = "1"
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow"] }
+serde_json = "1"
+chrono = "0.4"
+uuid = {version = "1", features = ["v4"]}
+rfd = "0.15"
+url = "2"
+tempfile = "3"
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png","jpeg"] }
+
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = {version = "0.3",default-features=false,features=["std","NSWindow","NSView","NSResponder","NSApplication","NSPasteboard","NSGraphics","NSTextView","NSText","NSImage","NSFontDescriptor","objc2-core-foundation","NSBitmapImageRep","NSImageRep"]}
+objc2-web-kit = {version="0.3",default-features=false,features=["std","objc2-app-kit","WKWebView","WKFindConfiguration","WKFindResult","WKWebViewConfiguration","WKWebsiteDataStore","WKNavigation","WKFrameInfo","WKContentWorld","objc2-core-foundation","block2"]}
+objc2-vision = {version="0.3", default-features=false,features=["std","VNClassifyImageRequest","VNDetectBarcodesRequest","VNRecognizeTextRequest","VNRequest","VNRequestHandler","VNObservation","VNTypes"]}
+block2 = "0.6"
+tiny_http = "0.12"
+qrcode = {version="0.14",default-features=false}
+security-framework = "3"
