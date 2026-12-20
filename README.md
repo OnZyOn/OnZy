@@ -1,5 +1,7 @@
 # OnZy 0.4 pro macOS 26
 
+**OnZy 0.4 jsme přepsali ze Swiftu do jazyka Rust.**
+
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro Apple Silicon. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
 
 ![Hlavní okno OnZy](docs/onzy.png)
