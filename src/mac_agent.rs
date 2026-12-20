@@ -58,12 +58,17 @@ fn consent(
 }
 
 fn target(db: &Store, root: &Path, name: &str) -> Result<PathBuf> {
-    let p = root.join(name);
+    // Joining a verbatim Windows path can normalize away parent components.
+    let input = Path::new(name);
     if name.chars().any(char::is_control)
-        || p.components().any(|c| matches!(c, Component::ParentDir))
-        || backup::protected(&p)
-        || p.is_symlink()
+        || input
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
     {
+        return Err("Neplatná cesta".into());
+    }
+    let p = root.join(input);
+    if backup::protected(&p) || p.is_symlink() {
         return Err("Chráněná cesta nebo odkaz".into());
     }
     let real = if p.try_exists()? {
@@ -327,8 +332,8 @@ mod tests {
         );
         handle.join().unwrap();
         assert!(!root.join("test").exists());
-        for name in ["../other", ".env", "db", "auth.json"] {
-            assert!(target(&db, &root, name).is_err())
+        for name in ["../other", "nested/../file", ".env", "db", "auth.json"] {
+            assert!(target(&db, &root, name).is_err(), "{name}")
         }
         Ok(())
     }

@@ -809,9 +809,12 @@ impl Drop for LocalGuard {
 }
 
 pub(crate) fn reserve_local(path: &Path, stop: &AtomicBool) -> Result<LocalGuard> {
+    // Windows LockFileEx needs more than append-only access.
     let file = fs::OpenOptions::new()
         .create(true)
-        .append(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
         .open(path)?;
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -867,7 +870,7 @@ fn local_lock_serializes_clients() -> Result<()> {
     let path = dir.path().join("lock");
     let stop = AtomicBool::new(false);
     let lock = reserve_local(&path, &stop)?;
-    let other = fs::File::open(&path)?;
+    let other = fs::OpenOptions::new().read(true).write(true).open(&path)?;
     assert!(matches!(
         other.try_lock(),
         Err(fs::TryLockError::WouldBlock)
