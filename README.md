@@ -6,6 +6,28 @@ OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální mo
 
 ![Hlavní okno OnZy](docs/onzy.png)
 
+## Instalace na Macu
+
+Pro macOS 26 a novější na čipech Apple Silicon si v [posledním vydání](https://github.com/OnZyOn/OnZy/releases/latest) vyberte jednu z následujících možností podle dostupných souborů.
+
+- **macOS-Installer.zip** – rozbalte archiv. Nejdříve otevřete **1 – Začněte zde** a poté přiložený PKG.
+- **PKG** – otevřete instalační balíček a zvolte **Pokračovat → Instalovat**. Instalátor umístí OnZy do Aplikací. Může vyžadovat potvrzení správce.
+- **DMG** – otevřete obraz disku a návod **1 – Začněte zde**. Přetáhněte OnZy na zástupce **Aplikace** a obraz vysuňte.
+- **ZIP** – rozbalte archiv s aplikací a přetáhněte ji do Aplikací. Archivy označené „source“ obsahují zdrojový kód.
+
+Otevřete OnZy ve Finderu ze složky **Aplikace**.
+
+### Když Apple nemůže ověřit aplikaci nebo instalátor
+
+Vydání bez certifikátu Developer ID a notarizace může macOS zablokovat už při otevření instalačního balíčku. Následující postup použijte jen pro ověřený soubor OnZy, jehož zdroji důvěřujete.
+
+1. V upozornění klikněte na **Hotovo**.
+2. Otevřete ** → Nastavení systému → Soukromí a zabezpečení**.
+3. Dole u názvu zablokovaného souboru zvolte **Přesto otevřít**. Pokud tlačítko chybí, zopakujte pokus o otevření a vraťte se do nastavení.
+4. Potvrďte totožnost a klikněte na **Otevřít**. U PKG dokončete instalaci.
+
+Pokud systém hlásí škodlivý kód nebo poškozený soubor, zastavte instalaci. [Podrobnosti a obrázky na webu Apple](https://support.apple.com/cs-cz/102445).
+
 ## Windows 10 a 11
 
 Spusťte `OnZy-0.5.2-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
@@ -16,7 +38,7 @@ Pro vytvoření instalátoru a ZIPu na Macu potřebujete MinGW-w64, NSIS, Python
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.5.2.zip`. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.5.2.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -30,8 +52,6 @@ OnZy otevřete bez Claude, ChatGPT, Ollamy, Homebrew i Pythonu. V průvodci lze 
 Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro média jsou napsané v Rustu. [Přehled migrace](MIGRACE.md) popisuje změny oproti verzi 0.3.
 
 ## Spuštění
-
-Rozbalte `dist/OnZy-0.5.2.zip` a přetáhněte OnZy 0.5.2.app do Aplikací. Otevřete ji odtud. Místní sestavení má podpis ad hoc bez notarizace. Balíček je sestaven pro Apple Silicon.
 
 Verze 0.5.2 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
