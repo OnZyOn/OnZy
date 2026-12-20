@@ -207,6 +207,8 @@ impl Catalog {
                     ui.collapsing("Další služby na webu · ověřte si tarif",|ui|{
                         ui.weak("Otevřou se v prohlížeči. OnZy jim neposílá zadání ani soubory.");
                         for (name,url,terms) in [
+                            ("Adobe Firefly · obrázky a video","https://firefly.adobe.com/","Zdarma s denním limitem"),
+                            ("Perplexity · vyhledávání","https://www.perplexity.ai/","Základní tarif Standard zdarma"),
                             ("Meshy · 3D","https://www.meshy.ai/cs","Omezený tarif zdarma na webu"),
                             ("ChatXPR","https://chatxpr.ai/?country=cz","Placená zkouška, automatické obnovení"),
                             ("All Chatbots AI · obrázky","https://allchatbots.ai/images","Předplatné, zkouška může přejít na placený tarif"),
