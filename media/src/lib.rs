@@ -138,6 +138,13 @@ fn run(py: Python<'_>, raw: &str) -> PyResult<()> {
         let tmp = root.join(format!(".onzy-{}", std::process::id()));
         fs::write(&tmp, json!(files).to_string())?;
         fs::rename(tmp, root.join(".onzy.json"))?;
+        // A final file can finish between two samples. Report completion only
+        // after every size matches and the manifest is in place.
+        let total = files
+            .values()
+            .try_fold(0u64, |sum, n| sum.checked_add(*n))
+            .ok_or_else(|| invalid("Neplatná velikost modelu"))?;
+        println!("{}", json!({"done":total,"total":total}));
         return Ok(());
     }
     let opts = PyDict::new(py);

@@ -552,6 +552,7 @@ fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16, p: &Progr
     if !complete(&dir) {
         return Err("Neúplné váhy modelu".into());
     }
+    p.stage("Hugging Face · ověřeno · 100 %");
     Ok(())
 }
 pub fn generate(
