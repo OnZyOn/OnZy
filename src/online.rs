@@ -69,6 +69,30 @@ pub fn available(settings: &V) -> Result<Vec<&'static str>> {
     let data = request(&key(id)?, None, &AtomicBool::new(false))?;
     catalog_ids(&serde_json::from_str(&data)?)
 }
+/// A separate credential can be stored for each model.
+pub fn verified(settings: &V, stop: &AtomicBool) -> Vec<String> {
+    let mut by_key = std::collections::HashMap::new();
+    let mut result = vec![];
+    if !engine::permitted(settings, "groq") {
+        return result;
+    }
+    for model in selected(settings) {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        if let Ok(secret) = key(model.id) {
+            let available = by_key.entry(secret).or_insert_with_key(|token| {
+                request(token, None, stop)
+                    .and_then(|raw| catalog_ids(&serde_json::from_str(&raw)?))
+                    .unwrap_or_default()
+            });
+            if available.contains(&model.id) {
+                result.push(model.id.to_owned());
+            }
+        }
+    }
+    result
+}
 fn key(id: &str) -> Result<String> {
     lookup(id).ok_or("Neznámý model")?;
     let data = get_generic_password(SERVICE, id)

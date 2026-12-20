@@ -10,6 +10,7 @@ struct Change {
 #[derive(Default)]
 pub(super) struct Catalog {
     pub open: bool,
+    pub changed: bool,
     available: Option<Vec<&'static str>>,
     refresh: Option<mpsc::Receiver<Option<Vec<&'static str>>>>,
     focus: bool,
@@ -97,6 +98,7 @@ impl Catalog {
         }
         self.editing = None;
         update_selection(settings, change.id, change.connected);
+        self.changed = true;
         if let Err(e) = db.save("settings.json", settings) {
             self.notice = format!("Nastavení se nepodařilo uložit · {e}");
             return;
@@ -202,6 +204,17 @@ impl Catalog {
                 }
                 ScrollArea::vertical().id_salt("free_models").min_scrolled_height(height-160.).max_height(height-160.).scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui,|ui|{
                     ui.set_width(ui.available_width()-10.);
+                    ui.collapsing("Další služby na webu · ověřte si tarif",|ui|{
+                        ui.weak("Otevřou se v prohlížeči. OnZy jim neposílá zadání ani soubory.");
+                        for (name,url,terms) in [
+                            ("Meshy · 3D","https://www.meshy.ai/cs","Omezený tarif zdarma na webu"),
+                            ("ChatXPR","https://chatxpr.ai/?country=cz","Placená zkouška, automatické obnovení"),
+                            ("All Chatbots AI · obrázky","https://allchatbots.ai/images","Předplatné, zkouška může přejít na placený tarif"),
+                            ("Chatbox AI · obrázky","https://chat-box.ai/app/image","Placené předplatné"),
+                        ]{
+                            ui.horizontal_wrapped(|ui|{ui.hyperlink_to(name,url);ui.weak(terms);});
+                        }
+                    });
                     for (i,model) in MODELS.iter().enumerate(){
                         let connected=active.iter().any(|m|m.id==model.id);
                         let missing=self.available.as_ref().is_some_and(|ids|!ids.contains(&model.id));

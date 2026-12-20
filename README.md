@@ -1,6 +1,6 @@
-# OnZy 0.5.1 pro macOS a Windows
+# OnZy 0.5.2 pro macOS a Windows
 
-**OnZy 0.5.1 je multiplatformní aplikace v Rustu.**
+**OnZy 0.5.2 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
 
@@ -8,7 +8,7 @@ OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální mo
 
 ## Windows 10 a 11
 
-Spusťte `OnZy-0.5.1-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
+Spusťte `OnZy-0.5.2-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
 
 Na Windows s Rustem a Microsoft C++ Build Tools sestavíte vývojovou verzi pomocí `cargo build --locked --release`. Pro média spusťte také `cargo build --manifest-path media/Cargo.toml --locked --release` a zkopírujte `media/target/release/onzy_media.dll` jako `target/release/onzy_media.pyd`. Testy spustíte přes `cargo test --locked --release`.
 
@@ -16,14 +16,14 @@ Pro vytvoření instalátoru a ZIPu na Macu potřebujete MinGW-w64, NSIS, Python
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.5.1.zip`. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.5.2.zip`. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
 OnZy otevřete bez Claude, ChatGPT, Ollamy, Homebrew i Pythonu. V průvodci lze zvolit **Pokračovat do OnZy** a používat například prohlížeč. Průvodce znovu otevřete v Nastavení přes **Nastavit a nainstalovat služby**.
 
-- Pro Claude a ChatGPT nabízí OnZy [Claude Code](https://code.claude.com/docs/en/setup) a [Codex CLI](https://github.com/openai/codex). Po instalaci otevřete **Účty a přihlášení**, zvolte **Přihlásit** u příslušné služby a dokončete přihlášení v prohlížeči.
-- [Ollama](https://ollama.com/download/mac) se instaluje do ~/Applications. Vyberte **Spustit**, potvrďte případný dotaz macOS a v katalogu stáhněte konkrétní model. Pro místní chat zvolte Free bez projektu.
+- Pro Claude a ChatGPT nabízí OnZy [Claude Code](https://code.claude.com/docs/en/setup) a [Codex CLI](https://github.com/openai/codex). Po instalaci přímo v průvodci zvolte **Přihlásit** u příslušné služby a dokončete přihlášení v prohlížeči.
+- [Ollama](https://ollama.com/download/mac) se instaluje do ~/Applications. V katalogu vyberte **Stáhnout**. Pokud nástroj chybí, potvrďte jeho instalaci. OnZy jej spustí a naváže stahováním zvoleného modelu. Pro místní chat zvolte Free bez projektu.
 - Pro modely z Hugging Face je k dispozici [uv](https://docs.astral.sh/uv/getting-started/installation/). Python a knihovny se připravují až se stažením modelu. Některé modely navíc vyžadují vlastní adaptér popsaný v LOCAL.md.
 - Instalace vyžaduje internet a samostatné potvrzení. Pro nástroje příkazové řádky se spouštějí instalační skripty vydavatelů, které mohou změnit konfiguraci Terminálu. Při potížích otevřete **Návod** u dané služby.
 
@@ -31,15 +31,23 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Rozbalte `dist/OnZy-0.5.1.zip` a přetáhněte OnZy 0.5.1.app do Aplikací. Otevřete ji odtud. Místní sestavení má podpis ad hoc bez notarizace. Balíček je sestaven pro Apple Silicon.
+Rozbalte `dist/OnZy-0.5.2.zip` a přetáhněte OnZy 0.5.2.app do Aplikací. Otevřete ji odtud. Místní sestavení má podpis ad hoc bez notarizace. Balíček je sestaven pro Apple Silicon.
 
-Verze 0.5.1 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.5.2 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+
+## Modely a stahování
+
+Panel Modely vychází z přihlášených účtů a úplných místních instalací se spouštěcím prostředím. Seznam pro ChatGPT se skládá z modelů vrácených účty přes Codex, u Gemini se ověřují varianty Medium a u Groq připojené klíče. Claude používá názvy rodin modelů, Copilot automatickou volbu. Dostupná kvóta se může změnit i po načtení seznamu. Pro ruční obnovení otevřete Účty a limity.
+
+U Ollamy se průběh zobrazuje po vrstvách. U Hugging Face se odhaduje z velikosti souborů na disku. Rychlost a zbývající čas se zpřesňují během přenosu. U instalačních nástrojů, které neposkytují velikost ani stav přenosu, se zobrazuje jen probíhající krok.
+
+V katalogu Free najdete i odkazy na webové služby. Ty se otevírají samostatně, mají vlastní cenové podmínky a neúčastní se automatického zpracování úloh.
 
 ## Aktualizace a kontakt
 
-Při spuštění a poté každých 24 hodin zkontroluje OnZy nejnovější veřejné stabilní vydání na [GitHubu](https://github.com/OnZyOn/OnZy/releases). V **Nastavení → Obecné → Aktualizace** lze kontrolu spustit ručně. Po potvrzení se otevře stránka konkrétního vydání. Balíček stáhněte a aplikaci vyměňte ručně. U soukromého repozitáře nemá anonymní kontrola přístup k vydáním. Režim ONZY_OFFLINE automatickou i ruční kontrolu vypne.
+Při spuštění a poté každých 24 hodin zkontroluje OnZy nejnovější veřejné stabilní vydání na [GitHubu](https://github.com/OnZyOn/OnZy/releases). V **Nastavení → Obecné → Aktualizace** lze kontrolu spustit ručně. Tlačítko **Stáhnout a ověřit aktualizaci** uloží balíček pro váš systém do složky Updates v profilu OnZy. Aplikace zkontroluje velikost a SHA-256 podle údajů GitHubu. Pokud vydání neobsahuje vhodný balíček s kontrolním součtem, lze otevřít stránku vydání. Před instalací ukončete OnZy. U soukromého repozitáře nemá anonymní kontrola přístup k vydáním. Režim ONZY_OFFLINE automatickou i ruční kontrolu vypne.
 
-Pro vydání změňte verzi v Cargo.toml, aktualizujte Cargo.lock a sestavte aplikaci. V GitHub Releases publikujte stabilní vydání se stejnou verzí, například v0.5.1, a přiložte instalační ZIP. Samotné odeslání změn do repozitáře upozornění nevyvolá.
+Pro vydání změňte verzi v Cargo.toml, aktualizujte Cargo.lock a sestavte aplikaci. V GitHub Releases publikujte stabilní vydání se stejnou verzí, například v0.5.2, a přiložte instalační ZIP. Samotné odeslání změn do repozitáře upozornění nevyvolá.
 
 Kliknutím na podpis vpravo dole zobrazíte kontakt na autora. Adresu můžete zkopírovat nebo otevřít v poštovní aplikaci.
 
@@ -100,7 +108,7 @@ Běžný `scripts/build-app.sh` vytváří místní balíček s podpisem ad hoc.
 1. Na Macu s Apple Silicon připravte Xcode s nástroji `notarytool` a `stapler`, certifikát Developer ID Application s privátním klíčem v Klíčence a dokumentaci Rustu (`rustup component add rust-docs`).
 2. Profil pro notarizaci vytvořte interaktivně pomocí `xcrun notarytool store-credentials OnZy`. Do proměnné prostředí `ONZY_NOTARY_PROFILE` nastavte název profilu a do `ONZY_SIGN_ID` celý název identity včetně týmu podle `security find-identity -v -p codesigning`. Hesla ani privátní klíče do projektu neukládejte.
 3. Po kontrole verze v Cargo.toml spusťte `scripts/release.sh`. Skript spustí testy, podepíše modul a aplikaci, připojí potvrzení od Apple a zkontroluje rozbalený ZIP pomocí Gatekeeperu. Nový archiv s kontrolním součtem uloží do `dist/release/` až po úspěšném ověření.
-4. Vyzkoušejte instalaci ze staženého archivu na čistém Macu. Pro aktualizace použijte stabilní GitHub Release v repozitáři OnZyOn/OnZy se značkou odpovídající verzi, například `v0.5.1`. Přiložte ověřený ZIP a soubor SHA-256.
+4. Vyzkoušejte instalaci ze staženého archivu na čistém Macu. Pro aktualizace použijte stabilní GitHub Release v repozitáři OnZyOn/OnZy se značkou odpovídající verzi, například `v0.5.2`. Přiložte ověřený ZIP a soubor SHA-256.
 
 ## Autorská práva
 

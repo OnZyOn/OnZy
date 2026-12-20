@@ -119,7 +119,7 @@ impl App {
         self.stop = Arc::default();
         let stop = self.stop.clone();
         let db = self.db.clone();
-        let settings = self.settings.clone();
+        let settings = self.runtime_settings();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let result = engine::check_with_results(

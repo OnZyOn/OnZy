@@ -151,6 +151,7 @@ fn codex_status(raw: &str) -> Status {
             Some(3) => {
                 st.models = list(&r["data"])
                     .iter()
+                    .filter(|m| m["hidden"] != true)
                     .filter_map(|m| m["model"].as_str().or(m["id"].as_str()).map(String::from))
                     .collect()
             }
@@ -277,7 +278,23 @@ pub fn free_status(service: &str, stop: &AtomicBool) -> Result<Status> {
             .find(|v| v["id"] == 1)
             .ok_or("Copilot nevrátil kvótu")?
     };
-    Ok(free_usage(service, &data))
+    let mut st = free_usage(service, &data);
+    if service == "gemini" {
+        let models = run(
+            Command::new(find("agy").ok_or("Chybí Gemini")?).arg("models"),
+            dir.path(),
+            "",
+            stop,
+        )?;
+        st.models = models
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .filter(|name| name.starts_with("gemini-"))
+            .map(str::to_owned)
+            .collect();
+        st.signed = !st.models.is_empty();
+    }
+    Ok(st)
 }
 pub fn countdown(reset: i64, now: i64) -> String {
     if reset == i64::MAX {

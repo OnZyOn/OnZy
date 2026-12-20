@@ -1,4 +1,9 @@
-use crate::{provider::*, store::Store, *};
+use crate::{
+    provider::*,
+    store::Store,
+    transfer::{Lines, Progress},
+    *,
+};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -224,7 +229,13 @@ pub fn select<'a>(
             )
         })
 }
-fn worker(python: &Path, root: &Path, request: &V, stop: &AtomicBool) -> Result<()> {
+fn worker(
+    python: &Path,
+    root: &Path,
+    request: &V,
+    stop: &AtomicBool,
+    progress: Option<&Progress>,
+) -> Result<()> {
     let exe = std::env::current_exe()?;
     let module = exe.parent().ok_or("Chybí adresář")?;
     if !module
@@ -242,7 +253,23 @@ fn worker(python: &Path, root: &Path, request: &V, stop: &AtomicBool) -> Result<
     if request["action"] != "download" {
         offline(&mut cmd);
     }
-    run(&mut cmd, root, &request.to_string(), stop)?;
+    let mut lines = Lines::default();
+    run_observed(
+        &mut cmd,
+        root,
+        &request.to_string(),
+        stop,
+        None,
+        |out, _| {
+            if let Some(p) = progress {
+                lines.poll(out, |v| {
+                    if let (Some(done), Some(total)) = (v["done"].as_u64(), v["total"].as_u64()) {
+                        p.bytes(done, total)
+                    }
+                });
+            }
+        },
+    )?;
     Ok(())
 }
 fn offline(cmd: &mut Command) {
@@ -311,9 +338,17 @@ pub fn uninstall(db: &Store, source: &str, ollama: bool, stop: &AtomicBool) -> R
     Ok(())
 }
 pub fn download(db: &Store, source: &str, stop: &AtomicBool) -> Result<()> {
-    download_at(db, source, stop, 11434)
+    download_with_progress(db, source, stop, &Progress::default())
 }
-fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16) -> Result<()> {
+pub fn download_with_progress(
+    db: &Store,
+    source: &str,
+    stop: &AtomicBool,
+    p: &Progress,
+) -> Result<()> {
+    download_at(db, source, stop, 11434, p)
+}
+fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16, p: &Progress) -> Result<()> {
     if catalog()
         .iter()
         .any(|m| m["source"] == source && m["unsupported"] == true)
@@ -324,6 +359,7 @@ fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16) -> Result
         .iter()
         .find(|m| m["source"] == source)
         .ok_or("Neznámý model")?;
+    p.stage("Čekám na přístup k modelům");
     let root = model_root(db)?;
     let _change = reserve_local(&root.join("models.lock"), stop)?;
     if m["engine"] == "Ollama" {
@@ -332,20 +368,58 @@ fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16) -> Result
             "-q",
             "--noproxy",
             "*",
-            "-fsS",
-            "--json",
+            "-sS",
+            "--no-buffer",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "86400",
+            "-H",
+            "Content-Type: application/json",
+            "--data-binary",
             "@-",
             &format!("http://127.0.0.1:{port}/api/pull"),
         ]);
-        let raw = run(
+        p.stage("Ollama · načítám seznam souborů");
+        let mut lines = Lines::default();
+        let mut digest = String::new();
+        let mut layer = 0;
+        let raw = run_observed(
             &mut cmd,
             &root,
-            &json!({"model":source,"stream":false}).to_string(),
+            &json!({"model":source,"stream":true}).to_string(),
             stop,
+            None,
+            |out, _| {
+                lines.poll(out, |v| {
+                    if let Some(id) = v["digest"].as_str() {
+                        if id != digest {
+                            layer += 1;
+                            digest = id.into();
+                            p.stage(&format!("Ollama · vrstva {layer}"));
+                        }
+                        p.bytes(
+                            v["completed"].as_u64().unwrap_or_default(),
+                            v["total"].as_u64().unwrap_or_default(),
+                        );
+                    } else if s(&v["status"]).starts_with("verifying") {
+                        p.stage("Ollama · ověřuji soubory");
+                    }
+                });
+            },
+        )
+        .map_err(|e| format!("Ollama · {e}"))?;
+        let last: V = serde_json::from_str(
+            raw.trim_end()
+                .lines()
+                .next_back()
+                .ok_or("Ollama neodpověděla.")?,
         )?;
-        if serde_json::from_str::<V>(&raw)?["status"] != "success"
-            || !local_models_at(port).iter().any(|t| t == source)
-        {
+        if let Some(error) = last["error"].as_str() {
+            return Err(format!("Ollama · {error}").into());
+        }
+        p.stage("Kontroluji instalaci");
+        if last["status"] != "success" || !local_models_at(port).iter().any(|t| t == source) {
             return Err("Ollama nepotvrdila stažení.".into());
         }
         return Ok(());
@@ -355,6 +429,7 @@ fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16) -> Result
         return Err("Složka modelu nesmí být odkaz.".into());
     }
     fs::create_dir_all(&dir)?;
+    p.stage("Připravuji prostředí Python");
     let uv = find("uv").ok_or("Chybí uv. Nainstalujte jej pro modely Hugging Face.")?;
     let python = interpreter(&root, m);
     if !executable(&python) {
@@ -391,13 +466,17 @@ fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16) -> Result
         }
         _ => {}
     }
+    p.stage("Instaluji knihovny modelu");
     run(&mut install, &root, "", stop)?;
+    p.stage("Hugging Face · soubory modelu");
     worker(
         &python,
         &root,
         &json!({"action":"download","source":source,"model":dir}),
         stop,
+        Some(p),
     )?;
+    p.stage("Ověřuji soubory modelu");
     if !complete(&dir) {
         return Err("Neúplné váhy modelu".into());
     }
@@ -455,7 +534,7 @@ pub fn generate(
         } else {
             interpreter(&root, m)
         };
-        worker(&python, &root, &request, stop)?;
+        worker(&python, &root, &request, stop, None)?;
     }
     if !output.is_file() || output.metadata()?.len() == 0 {
         return Err("Chybí výstup modelu".into());
@@ -586,17 +665,25 @@ mod tests {
                 let body = if path == "/api/pull" {
                     assert_eq!(req.method(), &tiny_http::Method::Post);
                     let body: V = serde_json::from_reader(req.as_reader())?;
-                    assert_eq!(body, json!({"model":source,"stream":false}));
+                    assert_eq!(body, json!({"model":source,"stream":true}));
                     json!({"status":"success"})
                 } else {
                     json!({"models":[{"name":source}]})
                 };
-                req.respond(tiny_http::Response::from_string(body.to_string()))?;
+                let mut response = body.to_string();
+                if path == "/api/pull" {
+                    response = format!(
+                        "{}\n{}\n",
+                        json!({"digest":"sha256:example","completed":100,"total":200}),
+                        response
+                    )
+                }
+                req.respond(tiny_http::Response::from_string(response))?;
             }
             Ok(())
         });
         let stop = AtomicBool::new(false);
-        download_at(&db, source, &stop, port)?;
+        download_at(&db, source, &stop, port, &Progress::default())?;
         handle.join().unwrap()?;
         let _guard = reserve_local(&lock, &stop)?;
         Ok(())

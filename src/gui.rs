@@ -321,6 +321,9 @@ impl App {
             self.info = e.to_string()
         }
     }
+    fn runtime_settings(&self) -> V {
+        engine::runtime_settings(&self.settings, &self.panels.profiles)
+    }
     fn candidates(&self) -> Vec<V> {
         let local = self
             .panels
@@ -330,7 +333,7 @@ impl App {
             .map(|m| s(&m["source"]).to_owned())
             .collect::<Vec<_>>();
         engine::pool(
-            &self.settings,
+            &self.runtime_settings(),
             "quick",
             self.project.is_some()
                 || self.skill == "agent"
@@ -449,6 +452,22 @@ impl App {
         }
         let candidates = self.candidates();
         if candidates.is_empty() {
+            if self.panels.busy() && self.panels.profiles.is_empty() {
+                self.info = self.panels.notice.clone();
+                return;
+            }
+            if self.panels.profiles.iter().all(|(_, _, st)| !st.signed)
+                && !self
+                    .panels
+                    .models
+                    .iter()
+                    .any(|m| m["installed"] == true && m["ready"] == true)
+            {
+                self.panels.setup = true;
+                self.panels.notice =
+                    "Vyberte službu, přihlaste účet nebo stáhněte model z katalogu.".into();
+                return;
+            }
             self.library = true;
             self.classic.prompts_tab = false;
             self.classic.model_filter = None;
@@ -502,7 +521,7 @@ impl App {
             approval: (full || engine::uses_web(&self.skill)).then_some(sender),
             task: std::mem::take(&mut self.input),
             settings: {
-                let mut cfg = self.settings.clone();
+                let mut cfg = self.runtime_settings();
                 cfg["parallel"] = json!(parallel);
                 cfg["allowedSite"] = json!(self.site);
                 cfg["localVision"] = json!(self.classic.vision);
@@ -682,7 +701,7 @@ impl App {
                     && !list(&self.settings["archived"]).iter().any(|id| id == &t)
                     && (t.is_empty() || self.runs.iter().any(|r| thread(r) == t && !web(r))) =>
             {
-                if engine::pool(&self.settings, "quick", false, false, &[]).is_empty()
+                if engine::pool(&self.runtime_settings(), "quick", false, false, &[]).is_empty()
                     && !self.panels.models.iter().any(|m| {
                         m["installed"] == true
                             && m["engine"] == "Ollama"
@@ -698,7 +717,7 @@ impl App {
                 let thread_id = if t.is_empty() { id() } else { t };
                 let mut job = Job {
                     thread: thread_id.clone(),
-                    settings: self.settings.clone(),
+                    settings: self.runtime_settings(),
                     task: text,
                     ..Default::default()
                 };
@@ -1534,7 +1553,9 @@ impl eframe::App for App {
         {
             self.totals = self.db.totals();
         }
-        if self.panels.busy() && ctx.input(|i| i.viewport().close_requested()) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && (self.updates.stop_for_exit() || self.panels.busy())
+        {
             self.panels.cancel();
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -1589,6 +1610,9 @@ impl eframe::App for App {
         }
         self.free_catalog
             .show(ctx, &mut self.settings, &self.db, self.rx.is_some());
+        if std::mem::take(&mut self.free_catalog.changed) {
+            self.classic.refresh = None;
+        }
         self.options(ctx);
         self.layout(ctx, frame);
         if !self.panels.setup && self.pending.is_none() {

@@ -541,7 +541,7 @@ impl App {
             ui.spacing_mut().item_spacing.x=gap;
             ui.spacing_mut().interact_size.y=height;
             let test=Button::new(RichText::new("Test").strong()).min_size(vec2(test_width,height));
-            start=ui.add_enabled(self.rx.is_none() && !self.panels.generating,test)
+            start=ui.add_enabled(self.rx.is_none() && !self.panels.busy(),test)
                 .on_hover_text("Otestuje všechny modely povolených služeb bez ohledu na Effort. Čerpá i placené kvóty. U médií ověří instalaci.")
                 .clicked();
             ComboBox::from_id_salt("model_filter")
@@ -595,10 +595,15 @@ impl App {
         let filter = self.classic.model_filter;
         let period = usize::from(self.classic.monthly);
         let mut rows = [vec![], vec![], vec![], vec![]];
-        for (i, (_, names)) in engine::MODEL_GROUPS.into_iter().enumerate() {
-            rows[i.min(2)].extend(names.iter().map(|&name| (name, 0)));
+        let cfg = self.runtime_settings();
+        for (i, (key, _)) in engine::MODEL_GROUPS.into_iter().enumerate() {
+            rows[i.min(2)].extend(
+                engine::names_for(&cfg, key)
+                    .into_iter()
+                    .map(|name| (name, 0)),
+            );
         }
-        rows[2].splice(..0, online::selected(&self.settings).map(|m| (m.id, 0)));
+        rows[2].splice(..0, online::selected(&cfg).map(|m| (m.id, 0)));
         let LiveModels {
             tokens: mut live,
             mut active,
@@ -613,14 +618,8 @@ impl App {
             ui.ctx().request_repaint_after(Duration::from_millis(350));
         }
         for m in &self.panels.models {
-            if m["installed"] == true {
+            if m["installed"] == true && m["ready"] == true && engine::permitted(&cfg, "local") {
                 rows[3].push((s(&m["source"]), 0))
-            }
-        }
-        // Local generation can start before the inventory refresh returns.
-        for name in &active {
-            if !rows.iter().flatten().any(|(id, _)| *id == name) {
-                rows[3].push((name.as_str(), 0));
             }
         }
         let mut historical = [0u64; 4];
@@ -670,9 +669,11 @@ impl App {
             .iter()
             .map(|(id, _)| id.to_string())
             .collect::<Vec<_>>();
-        let top = engine::lead_model(&self.settings, &candidates, &local_ids);
+        let top = engine::lead_model(&cfg, &candidates, &local_ids);
         let mode = s(&self.settings["effort"]);
-        let heading = if candidates.is_empty() {
+        let heading = if self.panels.busy() && rows.iter().all(Vec::is_empty) {
+            self.panels.notice.clone()
+        } else if candidates.is_empty() {
             format!("{mode} · Vyberte model")
         } else {
             format!(

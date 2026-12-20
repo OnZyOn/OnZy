@@ -237,7 +237,13 @@ impl App {
                                     .filter(|v| v["installed"] == true && v["engine"] == "Ollama")
                                     .map(|v| s(&v["source"]).to_owned())
                                     .collect::<Vec<_>>();
-                                for m in engine::pool(&self.settings, role, false, false, &local) {
+                                for m in engine::pool(
+                                    &self.runtime_settings(),
+                                    role,
+                                    false,
+                                    false,
+                                    &local,
+                                ) {
                                     let mut on = chosen.contains(&m);
                                     let id = s(&m["model"]);
                                     let label = online::lookup(id).map_or(id, |entry| entry.name);

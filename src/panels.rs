@@ -12,6 +12,8 @@ pub struct Panels {
     pub setup: bool,
     pub generating: bool,
     install: Option<Component>,
+    resume: Option<String>,
+    progress: transfer::Progress,
     pub open: bool,
     catalog: bool,
     removing: Option<String>,
@@ -31,12 +33,13 @@ pub struct Panels {
 }
 enum Update {
     Inventory(Vec<V>),
-    Profiles(Vec<(&'static str, usize, accounts::Status)>, Vec<V>),
+    LocalSnapshot(Vec<V>),
+    Profiles(Vec<(&'static str, usize, accounts::Status)>),
     Result(String),
     Message(String),
 }
 enum Action {
-    Install(Component),
+    Install(Component, Option<String>),
     StartOllama,
     Inventory,
     Profiles,
@@ -71,7 +74,7 @@ impl Panels {
     fn start(&mut self, action: Action, ctx: &Context, db: &Store) {
         self.generating = matches!(action, Action::Generate(..));
         let status = match &action {
-            Action::Install(_) => "Stahuji a instaluji vybraný nástroj…",
+            Action::Install(..) => "Stahuji a instaluji vybraný nástroj…",
             Action::StartOllama => "Spouštím Ollamu…",
             Action::Inventory => "Ověřuji místní modely…",
             Action::Profiles => "Ověřuji účty a limity…",
@@ -82,6 +85,9 @@ impl Panels {
             Action::Generate(..) => "Zpracovávám místně…",
         };
         self.notice = status.into();
+        self.progress = Default::default();
+        let progress = self.progress.clone();
+        progress.stage(status);
         let db = db.clone();
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
@@ -90,48 +96,84 @@ impl Panels {
         let stop = self.stop.clone();
         std::thread::spawn(move || {
             let profiles = || {
-                let mut rows = vec![];
-                for service in ["claude", "chatgpt"] {
-                    for i in 0..accounts::count(service) {
-                        if stop.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        rows.push((
-                            service,
-                            i,
-                            accounts::status(service, i, &stop).unwrap_or_default(),
-                        ));
-                    }
-                }
                 let settings = db.load("settings.json", json!({})).unwrap_or_default();
-                for service in ["gemini", "copilot"] {
-                    if list(&settings["off"]).contains(&json!(service)) {
-                        continue;
-                    }
-                    if stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    if find(if service == "gemini" {
-                        "agy"
-                    } else {
-                        "copilot"
-                    })
-                    .is_some()
-                    {
+                std::thread::scope(|scope| {
+                    let jobs = SERVICES
+                        .into_iter()
+                        .take(4)
+                        .filter(|(service, _, tool)| {
+                            (matches!(*service, "chatgpt" | "claude")
+                                || engine::permitted(&settings, service))
+                                && find(tool).is_some()
+                        })
+                        .map(|(key, _, _)| {
+                            let stop = &stop;
+                            scope.spawn(move || {
+                                let paid = matches!(key, "claude" | "chatgpt");
+                                let n = if paid { accounts::count(key) } else { 1 };
+                                (0..n)
+                                    .take_while(|_| !stop.load(Ordering::Relaxed))
+                                    .map(|i| {
+                                        let st = if paid {
+                                            accounts::status(key, i, stop)
+                                        } else {
+                                            accounts::free_status(key, stop)
+                                        };
+                                        (key, i, st.unwrap_or_default())
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    let online = scope.spawn(|| online::verified(&settings, &stop));
+                    let _ = tx.send(Update::LocalSnapshot(local::inventory(&db)));
+                    ctx.request_repaint();
+                    let mut rows = jobs
+                        .into_iter()
+                        .flat_map(|job| job.join().unwrap_or_default())
+                        .collect::<Vec<_>>();
+                    let groq = online.join().unwrap_or_default();
+                    if !groq.is_empty() {
                         rows.push((
-                            service,
+                            "groq",
                             0,
-                            accounts::free_status(service, &stop).unwrap_or_default(),
+                            accounts::Status {
+                                signed: true,
+                                models: groq,
+                                ..Default::default()
+                            },
                         ));
                     }
+                    Update::Profiles(rows)
+                })
+            };
+            let download = |source: String| -> onzy::Result<Update> {
+                if local::catalog()
+                    .iter()
+                    .any(|m| m["source"] == source && m["engine"] == "Ollama")
+                {
+                    progress.stage("Spouštím Ollamu");
+                    setup::start_ollama(&stop)?;
                 }
-                Update::Profiles(rows, local::inventory(&db))
+                local::download_with_progress(&db, &source, &stop, &progress)?;
+                Ok(Update::Inventory(local::inventory(&db)))
             };
             let answer = (|| -> onzy::Result<Update> {
                 Ok(match action {
-                    Action::Install(c) => {
-                        c.install(&stop)?;
-                        Update::Message(format!("{} · instalace dokončena.", c.title()))
+                    Action::Install(c, resume) => {
+                        c.install_with_progress(&stop, &progress)?;
+                        if stop.load(Ordering::Relaxed) {
+                            return Err("Zastaveno".into());
+                        }
+                        if let Some(source) = resume {
+                            return download(source);
+                        }
+                        if c == Ollama {
+                            progress.stage("Spouštím Ollamu");
+                            setup::start_ollama(&stop)?;
+                        }
+                        progress.stage("Ověřuji nainstalované služby");
+                        profiles()
                     }
                     Action::StartOllama => {
                         setup::start_ollama(&stop)?;
@@ -142,10 +184,7 @@ impl Panels {
                         local::uninstall(&db, &source, ollama, &stop)?;
                         Update::Inventory(local::inventory(&db))
                     }
-                    Action::Download(source) => {
-                        local::download(&db, &source, &stop)?;
-                        Update::Inventory(local::inventory(&db))
-                    }
+                    Action::Download(source) => download(source)?,
                     Action::Generate(group, prompt, file) => Update::Result(local::generate(
                         &db,
                         &group,
@@ -156,11 +195,17 @@ impl Panels {
                     Action::Login(key, index, out, add) => {
                         let n = if add { accounts::add(key)? } else { index };
                         login(key, n, out, &stop)?;
+                        progress.stage("Ověřuji účet a seznam modelů");
                         profiles()
                     }
                     Action::Profiles => profiles(),
                 })
             })();
+            let answer = if stop.load(Ordering::Relaxed) {
+                Err("Zastaveno".into())
+            } else {
+                answer
+            };
             let _ = tx.send(answer.unwrap_or_else(|e| Update::Message(e.to_string())));
             ctx.request_repaint();
         });
@@ -169,13 +214,18 @@ impl Panels {
         let mut done = false;
         if let Some(rx) = &self.rx {
             match rx.try_recv() {
+                Ok(Update::LocalSnapshot(items)) => {
+                    self.models = items;
+                    ctx.request_repaint();
+                }
                 Ok(update) => {
                     self.notice.clear();
                     self.rx = None;
                     match update {
-                        Update::Inventory(items) => self.models = items,
-                        Update::Profiles(rows, models) => {
-                            self.models = models;
+                        Update::Inventory(items) | Update::LocalSnapshot(items) => {
+                            self.models = items
+                        }
+                        Update::Profiles(rows) => {
                             self.profiles = rows;
                             self.last = Some(Instant::now())
                         }
@@ -195,6 +245,14 @@ impl Panels {
                 }
                 _ => {}
             }
+        }
+        if self.busy() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+            self.notice = if self.stop.load(Ordering::Relaxed) {
+                "Zastavuji…".into()
+            } else {
+                self.progress.text()
+            };
         }
         self.generating &= self.busy();
         let busy = self.busy();
@@ -282,8 +340,10 @@ impl Panels {
                             });
                             if installed{
                                 if ui.add_enabled(!busy&&!job,Button::new("Odinstalovat").min_size(vec2(action_width,26.))).clicked(){self.removing=Some(source.into());}
-                            }else if m["unsupported"]==true {ui.weak("Jen macOS");}else if ui.add_enabled(!busy,Button::new("Stáhnout").min_size(vec2(action_width,26.))).clicked(){if ollama && !setup::ollama_running(){self.setup=true;self.notice="Nejdřív spusťte Ollamu a pak zopakujte stažení.".into();}
-                            else if !ollama && !Media.installed(){self.setup=true;self.install=Some(Media);}
+                            }else if m["unsupported"]==true {ui.weak("Jen macOS");}else if ui.add_enabled(!busy,Button::new("Stáhnout").min_size(vec2(action_width,26.))).clicked(){let tool=if ollama{Ollama}else{Media};
+                            if !tool.installed() && !(ollama && setup::ollama_running()){
+                                self.setup=true;self.install=Some(tool);self.resume=Some(source.into());self.notice.clear();
+                            }
                             else{action=Some(Action::Download(source.into()));}}
                         });
                         if self.removing.as_deref()==Some(source) && installed{
@@ -317,7 +377,11 @@ impl Panels {
         }
         self.open = open;
         let mut accounts_open = self.accounts;
-        if accounts_open
+        if (accounts_open
+            || (self.setup
+                && self.install.is_none()
+                && self.last.is_none()
+                && (Claude.installed() || Codex.installed())))
             && action.is_none()
             && !busy
             && !job
@@ -339,7 +403,7 @@ impl Panels {
                 for (key,name,tool) in SERVICES.into_iter().take(2){
                     gui::surface(ui,|ui|{ui.heading(name);
                     if find(tool).is_none(){
-                        if ui.button("Nastavit službu").clicked(){self.setup=true;}
+                        if ui.button("Nastavit službu").clicked(){self.setup=true;self.install=Some(if key=="claude"{Claude}else{Codex});}
                         return;
                     }
                     let count=self.profiles.iter().filter(|(k,_,_)|*k==key).count().max(1);
@@ -420,12 +484,14 @@ impl Panels {
             if let Some(c)=self.install {
                 gui::surface(ui,|ui|{
                     ui.strong(format!("Nainstalovat {}?",c.title()));
-                    ui.label(if cfg!(windows){"OnZy spustí instalaci vybraného nástroje pomocí WinGet. Modely si stáhnete zvlášť."}else if c==Ollama {"OnZy stáhne balíček, ověří ho v macOS a uloží do ~/Applications. Při prvním spuštění můžete ponechat aplikaci v této složce. Modely si stáhnete zvlášť."}else{"OnZy stáhne a spustí oficiální instalační skript s právy vašeho uživatele. Může upravit nastavení Terminálu. Přihlášení je samostatný krok."});
+                    ui.label(if cfg!(windows){"OnZy spustí instalaci vybraného nástroje pomocí WinGet."}else if c==Ollama {"OnZy stáhne balíček, ověří ho v macOS a uloží do ~/Applications. Při prvním spuštění můžete ponechat aplikaci v této složce."}else{"OnZy stáhne a spustí oficiální instalační skript s právy vašeho uživatele. Může upravit nastavení Terminálu. Přihlášení je samostatný krok."});
+                    if let Some(source)=&self.resume {ui.label(format!("Po instalaci bude automaticky pokračovat stahování modelu {source}."));}
                     ui.hyperlink(c.url());
                     ui.horizontal(|ui|{
-                        if ui.button("Zpět").clicked(){self.install=None;}
+                        if ui.button("Zpět").clicked(){self.install=None;self.resume=None;}
                         if ui.add_enabled(!busy&&!job,Button::new("Stáhnout a nainstalovat")).clicked(){
-                            self.install=None;*action=Some(Action::Install(c));
+                            self.install=None;let resume=self.resume.take();if resume.is_some(){close=true;}
+                            *action=Some(Action::Install(c,resume));
                         }
                     });
                 });
@@ -444,8 +510,8 @@ impl Panels {
                                         let key=if c==Claude{"claude"}else{"chatgpt"};
                                         if self.profiles.iter().any(|(s,_,st)|*s==key&&st.signed){
                                             ui.label("Přihlášeno");
-                                        }else if ui.button("Účty a přihlášení").clicked(){
-                                            self.accounts=true;self.last=None;close=true;
+                                        }else if ui.button("Přihlásit").clicked(){
+                                            *action=Some(Action::Login(key,0,false,false));
                                         }
                                     }else{
                                         if c==Ollama && ui.button("Spustit").clicked(){*action=Some(Action::StartOllama)}
@@ -460,8 +526,8 @@ impl Panels {
                     ui.add_space(4.);
                 }
             }
-            if !self.notice.is_empty(){ui.label(&self.notice);}
             });
+            if !self.notice.is_empty(){ui.label(&self.notice);}
             ui.separator();
             ui.horizontal(|ui|{
                 if busy{ui.spinner();if ui.button("Zastavit").clicked(){self.cancel()}}
@@ -480,6 +546,7 @@ impl Panels {
             }
             self.setup = false;
             self.install = None;
+            self.resume = None;
         }
     }
 }

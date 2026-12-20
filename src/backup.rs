@@ -18,12 +18,26 @@ unsafe extern "C" {
     fn CC_SHA256_Update(c: *mut Context, p: *const u8, n: u32) -> i32;
     fn CC_SHA256_Final(out: *mut u8, c: *mut Context) -> i32;
 }
+pub(crate) fn file_sha256(path: &Path, stop: &AtomicBool) -> Result<String> {
+    let mut budget = u64::MAX;
+    let (_, bytes) = digest(path, None, &mut budget, stop)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
 fn fingerprint(
+    path: &Path,
+    copy: Option<&mut File>,
+    budget: &mut u64,
+    stop: &AtomicBool,
+) -> Result<String> {
+    let (mode, bytes) = digest(path, copy, budget, stop)?;
+    Ok(format!("{mode:o}-{bytes:02x?}"))
+}
+fn digest(
     path: &Path,
     mut copy: Option<&mut File>,
     budget: &mut u64,
     stop: &AtomicBool,
-) -> Result<String> {
+) -> Result<(u32, [u8; 32])> {
     let mut src = system::regular_file(path, false)?;
     let meta = src.metadata()?;
     if !meta.is_file() {
@@ -82,7 +96,7 @@ fn fingerprint(
         dst.set_permissions(fs::Permissions::from_mode(mode))?;
         dst.sync_all()?
     }
-    Ok(format!("{mode:o}-{bytes:02x?}"))
+    Ok((mode, bytes))
 }
 pub fn protected(p: &Path) -> bool {
     p.components().any(|part| {

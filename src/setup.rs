@@ -1,8 +1,5 @@
 //! Optional per-user tools. Only invoked after confirmation in the GUI.
-use crate::{
-    Result,
-    provider::{find, run},
-};
+use crate::{Result, provider::find};
 use std::{
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
@@ -16,7 +13,44 @@ pub enum Component {
     Ollama,
     Media,
 }
+#[cfg(unix)]
+use crate::provider::run;
 use Component::*;
+#[cfg(any(windows, test))]
+fn winget_bytes(raw: &str) -> Option<(u64, u64)> {
+    fn parse(pair: &str, reverse: bool) -> Option<u64> {
+        let mut words = pair.split_whitespace();
+        let (num, unit) = if reverse {
+            let u = words.next_back()?;
+            (words.next_back()?, u)
+        } else {
+            (words.next()?, words.next()?)
+        };
+        let factor = match unit.to_ascii_uppercase().as_str() {
+            "B" => 1,
+            "KB" => 1024,
+            "MB" => 1024 * 1024,
+            "GB" => 1024 * 1024 * 1024,
+            _ => return None,
+        };
+        let n = num.replace(',', ".").parse::<f64>().ok()?;
+        (n.is_finite() && n >= 0.).then_some((n * factor as f64) as u64)
+    }
+    raw.rsplit(['\n', '\r']).find_map(|line| {
+        let (a, b) = line.rsplit_once('/')?;
+        let total = parse(b, false)?;
+        (total > 0).then_some((parse(a, true)?, total))
+    })
+}
+#[test]
+fn installer_progress() {
+    assert_eq!(
+        winget_bytes("foo\r  ██ 1,5 MB / 3 MB\r"),
+        Some((1572864, 3145728))
+    );
+    assert_eq!(winget_bytes("C:/tmp/file"), None);
+}
+
 pub const ALL: [Component; 4] = [Claude, Codex, Ollama, Media];
 
 impl Component {
@@ -78,8 +112,15 @@ impl Component {
     pub fn installed(self) -> bool {
         find(self.tool()).is_some()
     }
-    #[cfg(windows)]
     pub fn install(self, stop: &AtomicBool) -> Result<()> {
+        self.install_with_progress(stop, &Default::default())
+    }
+    #[cfg(windows)]
+    pub fn install_with_progress(
+        self,
+        stop: &AtomicBool,
+        p: &crate::transfer::Progress,
+    ) -> Result<()> {
         if self.installed() {
             return Ok(());
         }
@@ -89,7 +130,9 @@ impl Component {
         let dir = tempfile::tempdir()?;
         let exe = find("winget")
             .ok_or("Chybí WinGet. Aktualizujte Instalátor aplikací v Microsoft Store.")?;
-        run(
+        p.stage(&format!("WinGet · {}", self.title()));
+        let mut last = 0;
+        crate::provider::run_observed(
             Command::new(exe).args([
                 "install",
                 "--id",
@@ -102,6 +145,24 @@ impl Component {
             dir.path(),
             "",
             stop,
+            None,
+            |out, _| {
+                let len = out.metadata().map_or(0, |m| m.len());
+                if len == last {
+                    return;
+                }
+                last = len;
+                let mut buf = [0; 2048];
+                if let Ok(n) = crate::system::read_at(out, &mut buf, len.saturating_sub(2048))
+                    && let Some((done, total)) = winget_bytes(&String::from_utf8_lossy(&buf[..n]))
+                {
+                    if done >= total {
+                        p.stage("WinGet · ověřuji a instaluji")
+                    } else {
+                        p.bytes(done, total)
+                    }
+                }
+            },
         )?;
         if !self.installed() {
             return Err("Po instalaci restartujte OnZy, aby se obnovila cesta k nástroji.".into());
@@ -109,7 +170,11 @@ impl Component {
         Ok(())
     }
     #[cfg(unix)]
-    pub fn install(self, stop: &AtomicBool) -> Result<()> {
+    pub fn install_with_progress(
+        self,
+        stop: &AtomicBool,
+        p: &crate::transfer::Progress,
+    ) -> Result<()> {
         if self.installed() {
             return Ok(());
         }
@@ -117,34 +182,13 @@ impl Component {
             return Err("Instalace vyžaduje internet.".into());
         }
         if self == Ollama {
-            return install_ollama(stop);
+            return install_ollama(stop, p);
         }
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("install.sh");
-        run(
-            Command::new("/usr/bin/curl")
-                .args([
-                    "-q",
-                    "--proto",
-                    "=https",
-                    "--proto-redir",
-                    "=https",
-                    "--fail",
-                    "--silent",
-                    "--show-error",
-                    "--location",
-                    "--max-time",
-                    "90",
-                    "--max-filesize",
-                    "2097152",
-                    "--output",
-                ])
-                .arg(&file)
-                .arg(self.url()),
-            dir.path(),
-            "",
-            stop,
-        )?;
+        p.stage("Stahuji instalační skript");
+        crate::transfer::fetch(self.url(), &file, 2097152, None, stop, p)?;
+        p.stage(&format!("Instaluji {}…", self.title()));
         validate_script(&std::fs::read(&file)?)?;
         let shell = if self == Claude {
             "/bin/bash"
@@ -167,7 +211,7 @@ impl Component {
     }
 }
 #[cfg(unix)]
-fn install_ollama(stop: &AtomicBool) -> Result<()> {
+fn install_ollama(stop: &AtomicBool, p: &crate::transfer::Progress) -> Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt, path::PathBuf};
     let root = PathBuf::from(std::env::var("HOME")?).join("Applications");
     std::fs::create_dir_all(&root)?;
@@ -177,24 +221,16 @@ fn install_ollama(stop: &AtomicBool) -> Result<()> {
     }
     let dir = tempfile::tempdir_in(&root)?;
     let cwd = dir.path();
-    run(
-        Command::new("/usr/bin/curl").args([
-            "-q",
-            "--proto",
-            "=https",
-            "--proto-redir",
-            "=https",
-            "-fsSL",
-            "--max-time",
-            "1100",
-            "-o",
-            "Ollama.zip",
-            Ollama.url(),
-        ]),
-        cwd,
-        "",
+    p.stage("Stahuji Ollamu");
+    crate::transfer::fetch(
+        Ollama.url(),
+        &cwd.join("Ollama.zip"),
+        2_000_000_000,
+        None,
         stop,
+        p,
     )?;
+    p.stage("Rozbaluji a ověřuji Ollamu");
     run(
         Command::new("/usr/bin/ditto").args(["-x", "-k", "Ollama.zip", "."]),
         cwd,

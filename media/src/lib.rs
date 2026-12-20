@@ -52,8 +52,61 @@ fn snapshot(
     if encoder {
         args.set_item("allow_patterns", ["text_encoder/*"])?;
     }
-    hf.getattr("snapshot_download")?
-        .call((source,), Some(&args))?;
+    // Count only files declared in the pinned snapshot, including resumable
+    // partial downloads. Do not follow links or walk unrelated directories.
+    let root = Path::new(path);
+    let total = files
+        .values()
+        .try_fold(0u64, |sum, n| sum.checked_add(*n))
+        .ok_or_else(|| invalid("Neplatná velikost modelu"))?;
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let manifest = &*files;
+        scope.spawn(move || {
+            loop {
+                let mut done = 0;
+                let mut missing = BTreeMap::<_, u64>::new();
+                for (file, size) in manifest {
+                    let found = root
+                        .join(file)
+                        .symlink_metadata()
+                        .ok()
+                        .filter(|m| m.is_file() && m.len() == *size)
+                        .is_some();
+                    if found {
+                        done += size;
+                    } else if let Some(parent) = Path::new(file).parent() {
+                        *missing.entry(parent).or_default() += size;
+                    }
+                }
+                for (parent, limit) in missing {
+                    let dir = root.join(".cache/huggingface/download").join(parent);
+                    let mut bytes = 0u64;
+                    for item in fs::read_dir(dir).into_iter().flatten().flatten() {
+                        if item.path().extension().is_some_and(|x| x == "incomplete")
+                            && let Ok(m) = item.metadata()
+                            && m.is_file()
+                        {
+                            bytes = bytes.saturating_add(m.len());
+                        }
+                    }
+                    done += bytes.min(limit.saturating_sub(1));
+                }
+                println!("{}", json!({"done":done,"total":total}));
+                if !matches!(
+                    rx.recv_timeout(std::time::Duration::from_secs(1)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    break;
+                }
+            }
+        });
+        let result = hf
+            .getattr("snapshot_download")
+            .and_then(|f| f.call((source,), Some(&args)));
+        drop(tx);
+        result.map(|_| ())
+    })?;
     Ok(())
 }
 

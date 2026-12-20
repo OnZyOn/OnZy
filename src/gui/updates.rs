@@ -29,7 +29,9 @@ fn newer(data: &V, current: &str) -> Check {
     Ok((remote.pre.is_empty() && remote.cmp_precedence(&local).is_gt()).then(|| tag.to_owned()))
 }
 
-fn check() -> Check {
+type Release = std::result::Result<(Option<String>, Option<transfer::Package>), &'static str>;
+type Download = std::result::Result<std::path::PathBuf, String>;
+fn check() -> Release {
     let output = onzy::system::curl_command()
         .args([
             "-q",
@@ -56,15 +58,19 @@ fn check() -> Check {
     response(&output.stdout)
 }
 
-fn response(raw: &[u8]) -> Check {
+fn response(raw: &[u8]) -> Release {
     let mut parts = raw.rsplitn(2, |b| *b == b'\n');
     let status = parts.next().unwrap_or_default();
     let body = parts.next().ok_or("Chybí odpověď GitHubu.")?;
     match status {
-        b"200" => newer(
-            &serde_json::from_slice(body).map_err(|_| "Neplatná odpověď GitHubu.")?,
-            VERSION,
-        ),
+        b"200" => {
+            let data: V = serde_json::from_slice(body).map_err(|_| "Neplatná odpověď GitHubu.")?;
+            let next = newer(&data, VERSION)?;
+            let package = next
+                .as_deref()
+                .and_then(|tag| transfer::Package::from_release(&data, tag));
+            Ok((next, package))
+        }
         b"404" => Err("Repozitář nebo stabilní vydání zatím není veřejně dostupné."),
         b"403" | b"429" => Err("GitHub omezuje požadavky. Zkuste to později."),
         _ => Err("Vydání se nepodařilo ověřit."),
@@ -73,7 +79,12 @@ fn response(raw: &[u8]) -> Check {
 
 #[derive(Default)]
 pub(super) struct Updates {
-    pending: Option<mpsc::Receiver<Check>>,
+    pending: Option<mpsc::Receiver<Release>>,
+    package: Option<transfer::Package>,
+    progress: transfer::Progress,
+    transfer: Option<mpsc::Receiver<Download>>,
+    stop: Arc<AtomicBool>,
+    downloaded: Option<Download>,
     next: Option<Instant>,
     outcome: Option<Check>,
     offer: bool,
@@ -83,7 +94,7 @@ pub(super) struct Updates {
 
 impl Updates {
     fn start(&mut self, ctx: &Context) {
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.transfer.is_some() {
             return;
         }
         self.next = Some(Instant::now() + DAY);
@@ -101,6 +112,18 @@ impl Updates {
     }
 
     pub fn tick(&mut self, ctx: &Context) {
+        if let Some(rx) = &self.transfer {
+            ctx.request_repaint_after(Duration::from_millis(250));
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(_) => Err("Stahování bylo přerušeno.".into()),
+            };
+            self.transfer = None;
+            self.downloaded = Some(result);
+            self.offer = true;
+            return;
+        }
         if self.next.is_none_or(|t| Instant::now() >= t) {
             self.start(ctx);
         }
@@ -111,11 +134,27 @@ impl Updates {
                 Err(mpsc::TryRecvError::Disconnected) => Err("Kontrola byla přerušena."),
             };
             self.pending = None;
+            self.package = None;
+            self.downloaded = None;
+            let result = result.map(|(version, pkg)| {
+                self.package = pkg;
+                version
+            });
+            if result.is_err() {
+                self.next = Some(Instant::now() + Duration::from_secs(3600));
+            }
             self.offer = matches!(result, Ok(Some(_)));
             self.outcome = Some(result);
         }
     }
 
+    pub fn stop_for_exit(&self) -> bool {
+        if self.transfer.is_some() {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
     pub fn dialog_open(&self) -> bool {
         self.contact || self.offer
     }
@@ -135,7 +174,7 @@ impl Updates {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add_enabled(
-                        self.pending.is_none(),
+                        self.pending.is_none() && self.transfer.is_none(),
                         Button::new("Zkontrolovat aktualizace"),
                     )
                     .clicked()
@@ -144,7 +183,12 @@ impl Updates {
                 }
             });
         });
-        if self.pending.is_some() {
+        if self.transfer.is_some() {
+            ui.weak(self.progress.text());
+            if ui.button("Zobrazit průběh").clicked() {
+                self.offer = true;
+            }
+        } else if self.pending.is_some() {
             ui.weak("Kontroluji vydání na GitHubu…");
         } else {
             match &self.outcome {
@@ -216,18 +260,73 @@ impl Updates {
             && let Some(Ok(Some(tag))) = &self.outcome
         {
             let mut close = false;
-            Window::new("Aktualizace OnZy").open(&mut self.offer).collapsible(false).resizable(false).default_width(370.).anchor(Align2::CENTER_CENTER,Vec2::ZERO).show(ctx,|ui|{
-                control_spacing(ui);
-                ui.heading(format!("Je dostupná verze {tag}"));
-                ui.label(format!("Používáte verzi {VERSION}. Na GitHubu si můžete přečíst změny a stáhnout nový balíček pro svůj systém."));
-                ui.horizontal(|ui|{
-                    if ui.button("Později").clicked(){close=true;}
-                    if ui.button("Otevřít vydání na GitHubu").clicked(){
-                        ctx.open_url(OpenUrl::new_tab(format!("{RELEASES}/tag/{tag}")));
-                        close=true;
+            Window::new("Aktualizace OnZy")
+                .open(&mut self.offer)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(370.)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    control_spacing(ui);
+                    ui.heading(format!("Je dostupná verze {tag}"));
+                    ui.label(format!(
+                        "Používáte verzi {VERSION}. Před instalací aktualizace OnZy ukončete."
+                    ));
+                    if self.transfer.is_some() {
+                        ui.label(self.progress.text());
+                        if ui.button("Zastavit stahování").clicked() {
+                            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        return;
                     }
+                    if let Some(Ok(path)) = &self.downloaded {
+                        ui.label("Balíček je stažený a SHA-256 souhlasí.");
+                        ui.label(path.display().to_string());
+                        if ui.button("Otevřít složku s aktualizací").clicked()
+                            && let Some(parent) = path.parent()
+                        {
+                            platform::open(parent);
+                        }
+                    } else if let Some(package) = &self.package {
+                        if let Some(Err(message)) = &self.downloaded {
+                            ui.label(message);
+                        }
+                        if ui
+                            .add_enabled(
+                                self.pending.is_none(),
+                                Button::new("Stáhnout a ověřit aktualizaci"),
+                            )
+                            .clicked()
+                        {
+                            let (tx, rx) = mpsc::channel();
+                            self.transfer = Some(rx);
+                            self.stop = Default::default();
+                            self.progress = Default::default();
+                            self.progress.stage("Připravuji stahování");
+                            let stop = self.stop.clone();
+                            let ctx = ctx.clone();
+                            let progress = self.progress.clone();
+                            let package = package.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(
+                                    package
+                                        .download(&progress, &stop)
+                                        .map_err(|e| e.to_string()),
+                                );
+                                ctx.request_repaint();
+                            });
+                        }
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Později").clicked() {
+                            close = true;
+                        }
+                        if ui.button("Otevřít vydání na GitHubu").clicked() {
+                            ctx.open_url(OpenUrl::new_tab(format!("{RELEASES}/tag/{tag}")));
+                            close = true;
+                        }
+                    });
                 });
-            });
             if close {
                 self.offer = false;
             }
@@ -239,9 +338,23 @@ impl Updates {
 mod tests {
     use super::*;
     #[test]
+    fn release_with_package_digest() {
+        let name = if cfg!(windows) {
+            "OnZy-999.0.0-Windows-x64-Setup.exe"
+        } else {
+            "OnZy-999.0.0.zip"
+        };
+        let data = json!({"tag_name":"v999.0.0","assets":[{"name":name,"size":99,"digest":format!("sha256:{}","a".repeat(64))}]});
+        let (version, package) = response(format!("{data}\n200").as_bytes()).unwrap();
+        assert_eq!(version.as_deref(), Some("v999.0.0"));
+        assert!(package.is_some());
+    }
+
+    #[test]
     fn github_status_and_response() {
         assert_eq!(
-            response(b"{\"tag_name\":\"v999.0.0\",\"draft\":false,\"prerelease\":false}\n200"),
+            response(b"{\"tag_name\":\"v999.0.0\",\"draft\":false,\"prerelease\":false}\n200")
+                .map(|v| v.0),
             Ok(Some("v999.0.0".into()))
         );
         for raw in [

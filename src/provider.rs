@@ -147,13 +147,35 @@ fn run_counted(
     stop: &AtomicBool,
     model: Option<(&str, &str, &str)>,
 ) -> Result<String> {
+    run_observed(cmd, dir, input, stop, model, |_, _| {})
+}
+
+pub(crate) fn run_observed(
+    cmd: &mut Command,
+    dir: &Path,
+    input: &str,
+    stop: &AtomicBool,
+    model: Option<(&str, &str, &str)>,
+    mut observe: impl FnMut(&fs::File, &fs::File),
+) -> Result<String> {
     if stop.load(Ordering::Relaxed) {
         return Err("Zastaveno".into());
     }
     let mut stdin = tempfile::tempfile()?;
     stdin.write_all(input.as_bytes())?;
     stdin.rewind()?;
+    #[cfg(unix)]
     let mut out = tempfile::tempfile()?;
+    // seek_read on Windows changes the handle's cursor. A clone shares
+    // that cursor, so give the writer a separately opened handle.
+    #[cfg(windows)]
+    let capture = tempfile::NamedTempFile::new()?;
+    #[cfg(windows)]
+    let mut out = capture.reopen()?;
+    #[cfg(windows)]
+    let writer = capture.reopen()?;
+    #[cfg(unix)]
+    let writer = out.try_clone()?;
     let mut err = tempfile::tempfile()?;
     let overrides = cmd
         .get_envs()
@@ -179,16 +201,17 @@ fn run_counted(
         .and_then(|v| v.to_str())
         .unwrap_or_default();
     let tool = tool.strip_suffix(".exe").unwrap_or(tool);
-    let quota = (tool == "agy" && cmd.get_args().eq(["usage", "--json"]))
+    let quota = (tool == "agy"
+        && (cmd.get_args().eq(["usage", "--json"]) || cmd.get_args().eq(["models"])))
         || (tool == "copilot" && cmd.get_args().any(|a| a == "--headless"))
-        || (tool == "claude" && cmd.get_args().any(|a| a == "/usage"));
+        || (tool == "claude"
+            && (cmd.get_args().any(|a| a == "/usage") || cmd.get_args().eq(["auth", "status"])));
     let rpc = tool == "codex" && cmd.get_args().eq(["app-server"]);
-    let long = tool == "winget"
-        || tool == "uv"
-        || tool == "python"
-        || cmd
+    let pull = tool == "curl"
+        && cmd
             .get_args()
-            .any(|a| a == "http://127.0.0.1:11434/api/pull");
+            .any(|a| a.to_string_lossy().ends_with("/api/pull"));
+    let long = tool == "winget" || tool == "uv" || tool == "python" || pull;
     let login_status = tool == "codex" && cmd.get_args().eq(["login", "status"]);
     if tool == "copilot" {
         let home = store::Store::open()?.0.join("copilot");
@@ -205,7 +228,7 @@ fn run_counted(
         } else {
             stdin.into()
         })
-        .stdout(out.try_clone()?)
+        .stdout(writer)
         .stderr(if login_status {
             out.try_clone()?
         } else {
@@ -224,7 +247,9 @@ fn run_counted(
         .map(|(service, name, prompt)| (Live::start(name), meter::Meter::new(prompt), service));
     let start = Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait()? {
+        let status = child.try_wait()?;
+        observe(&out, &err);
+        if let Some(status) = status {
             break status;
         }
         if let Some((counter, meter, service)) = &mut counter {
@@ -269,7 +294,7 @@ fn run_counted(
     let mut buf = Vec::new();
     if !status.success() {
         err.rewind()?;
-        if matches!(tool, "test.sh" | "build-app.sh") {
+        if matches!(tool, "test.sh" | "build-app.sh" | "winget") {
             for file in [&mut out, &mut err] {
                 let offset = file.metadata()?.len().saturating_sub(4000);
                 file.seek(std::io::SeekFrom::Start(offset))?;
@@ -304,7 +329,14 @@ fn run_counted(
         }
         return Err(format!("{status} {detail}").into());
     }
-    out.rewind()?;
+    // Only the terminal NDJSON record determines the result of a pull.
+    // Avoid reading hours of layer progress back into RAM.
+    let offset = if pull {
+        out.metadata()?.len().saturating_sub(65536)
+    } else {
+        0
+    };
+    out.seek(std::io::SeekFrom::Start(offset))?;
     out.take(32 * 1024 * 1024).read_to_end(&mut buf)?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
@@ -700,7 +732,7 @@ fn attempt(
             ]);
         }
         "gemini" => {
-            cmd.args(["--model",&name.replace("-medium","-low"),"--input-format","stream-json","--output-format","stream-json","--sandbox","--disable-slash-commands","--settings",r#"{"agentMode":"","toolPermission":"request-review","useG1Credits":false,"permissions":{"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","mcp(*)"]}}"#]);
+            cmd.args(["--model",name,"--input-format","stream-json","--output-format","stream-json","--sandbox","--disable-slash-commands","--settings",r#"{"agentMode":"","toolPermission":"request-review","useG1Credits":false,"permissions":{"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","command(*)","mcp(*)"]}}"#]);
             input = format!("{}\n", json!({"event":"user","message":{"content":prompt}}));
         }
         "copilot" => {

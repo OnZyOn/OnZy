@@ -75,6 +75,66 @@ pub const MODEL_GROUPS: [(&str, &[&str]); 4] = [
     ("copilot", &["auto"]),
 ];
 
+// Build a per-job snapshot. Never persist account-derived model lists in preferences.
+pub fn runtime_settings(settings: &V, profiles: &[(&str, usize, accounts::Status)]) -> V {
+    let mut cfg = settings.clone();
+    cfg["_available"] = json!({});
+    for (service, known) in MODEL_GROUPS {
+        let mut ids = Vec::new();
+        if permitted(settings, service) {
+            for (_, _, st) in profiles
+                .iter()
+                .filter(|(k, _, v)| *k == service && v.signed)
+            {
+                for &id in known {
+                    if (matches!(service, "claude" | "copilot")
+                        || st.models.iter().any(|m| m == id))
+                        && !ids.contains(&id)
+                    {
+                        ids.push(id);
+                    }
+                }
+                if matches!(service, "chatgpt" | "gemini") {
+                    for id in &st.models {
+                        if id.starts_with(|c: char| c.is_ascii_alphanumeric())
+                            && (service != "gemini" || id.ends_with("-medium"))
+                            && id.len() <= 128
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
+                            && !ids.contains(&id.as_str())
+                        {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        ids.sort_by_key(|id| known.iter().position(|k| k == id).unwrap_or(usize::MAX));
+        cfg["_available"][service] = json!(ids);
+    }
+    cfg["onlineFree"] = json!(
+        online::selected(settings)
+            .filter(|m| permitted(settings, "groq")
+                && profiles.iter().any(|(key, _, st)| *key == "groq"
+                    && st.signed
+                    && st.models.iter().any(|id| id == m.id)))
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    );
+    cfg
+}
+pub fn names_for<'a>(cfg: &'a V, key: &str) -> Vec<&'a str> {
+    if let Some(ids) = cfg["_available"][key].as_array() {
+        return ids.iter().filter_map(V::as_str).collect();
+    }
+    MODEL_GROUPS
+        .into_iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, ids)| ids.to_vec())
+        .unwrap_or_default()
+}
+
 pub fn service_for(group: usize, id: &str) -> &'static str {
     match group {
         0 => "claude",
@@ -136,7 +196,8 @@ pub fn lead_model(settings: &V, candidates: &[V], local: &[String]) -> Option<V>
     if settings["priority"] == "chatgpt" {
         groups.swap(0, 1);
     }
-    for (provider, names) in groups {
+    for (provider, _) in groups {
+        let names = names_for(settings, provider);
         if provider == "gemini"
             && let Some(m) = online::selected(settings).find_map(|m| find("groq", m.id))
         {
@@ -172,10 +233,7 @@ pub fn pool(settings: &V, role: &str, project: bool, photos: bool, local: &[Stri
         {
             continue;
         }
-        let names = MODEL_GROUPS
-            .iter()
-            .find(|(key, _)| *key == service)
-            .map_or(&[][..], |(_, names)| *names);
+        let names = names_for(settings, service);
         let mut candidates = names.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         if service == "local" {
             candidates = local.to_vec();
@@ -967,7 +1025,8 @@ fn check_models(settings: &V, local: &[String]) -> Vec<(V, Effort)> {
             models.push((json!({"provider":"local","model":name}), Effort::Free));
         }
     }
-    for (provider, names) in MODEL_GROUPS.into_iter().rev() {
+    for (provider, _) in MODEL_GROUPS.into_iter().rev() {
+        let names = names_for(settings, provider);
         if provider == "chatgpt" && enabled("groq") {
             models.extend(
                 online::selected(settings)
@@ -1167,11 +1226,11 @@ pub fn check_with_results(
     let mut report = String::new();
     let mut media_count = 0;
     let mut media_failed = 0;
-    for m in inventory
-        .iter()
-        .rev()
-        .filter(|m| m["installed"] == true && m["engine"] != "Ollama")
-    {
+    for m in inventory.iter().rev().filter(|m| {
+        m["installed"] == true
+            && m["engine"] != "Ollama"
+            && (settings["_available"].is_null() || m["ready"] == true)
+    }) {
         if stop.load(Ordering::Relaxed) {
             break;
         }
@@ -1488,4 +1547,42 @@ fn free_requires_explicit_opt_in_and_respects_opt_out() {
         toggle_model(&mut cfg, provider, id);
         assert!(pool(&cfg, "quick", false, false, &[]).is_empty());
     }
+}
+
+#[test]
+fn runtime_inventory_controls_routing_and_tests() {
+    let settings = json!({"effort":"High","off":["copilot"],"onlineFree":[online::MODELS[0].id]});
+    let status = |names: &[&str]| accounts::Status {
+        signed: true,
+        models: names.iter().map(|n| n.to_string()).collect(),
+        ..Default::default()
+    };
+    let cfg = runtime_settings(
+        &settings,
+        &[
+            ("chatgpt", 0, status(&["gpt-6.2-sol"])),
+            (
+                "chatgpt",
+                1,
+                status(&["gpt-6.2-sol", "gpt-6.3-astra", "gpt-new", "--bad"]),
+            ),
+            (
+                "gemini",
+                0,
+                status(&["gemini-helium-medium", "gemini-helium-high"]),
+            ),
+            ("claude", 0, Default::default()),
+            ("copilot", 0, status(&[])),
+        ],
+    );
+    assert_eq!(
+        names_for(&cfg, "chatgpt"),
+        ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-new"]
+    );
+    assert_eq!(names_for(&cfg, "gemini"), ["gemini-helium-medium"]);
+    assert!(names_for(&cfg, "copilot").is_empty() && names_for(&cfg, "claude").is_empty());
+    assert_eq!(pool(&cfg, "quick", false, false, &[]).len(), 2);
+    assert_eq!(check_models(&cfg, &[]).len(), 4);
+    assert!(check_models(&runtime_settings(&settings, &[]), &[]).is_empty());
+    assert!(settings.get("_available").is_none());
 }
