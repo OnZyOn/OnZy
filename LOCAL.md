@@ -29,7 +29,7 @@ V **Local** nebo v katalogu zvolte u stažené položky **Odinstalovat** a potvr
 |---|---:|---|---|
 | [Z-Image Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) | 32 GB | Diffusers | Ilustrace z popisu |
 | [Ming-Image 0.2 Design](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design) | 64 GB | Adaptér | Plakáty a grafika s textem |
-| [Fibo 2.0](https://huggingface.co/briaai/Fibo-2.0-dev) | 64 GB | Diffusers | Kompozice · VGL JSON · dev |
+| [Fibo 2.0](https://huggingface.co/briaai/Fibo-2.0-dev) | 64 GB | Diffusers | Kompozice · VGL JSON · dev · schválení licence |
 | [MiniMax H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image) | 192 GB | Adaptér | Produktové fotografie · včetně textového enkodéru |
 
 ## Video
@@ -39,7 +39,7 @@ V **Local** nebo v katalogu zvolte u stažené položky **Odinstalovat** a potvr
 | [Wan 2.2 5B](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers) | 32 GB | Diffusers | Krátké video z popisu |
 | [FramePack](https://huggingface.co/lllyasviel/FramePackI2V_HY) | 32 GB | Adaptér | Animace fotky · vyžaduje základní komponenty |
 | [HunyuanVideo 1.5](https://huggingface.co/tencent/HunyuanVideo-1.5) | 48 GB | Adaptér | Filmové záběry |
-| [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) | 96 GB | Adaptér | Video se zvukem |
+| [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) | 96 GB | Adaptér | Video se zvukem · schválení licence |
 
 ## Text na řeč
 

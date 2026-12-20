@@ -302,7 +302,14 @@ pub(crate) fn run_observed(
                 buf.push(b'\n');
             }
         } else {
-            err.take(600).read_to_end(&mut buf)?;
+            // Python writes the exception after its stack frames and progress.
+            if matches!(tool, "python" | "python.exe" | "python3" | "python3.11") {
+                let offset = err.metadata()?.len().saturating_sub(1600);
+                err.seek(std::io::SeekFrom::Start(offset))?;
+                err.take(1600).read_to_end(&mut buf)?;
+            } else {
+                err.take(600).read_to_end(&mut buf)?;
+            }
         }
         if matches!(tool, "codex" | "claude" | "agy" | "copilot") {
             out.rewind()?;

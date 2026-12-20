@@ -229,6 +229,69 @@ pub fn select<'a>(
             )
         })
 }
+// A gated repository and a network interruption have different recovery
+// paths. Match errors from the download worker only, not generation errors.
+fn download_problem(source: &str, detail: &str) -> Option<String> {
+    let msg = detail.to_ascii_lowercase();
+    let has = |items: &[&str]| items.iter().any(|needle| msg.contains(needle));
+    if has(&[
+        "gatedrepoerror",
+        "gated repo",
+        "401 client error",
+        "403 client error",
+        "repositorynotfounderror: 401",
+    ]) {
+        return Some(format!(
+            "Hugging Face nepovolil přístup. Ověřte přihlášení pomocí hf auth login a podmínky modelu na https://huggingface.co/{source}. Potom stahování zopakujte."
+        ));
+    }
+    let hint = if has(&[
+        "no space left on device",
+        "not enough space on the disk",
+        "disk full",
+        "winerror 112",
+    ]) {
+        "Na disku není dost místa. Uvolněte prostor a zopakujte stahování."
+    } else if has(&[
+        "readtimeout",
+        "connecttimeout",
+        "connection reset",
+        "network is unreachable",
+        "temporary failure in name resolution",
+        "incomplete download",
+    ]) {
+        "Přenos se přerušil. Ověřte připojení a znovu zvolte Stáhnout. Dokončené soubory zůstanou uložené."
+    } else {
+        return None;
+    };
+    Some(hint.to_owned())
+}
+
+#[test]
+fn media_errors_distinguish_access_disk_and_connection() {
+    let source = "vendor/model";
+    for kind in ["GatedRepoError", "401 Client Error", "403 Client Error"] {
+        let text = download_problem(source, kind).unwrap();
+        assert!(text.contains(source) && text.contains("hf auth login"));
+    }
+    for kind in ["[WinError 112]", "No space left on device"] {
+        assert!(download_problem(source, kind).unwrap().contains("disku"));
+    }
+    assert!(
+        download_problem(source, "httpx.ReadTimeout")
+            .unwrap()
+            .contains("připojení")
+    );
+    for kind in [
+        "401 MB transferred",
+        "HTTP 500",
+        "Zastaveno",
+        "404 Client Error",
+    ] {
+        assert!(download_problem(source, kind).is_none());
+    }
+}
+
 fn worker(
     python: &Path,
     root: &Path,
@@ -475,7 +538,16 @@ fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16, p: &Progr
         &json!({"action":"download","source":source,"model":dir}),
         stop,
         Some(p),
-    )?;
+    )
+    .map_err(|err| {
+        if stop.load(Ordering::Relaxed) {
+            return err;
+        }
+        match download_problem(source, &err.to_string()) {
+            Some(message) => message.into(),
+            None => err,
+        }
+    })?;
     p.stage("Ověřuji soubory modelu");
     if !complete(&dir) {
         return Err("Neúplné váhy modelu".into());
