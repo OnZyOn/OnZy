@@ -103,6 +103,24 @@ pub(crate) fn control_spacing(ui: &mut Ui) {
     spacing.item_spacing.x = 8.;
 }
 
+/// Keep the dismiss action outside scrollable and disabled content.
+pub(crate) fn modal_heading(ui: &mut Ui, title: &str) -> bool {
+    ui.horizontal_top(|ui| {
+        let width = (ui.available_width() - ui.spacing().item_spacing.x - 30.).max(1.);
+        ui.allocate_ui_with_layout(vec2(width, 30.), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(width);
+            ui.add(Label::new(RichText::new(title).heading()).wrap());
+        });
+        ui.add_sized(
+            [30., 30.],
+            Button::new(RichText::new("×").size(22.)).frame(false),
+        )
+        .on_hover_text("Zavřít (Esc)")
+        .clicked()
+    })
+    .inner
+}
+
 pub(crate) fn surface(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     let dark = ui.visuals().dark_mode;
     Frame::new()
@@ -782,6 +800,9 @@ impl App {
                     self.rx = None;
                     self.info.clear();
                     match result {
+                        Ok(r) if r["modelCheck"] == true => {
+                            self.info = s(&r["result"]).lines().next().unwrap_or_default().into();
+                        }
                         Ok(r) => {
                             if !remote {
                                 if self.project.is_none() && r["skill"] == "agent" {
@@ -1384,7 +1405,9 @@ impl eframe::App for App {
         }
         if let Some(req) = &self.pending {
             let mut choice = None;
+            let mut open = true;
             Window::new("Povolit akci?")
+                .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
                 .default_width(430.)
@@ -1404,6 +1427,9 @@ impl eframe::App for App {
                         }
                     });
                 });
+            if !open {
+                choice = Some(false);
+            }
             if let Some(yes) = choice {
                 let _ = req.reply.send(yes);
                 self.pending = None
@@ -1658,5 +1684,23 @@ fn setup_only_on_first_launch() -> onzy::Result<()> {
     assert!(App::new(db.clone())?.panels.setup);
     db.save("setup.json", &json!(true))?;
     assert!(!App::new(db)?.panels.setup);
+    Ok(())
+}
+
+#[test]
+fn diagnostics_keep_current_thread() -> onzy::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(dir.path().to_owned(), None)?)?;
+    app.thread = "current".into();
+    let (tx, rx) = mpsc::channel();
+    app.rx = Some(rx);
+    tx.send(Event::Done(Ok(
+        json!({"modelCheck":true,"result":"Souhrn\nDetaily"}),
+    )))
+    .unwrap();
+    app.poll();
+    assert!(app.runs.is_empty());
+    assert_eq!(app.thread, "current");
+    assert_eq!(app.info, "Souhrn");
     Ok(())
 }

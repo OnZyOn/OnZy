@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+while read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+    python3 scripts/check-history.py --git "$local_sha"
+    if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+        revisions=$(git rev-list "$remote_sha..$local_sha")
+    else
+        revisions=$(git rev-list "$local_sha" --not --remotes)
+    fi
+    for rev in $revisions; do
+        python3 scripts/check-history.py --git "$rev"
+    done
+done

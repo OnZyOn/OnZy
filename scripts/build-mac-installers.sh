@@ -14,6 +14,7 @@ source_root="$PWD"
 cd "$work"
 bundle="payload/$app"
 [[ -d "$bundle" && ! -L "$bundle" ]]
+python3 "$source_root"/scripts/check-history.py payload
 codesign --verify --deep --strict "$bundle"
 plist="$bundle/Contents/Info.plist"
 [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$version" ]]

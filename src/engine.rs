@@ -1363,7 +1363,7 @@ pub fn check_with_results(
     let done = steps.iter().filter(|item| item["state"] == "done").count();
     report = format!("Úspěšně ověřeno {done} z {count} textových modelů.\n\n{report}");
     let run = json!({"id":uid,"createdAt":now(),"modelCheck":true,"task":"Zkouška všech modelů","state":state,"steps":steps,"result":report,"reviewNotes":""});
-    db.save(&format!("runs/{uid}.json"), &run)?;
+    // Diagnostics are transient. Usage was recorded separately above.
     Ok(run)
 }
 

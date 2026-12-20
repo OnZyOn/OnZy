@@ -336,6 +336,7 @@ esac"#,
         "{report}"
     );
     assert_eq!(report.matches(" · OK · 13").count(), 13, "{report}");
+    assert_eq!(fs::read_dir(db.0.join("runs"))?.count(), 0);
     let actual = fs::read_to_string(home.path().join("checked"))?;
     let ids = actual
         .lines()

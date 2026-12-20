@@ -64,6 +64,9 @@ fn import(old: &Path, new: &Path, rel: &Path) -> Result<()> {
         }
         let mut data = fs::read(src)?;
         if let Ok(V::Object(mut run)) = serde_json::from_slice(&data) {
+            if run.get("modelCheck") == Some(&V::Bool(true)) {
+                return Ok(());
+            }
             for key in ["photos", "shots", "earlierPhotos"] {
                 if let Some(V::Array(a)) = run.get_mut(key) {
                     *a = a.iter().filter_map(|v| remap(old, new, v)).collect()
@@ -152,6 +155,7 @@ impl Store {
                 continue;
             }
             if let Ok(mut r) = serde_json::from_slice::<V>(&fs::read(p)?)
+                && r["modelCheck"] != true
                 && uuid::Uuid::parse_str(s(&r["id"])).is_ok()
             {
                 if r["state"] == "running" {
@@ -272,4 +276,19 @@ pub fn visible_context(
         parts.extend(lines.into_iter().rev())
     }
     parts.join("\n")
+}
+
+#[test]
+fn history_excludes_only_marked_diagnostics() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Store::init(dir.path().to_owned(), None)?;
+    let task = "Zkouška všech modelů";
+    let normal = json!({"id":crate::id(),"task":task});
+    db.save("runs/normal.json", &normal)?;
+    db.save(
+        "runs/test.json",
+        &json!({"id":crate::id(),"task":task,"modelCheck":true}),
+    )?;
+    assert_eq!(db.runs()?, [normal]);
+    Ok(())
 }

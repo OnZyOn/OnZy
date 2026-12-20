@@ -875,7 +875,7 @@ impl App {
         if let Some((service, model, mode)) = self.classic.confirm_model.clone() {
             let result=Modal::new(Id::new("enable_effort_model")).show(ui.ctx(),|ui|{
                 ui.set_width(330.);
-                ui.heading(format!("Zapnout {model} v režimu {mode}?"));
+                if modal_heading(ui,&format!("Zapnout {model} v režimu {mode}?")){ui.close();return;}
                 if !engine::permitted(&self.settings,service){ui.label(format!("Tím také povolíte službu {service} v nastavení aplikace pro všechny režimy."));}
                 if matches!(service,"claude"|"chatgpt"|"copilot"){ui.label("Úlohy i testy mohou čerpat předplatné nebo placenou kvótu.");}
                 ui.horizontal(|ui|{

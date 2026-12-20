@@ -8,7 +8,7 @@ export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build/home"$'\x1f'"--
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/win.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-base=OnZy-0.5.2-Windows-x64
+base=OnZy-0.5.3-Windows-x64
 bundle="$stage/$base"
 mkdir "$bundle"
 echo '1 ICON "Resources/OnZy.ico"' > "$stage/icon.rc"
@@ -24,6 +24,7 @@ cp "$loader" LICENCE-WINDOWS.txt LICENCE-TRETICH-STRAN.md WINDOWS.md "$(rustc --
 for bin in "$bundle/"{OnZy.exe,onzy_media.pyd}; do
     if LC_ALL=C grep -aFq -e "$HOME/" -e '/Users/' "$bin"; then echo "Osobní cesta v programu." >&2; exit 1; fi
 done
+python3 scripts/check-history.py "$bundle"
 (cd "$stage" && zip -q -X -r "$base.zip" "$base")
 mv "$stage/$base.zip" "dist/$base.zip"
 # NSIS reads exclusively from this new staging directory.

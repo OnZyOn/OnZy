@@ -473,11 +473,11 @@ impl Panels {
     fn wizard(&mut self, ctx: &Context, db: &Store, job: bool, action: &mut Option<Action>) {
         let busy = self.busy();
         let mut close = false;
-        Modal::new(Id::new("tools_setup")).show(ctx,|ui|{
+        let modal=Modal::new(Id::new("tools_setup")).show(ctx,|ui|{
             gui::control_spacing(ui);
             ui.set_width(510.);
             ui.add_space(6.);
-            ui.heading(concat!("OnZy ",env!("CARGO_PKG_VERSION")," · Nastavení služeb"));
+            if gui::modal_heading(ui,concat!("OnZy ",env!("CARGO_PKG_VERSION")," · Nastavení služeb")){ui.close(); return;}
             ui.label("Vyberte si jen to, co chcete používat. K průvodci se můžete kdykoli vrátit v nastavení.");
             ui.add_space(6.);
             ScrollArea::vertical().max_height(ctx.content_rect().height()-210.).show(ui,|ui|{
@@ -530,7 +530,13 @@ impl Panels {
             if !self.notice.is_empty(){ui.label(&self.notice);}
             ui.separator();
             ui.horizontal(|ui|{
-                if busy{ui.spinner();if ui.button("Zastavit").clicked(){self.cancel()}}
+                if busy{
+                    ui.spinner();
+                    if ui.button("Zastavit").clicked(){self.cancel()}
+                    ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                        if ui.button("Pokračovat na pozadí").clicked(){close=true;}
+                    });
+                }
                 else{
                     ui.weak("Služby můžete doplnit i později.");
                     ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
@@ -539,14 +545,117 @@ impl Panels {
                 }
             });
         });
-        if close {
-            if let Err(e) = db.save("setup.json", &json!(true)) {
-                self.notice = e.to_string();
-                return;
-            }
+        if close || modal.should_close() {
             self.setup = false;
             self.install = None;
             self.resume = None;
+            if let Err(e) = db.save("setup.json", &json!(true)) {
+                self.notice = format!("Nastavení průvodce se nepodařilo uložit. {e}");
+            }
+            ctx.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn frame(
+        panels: &mut Panels,
+        db: &Store,
+        ctx: &Context,
+        events: Vec<eframe::egui::Event>,
+    ) -> FullOutput {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1040., 640.))),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            if panels.setup {
+                let mut action = None;
+                panels.wizard(ctx, db, false, &mut action);
+                assert!(action.is_none());
+            }
+        })
+    }
+
+    #[test]
+    fn close_setup_during_download() -> onzy::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = Store::init(tmp.path().join("db"), None)?;
+        let ctx = Context::default();
+        let (_tx, rx) = mpsc::channel();
+        let mut panels = Panels {
+            setup: true,
+            open: true,
+            rx: Some(rx),
+            notice: "Hugging Face · soubory modelu".into(),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            frame(&mut panels, &db, &ctx, vec![]);
+        }
+        let output = frame(&mut panels, &db, &ctx, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == "×" => Some(t.pos + t.galley.size() * 0.5),
+                _ => None,
+            })
+            .expect("Chybí zavírací křížek");
+        assert!(pos.x > 520. && pos.x < 1040. && pos.y > 0. && pos.y < 320.);
+        for pressed in [true, false] {
+            frame(
+                &mut panels,
+                &db,
+                &ctx,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert!(!panels.setup && panels.open && panels.busy());
+        assert!(!panels.stop.load(Ordering::Relaxed));
+        assert_eq!(db.load("setup.json", json!(false))?, json!(true));
+        Ok(())
+    }
+
+    #[test]
+    fn escape_dismisses_install_even_if_preferences_cannot_be_saved() -> onzy::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("file");
+        std::fs::write(&path, "")?;
+        let db = Store(path);
+        let ctx = Context::default();
+        let mut panels = Panels {
+            setup: true,
+            install: Some(Media),
+            resume: Some("example".into()),
+            ..Default::default()
+        };
+        frame(&mut panels, &db, &ctx, vec![]);
+        frame(
+            &mut panels,
+            &db,
+            &ctx,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(!panels.setup && panels.install.is_none() && panels.resume.is_none());
+        assert!(!panels.notice.is_empty());
+        Ok(())
     }
 }
