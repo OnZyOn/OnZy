@@ -540,7 +540,7 @@ fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16, p: &Progr
         Some(p),
     )
     .map_err(|err| {
-        if stop.load(Ordering::Relaxed) {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
             return err;
         }
         match download_problem(source, &err.to_string()) {
