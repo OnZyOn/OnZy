@@ -754,6 +754,9 @@ fn attempt(
     )
 }
 pub fn local_models() -> Vec<String> {
+    local_models_at(11434)
+}
+pub(crate) fn local_models_at(port: u16) -> Vec<String> {
     let Ok(out) = crate::system::curl_command()
         .args([
             "-q",
@@ -762,7 +765,7 @@ pub fn local_models() -> Vec<String> {
             "-fsS",
             "--max-time",
             "2",
-            "http://127.0.0.1:11434/api/tags",
+            &format!("http://127.0.0.1:{port}/api/tags"),
         ])
         .output()
     else {
@@ -800,32 +803,59 @@ pub(crate) fn local_lock_path() -> Result<PathBuf> {
     Ok(dir.join("local.lock"))
 }
 
-pub(crate) struct LocalGuard(fs::File);
+pub(crate) struct LocalGuard {
+    _file: fs::File,
+}
+#[cfg(unix)]
 impl Drop for LocalGuard {
     fn drop(&mut self) {
         // A concurrently spawned child can briefly retain a duplicate before exec.
-        let _ = self.0.unlock();
+        let _ = self._file.unlock();
+    }
+}
+
+fn try_reserve_local(path: &Path) -> std::io::Result<Option<LocalGuard>> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+        // Opening and locking are atomic. Closing the handle releases the reservation
+        // even on process exit. Never remove the file while other clients are waiting.
+        match options.share_mode(0).open(path) {
+            Ok(file) => Ok(Some(LocalGuard { _file: file })),
+            Err(e)
+                if matches!(
+                    e.raw_os_error().map(|n| n as u32),
+                    Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let file = options.open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(LocalGuard { _file: file })),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(e)) => Err(e),
+        }
     }
 }
 
 pub(crate) fn reserve_local(path: &Path, stop: &AtomicBool) -> Result<LocalGuard> {
-    // Windows LockFileEx needs more than append-only access.
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(path)?;
-    loop {
-        if stop.load(Ordering::Relaxed) {
-            return Err("Zrušeno".into());
-        }
-        match file.try_lock() {
-            Ok(()) => return Ok(LocalGuard(file)),
-            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
-            Err(e) => return Err(e.into()),
+    while !stop.load(Ordering::Relaxed) {
+        match try_reserve_local(path) {
+            Ok(Some(guard)) => return Ok(guard),
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(format!("Nelze zamknout soubor {}. {e}", path.display()).into()),
         }
     }
+    Err("Zrušeno".into())
 }
 
 // A different client may own a resident model. Never evict it.
@@ -867,16 +897,18 @@ pub(crate) fn wait_for_ollama(stop: &AtomicBool, media: bool) -> Result<()> {
 #[test]
 fn local_lock_serializes_clients() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("lock");
+    let path = dir.path().join("Český profil").join("models.lock");
+    fs::create_dir_all(path.parent().unwrap())?;
     let stop = AtomicBool::new(false);
     let lock = reserve_local(&path, &stop)?;
-    let other = fs::OpenOptions::new().read(true).write(true).open(&path)?;
-    assert!(matches!(
-        other.try_lock(),
-        Err(fs::TryLockError::WouldBlock)
-    ));
+    assert!(try_reserve_local(&path)?.is_none());
+    assert!(reserve_local(&path, &AtomicBool::new(true)).is_err());
     drop(lock);
-    other.try_lock()?;
+    assert!(path.exists());
+    assert!(try_reserve_local(&path)?.is_some());
+    let bad = path.join("local.lock");
+    let error = reserve_local(&bad, &stop).err().unwrap().to_string();
+    assert!(error.contains(&bad.display().to_string()));
     Ok(())
 }
 

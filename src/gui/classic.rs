@@ -912,7 +912,7 @@ impl App {
                 .iter()
                 .find(|r| thread(r) == self.thread)
                 .map(|r| s(&r["task"]))
-                .unwrap_or("OnZy 0.5");
+                .unwrap_or(concat!("OnZy ", env!("CARGO_PKG_VERSION")));
             let center = ui.ctx().content_rect().center().x;
             let left = ui.cursor().left();
             let right = ui.max_rect().right() - 5. * (35. + ui.spacing().item_spacing.x);

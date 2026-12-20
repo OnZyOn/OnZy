@@ -311,6 +311,9 @@ pub fn uninstall(db: &Store, source: &str, ollama: bool, stop: &AtomicBool) -> R
     Ok(())
 }
 pub fn download(db: &Store, source: &str, stop: &AtomicBool) -> Result<()> {
+    download_at(db, source, stop, 11434)
+}
+fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16) -> Result<()> {
     if catalog()
         .iter()
         .any(|m| m["source"] == source && m["unsupported"] == true)
@@ -332,7 +335,7 @@ pub fn download(db: &Store, source: &str, stop: &AtomicBool) -> Result<()> {
             "-fsS",
             "--json",
             "@-",
-            "http://127.0.0.1:11434/api/pull",
+            &format!("http://127.0.0.1:{port}/api/pull"),
         ]);
         let raw = run(
             &mut cmd,
@@ -341,7 +344,7 @@ pub fn download(db: &Store, source: &str, stop: &AtomicBool) -> Result<()> {
             stop,
         )?;
         if serde_json::from_str::<V>(&raw)?["status"] != "success"
-            || !local_models().iter().any(|t| t == source)
+            || !local_models_at(port).iter().any(|t| t == source)
         {
             return Err("Ollama nepotvrdila stažení.".into());
         }
@@ -565,6 +568,40 @@ mod tests {
         delete_tag(tmp.path(), "example/test:4b", port, &AtomicBool::new(false))?;
         handle.join().unwrap()
     }
+    #[test]
+    fn download_confirms_tag_and_releases_lock() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = Store(tmp.path().join("Příliš žluťoučký"));
+        let lock = model_root(&db)?.join("models.lock");
+        fs::write(&lock, "")?;
+        let source = s(&catalog().iter().find(|m| m["engine"] == "Ollama").unwrap()["source"]);
+        let server = tiny_http::Server::http("127.0.0.1:0")?;
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || -> Result<()> {
+            for path in ["/api/pull", "/api/tags"] {
+                let mut req = server
+                    .recv_timeout(std::time::Duration::from_secs(8))?
+                    .ok_or("timeout")?;
+                assert_eq!(req.url(), path);
+                let body = if path == "/api/pull" {
+                    assert_eq!(req.method(), &tiny_http::Method::Post);
+                    let body: V = serde_json::from_reader(req.as_reader())?;
+                    assert_eq!(body, json!({"model":source,"stream":false}));
+                    json!({"status":"success"})
+                } else {
+                    json!({"models":[{"name":source}]})
+                };
+                req.respond(tiny_http::Response::from_string(body.to_string()))?;
+            }
+            Ok(())
+        });
+        let stop = AtomicBool::new(false);
+        download_at(&db, source, &stop, port)?;
+        handle.join().unwrap()?;
+        let _guard = reserve_local(&lock, &stop)?;
+        Ok(())
+    }
+
     #[test]
     fn partial_download() -> Result<()> {
         let tmp = tempfile::tempdir()?;

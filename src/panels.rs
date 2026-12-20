@@ -306,7 +306,7 @@ impl Panels {
                             }
                             ui.weak(s(&m["use"]));
                         }
-                        if m["engine"]=="Adaptér" && m["ready"]!=true{ui.small(format!("Vyžaduje Local/Runners/{}",local::slug(m)));}
+                        if m["engine"]=="Adaptér" && m["ready"]!=true{ui.small(format!("Ke spuštění potřebujete Local/Runners/{}{}",local::slug(m),std::env::consts::EXE_SUFFIX));}
                         });
                     });
                 }
@@ -413,7 +413,7 @@ impl Panels {
             gui::control_spacing(ui);
             ui.set_width(510.);
             ui.add_space(6.);
-            ui.heading("OnZy 0.5 · Nastavení služeb");
+            ui.heading(concat!("OnZy ",env!("CARGO_PKG_VERSION")," · Nastavení služeb"));
             ui.label("Vyberte si jen to, co chcete používat. K průvodci se můžete kdykoli vrátit v nastavení.");
             ui.add_space(6.);
             ScrollArea::vertical().max_height(ctx.content_rect().height()-210.).show(ui,|ui|{

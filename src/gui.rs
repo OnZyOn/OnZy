@@ -145,7 +145,7 @@ pub fn launch(db: Store) -> onzy::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "OnZy 0.5",
+        concat!("OnZy ", env!("CARGO_PKG_VERSION")),
         opts,
         Box::new(move |cc| {
             app.classic.logo = Some(cc.egui_ctx.load_texture(
