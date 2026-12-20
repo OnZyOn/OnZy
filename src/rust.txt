@@ -5,3 +5,4 @@ Pravidla pro Rust (platí, jen když se úkol Rustu týká):
 - unsafe jen když to jinak nejde, s komentářem // SAFETY: proč je to v pořádku.
 - V async kódu neblokuj vlákno a nedrž zámek přes .await. Mezi vlákny sdílej přes Arc a Mutex nebo kanály.
 - Nejdřív standardní knihovna. Závislost přidej, jen když opravdu pomůže; názvy crates, verze ani jejich funkce si nevymýšlej.
+- Před aritmetickou operací rozšiř typ operandů, pokud by mezivýsledek mohl přetéct. Ověř mezní hodnoty a zachovej všechny platné výsledky.

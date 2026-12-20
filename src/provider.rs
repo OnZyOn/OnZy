@@ -770,7 +770,20 @@ fn attempt(
                 "@-",
                 "http://127.0.0.1:11434/api/generate",
             ]);
-            input = json!({"model":name,"prompt":prompt,"stream":true,"keep_alive":0}).to_string();
+            let mut request = json!({"model":name,"prompt":prompt,"stream":true,"keep_alive":0});
+            if model["jsonOutput"] == true {
+                request["format"] = json!("json");
+                request["options"] = json!({"temperature":0});
+            }
+            if name.starts_with("gpt-oss:")
+                && (model["planning"] == true
+                    || (model["jsonOutput"] == true
+                        && prompt.len() < 4096
+                        && effort != Effort::High))
+            {
+                request["think"] = json!("low");
+            }
+            input = request.to_string();
         }
         _ => return Err("Neznámá služba".into()),
     }

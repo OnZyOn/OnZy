@@ -331,6 +331,7 @@ fn plan(raw: &str, limit: usize) -> Result<Vec<V>> {
             let text = s(&step["instructions"]);
             if !matches!(role, "quick" | "coding" | "writing" | "analysis")
                 || text.trim().is_empty()
+                || text.trim() == "samostatné zadání včetně potřebných údajů"
             {
                 return Err("Neplatný krok".into());
             }
@@ -338,6 +339,67 @@ fn plan(raw: &str, limit: usize) -> Result<Vec<V>> {
         })
         .collect()
 }
+fn wants_json(task: &str) -> bool {
+    task.split(['.', '\n', '?', '!', ';']).any(|sentence| {
+        let lower = sentence.trim().to_lowercase();
+        [
+            "vrať pouze json",
+            "vrať jen json",
+            "return only json",
+            "odpověz pouze ve formátu json",
+        ]
+        .iter()
+        .any(|prefix| {
+            lower
+                .strip_prefix(prefix)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with([' ', ':', ',']))
+        })
+    })
+}
+
+// Only an entire, unambiguous integer question with a numeric-only answer.
+fn integer_answer(task: &str) -> Option<i64> {
+    if task.len() > 128 {
+        return None;
+    }
+    let lower = task.trim().to_lowercase();
+    if lower.contains(['\n', '\r']) {
+        return None;
+    }
+    let text = lower.strip_suffix('.').unwrap_or(&lower);
+    let expr = [
+        "vrať pouze číslo",
+        "vrať jen číslo",
+        "pouze číslo",
+        "jen číslo",
+        "jen výsledek",
+    ]
+    .iter()
+    .find_map(|suffix| text.strip_suffix(suffix))
+    .unwrap_or(text)
+    .trim_end_matches([' ', '?', ',']);
+    let expr = ["kolik je ", "vypočítej ", "spočítej ", "what is "]
+        .iter()
+        .find_map(|prefix| expr.strip_prefix(prefix))
+        .unwrap_or(expr);
+    let at = expr
+        .char_indices()
+        .skip(1)
+        .find(|(_, c)| "+-−*×/÷".contains(*c))?
+        .0;
+    let (a, rest) = expr.split_at(at);
+    let (op, b) = rest.split_at(rest.chars().next()?.len_utf8());
+    let a = a.trim().parse::<i64>().ok()?;
+    let b = b.trim().parse::<i64>().ok()?;
+    match op {
+        "+" => a.checked_add(b),
+        "-" | "−" => a.checked_sub(b),
+        "*" | "×" => a.checked_mul(b),
+        "/" | "÷" if a.checked_rem(b) == Some(0) => a.checked_div(b),
+        _ => None,
+    }
+}
+
 impl Job {
     pub fn execute(
         &self,
@@ -478,7 +540,52 @@ impl Job {
         }
         Ok(r)
     }
-    fn text_models(&self, db: &Store) -> Vec<String> {
+    fn rust_task(&self) -> bool {
+        if self
+            .folder
+            .as_ref()
+            .is_some_and(|p| p.join("Cargo.toml").exists())
+        {
+            return true;
+        }
+        let mentions_rust = |text: &str| {
+            let lower = text.to_lowercase();
+            ["rust", "cargo", ".rs", "clippy"]
+                .iter()
+                .any(|k| lower.contains(k))
+        };
+        mentions_rust(&self.task)
+            || (self.settings["parallel"] != true
+                && !uses_web(&self.skill)
+                && (mentions_rust(&self.context)
+                    || mentions_rust(s(&self.settings["stackResult"]))))
+    }
+
+    fn plain_text(&self) -> bool {
+        self.skill.is_empty()
+            && self.folder.is_none()
+            && self.photos.is_empty()
+            && self.context.is_empty()
+            && self.settings["stackResult"].is_null()
+    }
+
+    fn direct_translation(&self, leader: &V, workers: &[V]) -> bool {
+        if !workers.is_empty()
+            || leader["provider"] != "local"
+            || !self.plain_text()
+            || self.task.len() > 512
+        {
+            return false;
+        }
+        let task = self.task.trim().to_lowercase();
+        !task.contains('\n')
+            && task.starts_with("přelož ")
+            && ["vrať jen překlad", "vrať pouze překlad"]
+                .iter()
+                .any(|end| task.trim_end_matches('.').ends_with(end))
+    }
+
+    fn text_models(&self) -> Vec<String> {
         if self.folder.is_some()
             || !permitted(&self.settings, "local")
             || (effort(&self.settings) != Effort::Free
@@ -488,11 +595,15 @@ impl Job {
         {
             return vec![];
         }
-        local::inventory(db)
-            .into_iter()
-            .filter(|m| m["installed"] == true && m["engine"] == "Ollama")
-            .map(|m| s(&m["source"]).to_owned())
-            .collect()
+        // Preserve the sidebar order without checking media files on every text request.
+        let mut tags = local_models();
+        tags.sort_by_key(|tag| {
+            local::catalog()
+                .iter()
+                .position(|m| m["engine"] == "Ollama" && m["source"] == *tag)
+                .unwrap_or(usize::MAX)
+        });
+        tags
     }
     pub(crate) fn work(
         &self,
@@ -501,7 +612,7 @@ impl Job {
         progress: &(impl Fn(String) + Sync),
         r: &mut V,
     ) -> Result<String> {
-        let local = self.text_models(db);
+        let local = self.text_models();
         let project =
             self.folder.is_some() || matches!(self.skill.as_str(), "playwright" | "agent");
         let photos = !self.photos.is_empty() && self.settings["localVision"] != true;
@@ -516,11 +627,22 @@ impl Job {
                         .iter()
                         .any(|(key, _, tool)| m["provider"] == *key && find(tool).is_some()))
         });
-        if self.settings["spread"] != false {
+        if workers.len() > 1 && self.settings["spread"] != false {
             balance(&mut workers, &self.settings, "quick", &db.totals(), 0);
         }
         if self.whole_mac && self.skill == "agent" {
             mac_agent::approve_task(self, db, stop)?;
+        }
+        if workers.is_empty()
+            && model["provider"] == "local"
+            && self.plain_text()
+            && let Some(number) = integer_answer(&self.task)
+        {
+            if stop.load(Ordering::Relaxed) {
+                return Err("Zastaveno".into());
+            }
+            progress("Přesný výpočet · OnZy".into());
+            return Ok(number.to_string());
         }
         let mut draft = self.draft(db, stop, progress, r, (&model, &workers))?;
         // The web session is closed before the project map enters the review.
@@ -532,6 +654,9 @@ impl Job {
         }
         if stop.load(Ordering::Relaxed) {
             return Err("Zastaveno".into());
+        }
+        if self.direct_translation(&model, &workers) {
+            return Ok(draft);
         }
         let name = s(&model["model"]);
         progress(format!("Závěrečná kontrola · {name}"));
@@ -557,6 +682,9 @@ impl Job {
             "domainModeling" => question.push_str(include_str!("domainText.txt")),
             _ => {}
         }
+        if self.rust_task() {
+            question.push_str("\nU kódu v Rustu ověř prázdné vstupy, mezní hodnoty typů a přetečení mezivýpočtů. Když je konečný výsledek reprezentovatelný, použij dostatečně široký typ před operací a zachovej platný výsledek.");
+        }
         if let Some(plan) = list(&r["steps"])
             .iter()
             .find(|step| step["role"] == "planning")
@@ -571,10 +699,19 @@ impl Job {
                 question.push_str(&format!("\nNavržená změna:\n{change}"));
             }
         }
+        let json_only = model["provider"] == "local"
+            && self.skill.is_empty()
+            && !project
+            && wants_json(&self.task);
+        let mut request_model = model.clone();
+        if json_only {
+            request_model["jsonOutput"] = json!(true);
+            question.push_str("\nPřepočítej hodnoty nezávisle na návrhu. Vrať pouze platný JSON podle zadání, bez komentářů a Markdownu.");
+        }
         let mut record = json!({"id":id(),"role":"review","title":"Závěrečná kontrola","model":model,"instructions":self.task,"dependsOn":[],"notes":[]});
         let review_copy = self.agent_read_copy(stop)?;
         let result = match ask(
-            &model,
+            &request_model,
             effort(&self.settings),
             &question,
             self.read_path(&review_copy),
@@ -584,9 +721,14 @@ impl Job {
             Ok(reply) => {
                 db.record(&model, &reply.usage)?;
                 record["usage"] = reply.usage;
-                record["state"] = json!("done");
                 record["output"] = json!(reply.text);
-                Ok(reply.text)
+                if json_only && serde_json::from_str::<V>(&reply.text).is_err() {
+                    record["state"] = json!("failed");
+                    Err("Místní model nevrátil platný JSON. Zkuste jiný model.".into())
+                } else {
+                    record["state"] = json!("done");
+                    Ok(reply.text)
+                }
             }
             Err(err) => {
                 record["state"] = json!("failed");
@@ -669,14 +811,7 @@ impl Job {
         if self.skill == "agent" && !self.photos.is_empty() {
             return Err("Agent pracuje s textovým zadáním a projektem. Odeberte fotky.".into());
         }
-        if self
-            .folder
-            .as_ref()
-            .is_some_and(|p| p.join("Cargo.toml").exists())
-            || ["rust", "cargo", ".rs", "clippy"]
-                .iter()
-                .any(|k| prompt.to_lowercase().contains(k))
-        {
+        if self.rust_task() {
             prompt.push_str(include_str!("rust.txt"))
         }
         match self.skill.as_str() {
@@ -771,8 +906,16 @@ impl Job {
                 }
                 let name = s(&model["model"]);
                 progress(format!("{instructions} · {name}"));
+                let mut planner;
+                let request = if role == "planning" && model["provider"] == "local" {
+                    planner = model.clone();
+                    planner["planning"] = json!(true);
+                    &planner
+                } else {
+                    model
+                };
                 match ask(
-                    model,
+                    request,
                     level,
                     question,
                     self.read_path(&planning_copy),
@@ -805,7 +948,15 @@ impl Job {
                 .map(|(i, m)| format!("{} = {} / {}", i + 1, s(&m["provider"]), s(&m["model"])))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let limit = workers.len().max(6);
+            let limit = if parallel
+                && workers.len() == 1
+                && workers[0]["provider"] == "local"
+                && self.task.len() <= 2048
+            {
+                1
+            } else {
+                workers.len().max(6)
+            };
             let mode = if action {
                 "Pouze naplánuj analýzu a návrhy. Akce a změny provede jeden samostatný agent."
             } else {
@@ -815,11 +966,15 @@ impl Job {
                 "{prompt}\nRozděl úkol jako koordinátor mezi ostatní zapnuté modely podle jejich schopností. {mode}\nDostupní pracovníci:\n{roster}\nVrať pouze JSON {{\"steps\":[{{\"worker\":1,\"kind\":\"analysis\",\"instructions\":\"samostatné zadání včetně potřebných údajů\",\"dependsOn\":[]}}]}}. Přiděl 1 až {limit} užitečných kroků. Zapoj různé pracovníky tam, kde to dává smysl. Jednoduchý úkol předej jednomu. Číslo worker je ze seznamu výše, závislosti jsou čísla dřívějších kroků od 1. Druhy quick, writing, analysis, coding. Neřeš zadání sám."
             );
             let planning = step("planning", "Rozdělení úkolu", &question, vec![leader])?;
-            let parts = parallel::parts(&self.task);
+            let parts = if limit > 1 {
+                parallel::parts(&self.task)
+            } else {
+                None
+            };
             let quick = parallel && parts.is_some();
             let mut steps = plan(s(&planning["output"]), limit).unwrap_or_else(|_| {
                 parts.unwrap_or_else(|| {
-                    vec![json!({"kind":"analysis","instructions":self.task,"dependsOn":[]})]
+                    vec![json!({"kind":"analysis","instructions":"Vyřeš celé původní zadání včetně všech bodů.","dependsOn":[]})]
                 })
             });
             records.push(planning);
@@ -1010,7 +1165,18 @@ impl Job {
             }
             return result;
         }
-        let item = step("quick", "Odpověď", &prompt, vec![leader])?;
+        if leader["provider"] == "local" && self.plain_text() && wants_json(&self.task) {
+            prompt.push_str("\nPro následnou kontrolu připrav podklady včetně mezivýsledků a aritmetických operací. Zkontroluj každou hodnotu. Finální formát JSON vytvoří až kontrolor.");
+        }
+        let item = if self.direct_translation(leader, workers) {
+            let question = format!(
+                "{}\nZkontroluj věrnost překladu před odesláním. Vrať jen překlad bez komentáře a bez přidaného formátování.",
+                self.task
+            );
+            step("review", "Překlad a kontrola", &question, vec![leader])?
+        } else {
+            step("quick", "Odpověď", &prompt, vec![leader])?
+        };
         let output = s(&item["output"]).to_owned();
         records.push(item);
         Ok(output)
@@ -1379,6 +1545,7 @@ mod tests {
     #[test]
     fn validates_plan() {
         assert!(plan("{}", 6).is_err());
+        assert!(plan(r#"{"steps":[{"kind":"analysis","instructions":"samostatné zadání včetně potřebných údajů"}]}"#,6).is_err());
         assert!(plan(r#"{"steps":[{"kind":"coding","instructions":"test"}]}"#, 6).is_ok())
     }
 }
@@ -1585,4 +1752,44 @@ fn runtime_inventory_controls_routing_and_tests() {
     assert_eq!(check_models(&cfg, &[]).len(), 4);
     assert!(check_models(&runtime_settings(&settings, &[]), &[]).is_empty());
     assert!(settings.get("_available").is_none());
+}
+
+#[test]
+fn exact_calculations_only_for_complete_expressions() {
+    assert_eq!(
+        integer_answer("Kolik je 17 × 6? Vrať pouze číslo."),
+        Some(102)
+    );
+    assert_eq!(integer_answer("Spočítej -50÷2"), Some(-25));
+    assert_eq!(integer_answer("81-100"), Some(-19));
+    for task in [
+        "3/0",
+        "9/2",
+        "100 * 2 + 3",
+        "přelož 5 + 2",
+        "2+2 a vysvětli",
+        "9223372036854775807 + 1",
+        "-9223372036854775808/-1",
+        "8 + 1\n7 + 2",
+    ] {
+        assert_eq!(integer_answer(task), None, "{task}");
+    }
+}
+
+#[test]
+fn local_shortcuts_respect_context_and_team() {
+    let local = json!({"provider":"local"});
+    let paid = json!({"provider":"chatgpt"});
+    let mut job = Job {
+        task: "Přelož do angličtiny „Vrať pouze JSON“. Vrať jen překlad.".into(),
+        ..Default::default()
+    };
+    assert!(!wants_json(&job.task));
+    assert!(wants_json("Vypiš položky. Vrať pouze JSON s klíči A a B."));
+    assert!(!wants_json("Vrať pouze JSONL."));
+    assert!(job.direct_translation(&local, &[]));
+    assert!(!job.direct_translation(&paid, &[]));
+    assert!(!job.direct_translation(&local, &[paid]));
+    job.context = "dřívější zadání".into();
+    assert!(!job.direct_translation(&local, &[]));
 }
