@@ -95,9 +95,17 @@ V režimu **Free** se ve výchozím stavu pro textový chat používají připoj
 
 Vpravo v panelu **Modely** kliknutím na název textového modelu nebo na barevnou značku přepnete jeho účast. Každý režim Free, Medium, High a Custom ukládá vlastní volby. Custom začíná prázdný. Ve Free aplikace vyžádá potvrzení před zapnutím služby s předplatným. Pro projekty a obrázky se zvýrazní jen modely, které daný vstup podporují.
 
-Hvězdu získá nejvýše umístěný zapnutý model služby zvolené přepínačem **Claude / ChatGPT**. Pokud vybraná služba nemá vhodný zapnutý model, rozhoduje pořadí ostatních zapnutých modelů v panelu. Filtr služeb pořadí nemění.
+Hvězdu získá nejvýše umístěný vhodný zapnutý model služby zvolené přepínačem **Claude / ChatGPT**. Pokud vybraná služba nemá vhodný zapnutý model, vybírá se z ostatních povolených služeb. V čistě místním týmu má pro kontrolu přednost gpt-oss:20b a malý ministral-3:3b je na konci. Filtr služeb výběr nemění.
 
-Model s hvězdou dostává celé zadání. Z ostatních zapnutých modelů vybere pracovníky, přidělí jim kroky a zkontroluje výsledky. Jediný zapnutý model připraví odpověď i kontrolu sám. Plánování a kontrola spotřebovávají další tokeny. Pokud plán nelze přečíst, aplikace předá ostatním samostatné body nebo celé zadání.
+### Jak OnZy rozděluje práci
+
+Ještě před prvním dotazem na model OnZy na počítači odhadne náročnost a rozpozná například psaní textu, analýzu nebo programování. Zohlední kontext, přílohy, práci se soubory a návaznost kroků. Jde o odhad podle pravidel, který se může splést.
+
+- U jednoduchého samostatného dotazu model s hvězdou odpoví a zkontroluje výsledek najednou. Jednoznačné celočíselné výrazy a některé převody velikosti písmen vyřeší přímo OnZy.
+- U složitějšího zadání OnZy seřadí povolené pracovníky podle druhu úlohy. Pro náročné rozbory upřednostní například Opus nebo Astru, pro kód Sonnet, Sol nebo Copilot. Předvolby pro konkrétní druh práce mají přednost před bodováním.
+- Model s hvězdou dostane celé zadání i doporučení. Může přiřazení upravit a nakonec zkontroluje odpověď. Plánování a kontrola spotřebovávají další tokeny. Pokud plán nelze přečíst, aplikace předá ostatním samostatné body nebo celé zadání. Zápis do projektu provádí jeden agent.
+
+Nové instalace používají pravidla a souhrnné počty pokusů a správných řešení z testů dvojic na umělých úlohách v `src/routing_evidence.json`. Výsledek patří vždy dané dvojici, její roli a druhu práce. Jediný pokus skóre nemění. Malý vzorek není zárukou správnosti. Ve vlastním profilu OnZy od třetího pokusu zohledňuje také dobu odezvy a chyby volání jednotlivých pracovníků. Tyto ukazatele neměří věcnou správnost. Soubor `routing-stats.json` obsahuje jen označení modelů a druhů práce, počty a časy. Nikam se automaticky neposílá. Pro vynulování místních statistik zavřete aplikaci a smažte tento soubor z datové složky. Historie úloh zůstane zachovaná.
 
 Nad seznamem modelů můžete zaškrtnout Graphify i Playwright současně. Vyberte jednu složku projektu, vyplňte povolenou doménu a do zadání vložte úplnou adresu webu. Prohlížeč pracuje odděleně od projektu. Po ukončení webové části dostane model s hvězdou její výsledek spolu s mapou projektu. V terminálu použijte oba přepínače `--skill graphify --skill playwright`. V telefonu změňte Effort v pravém horním rohu. Volba se ukládá společně s aplikací na počítači a platí pro další zadání.
 
@@ -105,7 +113,7 @@ Nad seznamem modelů můžete zaškrtnout Graphify i Playwright současně. Vybe
 
 V textovém chatu bez projektu, příloh a dovedností zapněte **Souběžně** pro jednu zprávu. V terminálu použijte přepínač --parallel. OnZy využije jen zapnuté modely aktuálního režimu. Vypnuté služby vynechá. Historii konverzace nepřikládá.
 
-Pro nejrychlejší zpracování napište společný pokyn zakončený dvojtečkou a 2 až 6 samostatných odrážek. Nový řádek vložíte pomocí Shift+Enter. Každý pracovní model dostane společný pokyn a vlastní bod. Při chybě může bod převzít jiná povolená služba. OnZy spojí odpovědi v původním pořadí. Souvislé zadání nebo body se zjevnými návaznostmi může plánovací model dostat celé. Pokud je dostupná jen jedna skupina modelů, dostane celé zadání přímo.
+V samostatném chatu může OnZy rozeznat nezávislé body automaticky. Napište společný pokyn zakončený dvojtečkou a 2 až 6 odrážek. Nový řádek vložíte pomocí Shift+Enter. Před plánováním OnZy doporučí pracovníka pro každý bod. Současně smějí pracovat až tři různí pracovníci, z toho nejvýše jeden místní model. Závislé kroky čekají na své podklady. Úlohy s projektem, obrázky nebo dovednostmi postupují sériově. Při chybě může bod převzít jiný povolený model. Při výslovném použití volby **Souběžně** u takto rozděleného seznamu dostane pracovník společný pokyn a vlastní bod.
 
 Při zapnutém střídání mají v rámci zvolené služby a úrovně přednost méně využité modely. Zkouška všech modelů ověřuje i jednotlivé varianty GPT. Tlačítko **Test** nahoře v záložce **Modely** spustí kontrolu všech povolených textových modelů a ověří instalaci místních modelů pro média. Zelená fajfka značí úspěch. Kliknutím na červený křížek zjistíte důvod selhání. Značky po minutě od dokončení celé kontroly zmizí.
 

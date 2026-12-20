@@ -53,6 +53,8 @@ mod tests {
 pub mod engine;
 mod meter;
 pub mod provider;
+pub mod routing;
+mod routing_memory;
 pub mod setup;
 pub mod store;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

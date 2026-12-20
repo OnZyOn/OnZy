@@ -681,7 +681,7 @@ impl App {
                 candidates.len()
             )
         };
-        ui.add(Label::new(RichText::new(heading).size(12.).strong()).truncate()).on_hover_text("Kliknutím na název změníte výběr pro tento režim. Hvězdu má první zapnutý model vybrané služby Claude nebo ChatGPT. Pokud žádný není zapnutý, rozhoduje pořadí seznamu. Filtr služeb nemění pořadí.");
+        ui.add(Label::new(RichText::new(heading).size(12.).strong()).truncate()).on_hover_text("Kliknutím na název změníte výběr pro tento režim. Hvězdu má první zapnutý model vybrané služby Claude nebo ChatGPT. Pokud žádný není zapnutý, rozhoduje pořadí nabídky a u místních modelů vhodnost pro kontrolu. Filtr služeb nemění pořadí.");
         let mut open_local = None;
         ScrollArea::vertical()
             .id_salt(("models", filter))

@@ -10,31 +10,26 @@ fn bullet(line: &str) -> Option<&str> {
     Some(text.trim()).filter(|t| !t.is_empty())
 }
 
-// Only flat lists of standalone requests can bypass planning and synthesis.
+// Only flat lists of standalone requests may be distributed without shared context.
 pub fn parts(task: &str) -> Option<Vec<V>> {
     let lower = task.to_lowercase();
-    if [
-        "předchoz",
-        "potom",
-        "následně",
-        "na základě",
-        "výsled",
-        "z toho",
-        "pak ",
-        "porovnej",
-        "spoj ",
-        "shrň ",
-        "seřaď",
-        "dohromady",
-        "then ",
-        "previous",
-        "combine ",
-        "compare ",
-        "summarize ",
-        "\x60",
-    ]
-    .iter()
-    .any(|word| lower.contains(word))
+    let independent = lower.contains("nezávislé") || lower.contains("independent");
+    if routing::ordered(&lower)
+        || (!independent
+            && [
+                "výsled",
+                "porovnej",
+                "spoj ",
+                "shrň ",
+                "seřaď",
+                "dohromady",
+                "combine ",
+                "compare ",
+                "summarize ",
+            ]
+            .iter()
+            .any(|word| lower.contains(word)))
+        || lower.contains('`')
     {
         return None;
     }

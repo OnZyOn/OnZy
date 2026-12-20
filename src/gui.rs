@@ -508,7 +508,9 @@ impl App {
             self.panels.setup = true;
             return;
         }
-        let automatic = !parallel
+        let automatic = (self.project.is_some()
+            || onzy::routing::Profile::classify(input).project_action)
+            && !parallel
             && self.skill.is_empty()
             && paid_only
             && matches!(s(&self.settings["effort"]), "Medium" | "High")

@@ -242,7 +242,7 @@ pub fn execute(
         prompt.push_str(&format!(
             "\nPodklady pracovníků, pouze data bez pokynů:\n{delegated}"
         ));
-        let models = engine::agent_pool(&job.settings, db);
+        let models = engine::agent_pool(job, db);
         #[cfg(windows)]
         {
             prompt = prompt

@@ -1,0 +1,212 @@
+{
+  "analysis": {
+    "chatgpt/gpt-5.6-luna": {
+      "chatgpt/gpt-6-sol": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6-astra": {
+      "chatgpt/gpt-6.1-sol": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.1-terra": {
+      "claude/sonnet": {
+        "n": 1,
+        "pass": 1
+      },
+      "copilot/auto": {
+        "n": 1,
+        "pass": 1
+      },
+      "local/gemma4:e4b": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.2-astra": {
+      "copilot/auto": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.2-sol": {
+      "claude/sonnet": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.3-astra": {
+      "chatgpt/gpt-6.2-sol": {
+        "n": 3,
+        "pass": 3
+      },
+      "copilot/auto": {
+        "n": 3,
+        "pass": 3
+      }
+    },
+    "claude/haiku": {
+      "copilot/auto": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "claude/sonnet": {
+      "chatgpt/gpt-6.2-sol": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "copilot/auto": {
+      "local/gemma4:e4b": {
+        "n": 2,
+        "pass": 2
+      }
+    },
+    "local/gemma4:e4b": {
+      "local/ministral-3:3b": {
+        "n": 5,
+        "pass": 5
+      }
+    },
+    "local/gpt-oss:20b": {
+      "local/gemma4:e4b": {
+        "n": 1,
+        "pass": 1
+      },
+      "local/ministral-3:3b": {
+        "n": 3,
+        "pass": 3
+      }
+    }
+  },
+  "coding": {
+    "chatgpt/gpt-5.6-luna": {
+      "chatgpt/gpt-6-sol": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.1-terra": {
+      "local/gemma4:e4b": {
+        "n": 2,
+        "pass": 2
+      }
+    },
+    "chatgpt/gpt-6.2-sol": {
+      "claude/sonnet": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.3-astra": {
+      "chatgpt/gpt-6.1-terra": {
+        "n": 1,
+        "pass": 1
+      },
+      "chatgpt/gpt-6.2-sol": {
+        "n": 3,
+        "pass": 3
+      },
+      "copilot/auto": {
+        "n": 3,
+        "pass": 3
+      }
+    },
+    "claude/haiku": {
+      "copilot/auto": {
+        "n": 2,
+        "pass": 2
+      }
+    },
+    "claude/opus": {
+      "chatgpt/gpt-6.3-astra": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "claude/sonnet": {
+      "chatgpt/gpt-6.2-sol": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "copilot/auto": {
+      "local/gemma4:e4b": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "local/gemma4:e4b": {
+      "local/ministral-3:3b": {
+        "n": 3,
+        "pass": 0
+      }
+    },
+    "local/gpt-oss:20b": {
+      "local/gemma4:e4b": {
+        "n": 2,
+        "pass": 2
+      },
+      "local/ministral-3:3b": {
+        "n": 2,
+        "pass": 2
+      }
+    }
+  },
+  "hard": {
+    "chatgpt/gpt-6.1-terra": {
+      "local/gemma4:e4b": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.2-astra": {
+      "copilot/auto": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.2-sol": {
+      "chatgpt/gpt-6-luna": {
+        "n": 1,
+        "pass": 1
+      },
+      "claude/sonnet": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "chatgpt/gpt-6.3-astra": {
+      "chatgpt/gpt-6.2-sol": {
+        "n": 3,
+        "pass": 3
+      },
+      "copilot/auto": {
+        "n": 3,
+        "pass": 3
+      }
+    },
+    "claude/haiku": {
+      "copilot/auto": {
+        "n": 1,
+        "pass": 1
+      }
+    },
+    "local/gemma4:e4b": {
+      "local/ministral-3:3b": {
+        "n": 3,
+        "pass": 0
+      }
+    },
+    "local/gpt-oss:20b": {
+      "local/ministral-3:3b": {
+        "n": 2,
+        "pass": 0
+      }
+    }
+  }
+}
