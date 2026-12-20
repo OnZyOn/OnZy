@@ -7,7 +7,7 @@ public struct Login: Sendable, Equatable { public var user: String; public var p
 /// Logins saved from OnZy, kept in the macOS keychain. Apple does not let other apps read what is in the Passwords app.
 public struct PasswordStore: Sendable {
     let label: String
-    public init(label: String = "OnZy 0.1") { self.label = label }
+    public init(label: String = "OnZy 0.2") { self.label = label }
 
     private func query(_ host: String) -> [String: Any] {
         [kSecClass as String: kSecClassInternetPassword, kSecAttrServer as String: host, kSecAttrLabel as String: "\(label): \(host)"]

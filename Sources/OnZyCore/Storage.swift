@@ -21,7 +21,7 @@ public enum UsagePeriod: String, CaseIterable, Sendable, Identifiable {
 
 public enum Storage {
     public static var root: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OnZy 0.1")
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OnZy 0.2")
     }
 }
 

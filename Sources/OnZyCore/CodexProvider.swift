@@ -18,7 +18,7 @@ public struct CodexProvider: Provider {
                     + #"{"method":"model/list","id":3,"params":{"limit":100,"includeHidden":false}}"# + "\n")
             } else if answers.add(id, message) == 3 { runner.stop() }
         }
-        runner.write(#"{"method":"initialize","id":0,"params":{"clientInfo":{"name":"onzy","title":"OnZy","version":"0.1.0"}}}"# + "\n")
+        runner.write(#"{"method":"initialize","id":0,"params":{"clientInfo":{"name":"onzy","title":"OnZy","version":"0.2.0"}}}"# + "\n")
         do {
             let out = try await runner.run(input: nil, timeout: 30)
             guard answers[1] != nil else {
@@ -132,7 +132,7 @@ public struct CodexProvider: Provider {
             default: break
             }
         }
-        runner.send(["method": "initialize", "id": 0, "params": ["clientInfo": ["name": "onzy", "title": "OnZy", "version": "0.1.0"]]])
+        runner.send(["method": "initialize", "id": 0, "params": ["clientInfo": ["name": "onzy", "title": "OnZy", "version": "0.2.0"]]])
         let out = try await runner.run(input: nil, timeout: 1200)
         try Task.checkCancellation()
         return try Self.parseReply(out.lines, stderr: out.stderr, model: model)

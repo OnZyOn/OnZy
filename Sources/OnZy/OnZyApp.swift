@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
     var body: some Scene {
-        Window("OnZy 0.1", id: "main") {
+        Window("OnZy 0.2", id: "main") {
             MainView(model: model).frame(minWidth: 1040, minHeight: 640).environment(\.locale, Locale(identifier: "cs_CZ"))
                 .onAppear { model.voice.catchUp() }
         }

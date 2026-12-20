@@ -1,13 +1,13 @@
 # OnZy
 
-Verze 0.1, uložená 19. 12. 2026. Hotová aplikace je v `/Applications/OnZy`. Má vlastní data i sestavení.
+Verze 0.2, oddělená od ostatních: vlastní data i sestavení. Verze 0.1 je uložená v `~/Documents/OnZy-0.1`.
 
 Aplikace pro macOS, která rozdělí úkol mezi modely Claude a ChatGPT a nechá nejlepší z nich výsledek zkontrolovat. Přidat jde i bezplatné AI.
 Používá předplatné přes oficiální nástroje `claude` a `codex`. API klíče nepoužívá a před spuštěním nástrojů je odstraňuje z prostředí.
 
 ## Spuštění
 
-    ./scripts/build-app.sh && open "$HOME/Library/Caches/onzy-build-0.1/OnZy 0.1.app"
+    ./scripts/build-app.sh && open "$HOME/Library/Caches/onzy-build-0.2/OnZy 0.2.app"
 
 Stačí Command Line Tools, plný Xcode není potřeba. Testy: `./scripts/test.sh`.
 Bez okna: `swift run onzy-cli "zadání"`; bez zadání jen vypíše přihlášení a limity.
@@ -66,7 +66,7 @@ Vložíte je ⌘V (nebo ⌃V) po zkopírování, přetažením, nebo přes plus.
 1. Mac zdarma přečte text a kódy a odhadne, co na fotce je. Fotka přitom Mac neopustí.
 2. Plánovač rozhodne, jestli to na úkol stačí.
 3. Když ne, fotku zmenšenou na 768 px jednou popíše nejlevnější model (v Nastavení role Fotky). Ostatní modely pracují s textem.
-Údaje z fotoaparátu včetně polohy se při vložení zahodí. Sestavené soubory jsou v `~/Library/Caches/onzy-build-0.1`.
+Údaje z fotoaparátu včetně polohy se při vložení zahodí. Sestavené soubory jsou v `~/Library/Caches/onzy-build-0.2`.
 
 ## Kolo vpravo dole
 
@@ -96,4 +96,4 @@ Přihlášení provádějí a ukládají oficiální nástroje; aplikace heslo a
 Limity hlásí samotné služby (typicky okno 5 hodin a týden) za celé předplatné.
 Během práce jsou průběžná čísla odhad (značka ~), po dopsání je nahradí přesné číslo od služby.
 Denní a měsíční tokeny počítá OnZy sám a jen za práci, kterou spustil.
-Logo kreslí `swift scripts/make-icon.swift`, zvuk biče při odeslání je nahrávka Tuoma Untinena z https://opengameart.org/content/whip-sound (CC BY 4.0, oříznutá; vypíná se v Nastavení). Data jsou v `~/Library/Application Support/OnZy 0.1`.
+Logo kreslí `swift scripts/make-icon.swift`, zvuk biče při odeslání je nahrávka Tuoma Untinena z https://opengameart.org/content/whip-sound (CC BY 4.0, oříznutá; vypíná se v Nastavení). Data jsou v `~/Library/Application Support/OnZy 0.2`.

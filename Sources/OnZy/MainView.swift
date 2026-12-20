@@ -23,7 +23,7 @@ struct MainView: View {
                 }
             }
         }
-        .navigationTitle(model.threads.first { $0.id == model.selection }?.title ?? "OnZy 0.1")
+        .navigationTitle(model.threads.first { $0.id == model.selection }?.title ?? "OnZy 0.2")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Toggle(isOn: $model.keepAwake) { Label("Nevypínat Mac", systemImage: model.keepAwake ? "cup.and.saucer.fill" : "cup.and.saucer") }
