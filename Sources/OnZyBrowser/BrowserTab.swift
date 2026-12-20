@@ -20,9 +20,9 @@ import WebKit
     static let world = WKContentWorld.world(name: "onzy")
     private var watching: Set<AnyCancellable> = []
 
-    public init(store: WKWebsiteDataStore = .default()) {
+    public init(store: WKWebsiteDataStore? = nil) {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = store
+        configuration.websiteDataStore = store ?? .default()
         configuration.applicationNameForUserAgent = "Version/18.0 Safari/605.1.15 OnZy/1.0"
         configuration.userContentController.addUserScript(
             WKUserScript(source: PageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.world))

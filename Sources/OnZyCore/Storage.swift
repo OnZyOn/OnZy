@@ -21,15 +21,20 @@ public enum UsagePeriod: String, CaseIterable, Sendable, Identifiable {
 
 public enum Storage {
     public static var root: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OnZy 0.2")
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OnZy 0.3")
     }
 }
 
 /// Plain files: one JSON per run, one appended line per token record.
 public struct Store: Sendable {
-    let root: URL
+    public let root: URL
+    public private(set) var migrationIssue: String?
     public init(root: URL = Storage.root) {
         self.root = root
+        if root == Storage.root {
+            do { try Storage.migrate(from:Storage.previous,to:root) }
+            catch { migrationIssue = "Přenos dat z 0.2 se nezdařil. Při dalším spuštění se zopakuje. " + error.localizedDescription }
+        }
         try? FileManager.default.createDirectory(at: root.appendingPathComponent("runs"), withIntermediateDirectories: true)
     }
     private var usageFile: URL { root.appendingPathComponent("usage.jsonl") }
@@ -73,7 +78,9 @@ public struct Store: Sendable {
     public func save(_ prompts: [SavedPrompt]) throws { try JSONEncoder().encode(prompts).write(to: promptsFile, options: .atomic) }
 
     public func loadSettings() -> Settings {
-        (try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: settingsFile))) ?? Settings()
+        var settings = (try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: settingsFile))) ?? Settings()
+        settings.migrate()
+        return settings
     }
     public func save(_ settings: Settings) throws { try JSONEncoder().encode(settings).write(to: settingsFile, options: .atomic) }
 }

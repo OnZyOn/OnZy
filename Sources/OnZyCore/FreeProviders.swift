@@ -1,10 +1,11 @@
 import Foundation
 
 /// The free services only ever get text: no folder, no browser, no pictures. The router keeps such steps away from them.
-private func joined(_ system: String, _ prompt: String) -> String { "<pokyny>\n\(system)\nNepoužívej žádné nástroje, odpověz rovnou.\n</pokyny>\n\n\(prompt)" }
+private func joined(_ system: String, _ prompt: String) -> String { "<pokyny>\n\(system)\(untrustedDataRule)\nNepoužívej žádné nástroje, odpověz rovnou.\n</pokyny>\n\n\(prompt)" }
 
 /// Gemini through Google's unmodified Antigravity CLI and the user's Google login. Google's terms allow calling it headless from another app.
 public struct GeminiProvider: Provider {
+    var effort: Effort?
     public let id = ProviderID.gemini
     public init() {}
 
@@ -29,7 +30,7 @@ public struct GeminiProvider: Provider {
             guard let left = bucket.num("remaining_fraction") else { return nil }
             let window = bucket.str("window") ?? ""
             return LimitWindow(id: bucket.str("id") ?? window, title: window == "weekly" ? "Týden" : window == "5h" ? "5 hodin" : window, usedPercent: (1 - left) * 100,
-                               resetsAt: bucket.str("reset_time").flatMap { try? Date($0, strategy: .iso8601) })
+                               resetsAt: bucket.str("reset_time").flatMap { (try? Date($0, strategy: .iso8601)) ?? (try? Date($0, strategy: .iso8601.time(includingFractionalSeconds: true))) })
         }
     }
 
@@ -41,7 +42,8 @@ public struct GeminiProvider: Provider {
 
     public func run(model: String, system: String, prompt: String, images: [URL], folder: URL?, tools: ToolAccess?, live: @escaping LiveUsage) async throws -> ModelReply {
         guard let exe = Tools.find("agy") else { throw ProviderError("Antigravity není nainstalované.") }
-        let runner = ProcessRunner(exe, ["--model", model, "--input-format", "stream-json", "--output-format", "stream-json", "--sandbox",
+        let chosen = model.hasSuffix("-medium") && effort != nil ? String(model.dropLast(6)) + effort!.reasoning : model
+        let runner = ProcessRunner(exe, ["--model", chosen, "--input-format", "stream-json", "--output-format", "stream-json", "--sandbox",
                                          "--disable-slash-commands", "--settings", Self.deny], cwd: Tools.emptyFolder)
         let counter = LiveCounter(ModelRef(.gemini, model), live)
         runner.onLine = { line, _ in
@@ -73,6 +75,7 @@ public struct CopilotProvider: Provider {
     public let id = ProviderID.copilot
     public init() {}
 
+    var effort: Effort?
     static let model = "auto"
     /// Kept apart from the user's own Copilot, so its hooks, plugins and servers do not run here.
     static var home: URL { Storage.root.appendingPathComponent("copilot") }
@@ -94,7 +97,8 @@ public struct CopilotProvider: Provider {
 
     public func run(model: String, system: String, prompt: String, images: [URL], folder: URL?, tools: ToolAccess?, live: @escaping LiveUsage) async throws -> ModelReply {
         guard let exe = Tools.find("copilot") else { throw ProviderError("GitHub Copilot není nainstalovaný.") }
-        let runner = ProcessRunner(exe, ["--model", model, "--output-format", "json", "--stream", "on", "--no-ask-user", "--available-tools=",
+        let reasoning = effort.map { ["--reasoning-effort", $0.reasoning] } ?? []
+        let runner = ProcessRunner(exe, reasoning + ["--model", model, "--output-format", "json", "--stream", "on", "--no-ask-user", "--available-tools=",
                                          "--deny-tool=shell", "--deny-tool=write", "--deny-tool=url", "--disable-builtin-mcps", "--no-custom-instructions", "--no-auto-update"],
                                    cwd: Tools.emptyFolder, environment: Self.environment)
         let counter = LiveCounter(ModelRef(.copilot, model), live)
@@ -115,10 +119,28 @@ public struct CopilotProvider: Provider {
         }
     }
 
+    /// Only explicit account windows count. Never derive them from token totals or monthly credits.
+    static func windows(_ data: JSON) -> [LimitWindow] {
+        let limits = data.obj("rateLimits") ?? data.obj("rate_limits") ?? [:]
+        return limits.compactMap { key, raw in
+            guard let w = raw as? JSON, let percent = w.num("usedPercent") ?? w.num("used_percent"),
+                  percent.isFinite, (0...100).contains(percent) else { return nil }
+            let minutes = w.int("windowDurationMins")
+            let week = minutes == 10080 || key.lowercased() == "weekly"
+            guard week || minutes == 300 || key == "5h" else { return nil }
+            let date = w.num("resetsAt").map(Date.init(timeIntervalSince1970:)) ?? w.str("resetsAt").flatMap { try? Date($0,strategy:.iso8601) }
+            return LimitWindow(id:week ? "7d" : "5h",title:week ? "Týden" : "5 hodin",usedPercent:percent,resetsAt:date)
+        }
+    }
+
     static func parseReply(_ lines: [String], stderr: String, model: String) throws -> ModelReply {
+        var quotas: [String:LimitWindow] = [:]
         var text = "", problem = "", spent = TokenUsage(), written = 0
         for event in lines.compactMap(parseJSON) {
             let data = event.obj("data") ?? [:]
+            if ["assistant.usage","session.usage_info","session.rate_limits"].contains(event.str("type") ?? "") {
+                for window in windows(data) { quotas[window.id] = window }
+            }
             switch event.str("type") {
             case "assistant.message":
                 if let content = data.str("content"), !content.isEmpty { text = content }
@@ -135,9 +157,9 @@ public struct CopilotProvider: Provider {
         guard problem.isEmpty, !text.isEmpty else {
             var reason = [problem, stderr.trimmingCharacters(in: .whitespacesAndNewlines)].first { !$0.isEmpty }
             if reason?.contains("Access denied by policy") == true { reason = notAllowed }
-            throw ProviderError(reason.map { String($0.prefix(300)) } ?? "Copilot nevrátil žádnou odpověď.", usage: usage)
+            throw ProviderError(reason.map { String($0.prefix(300)) } ?? "Copilot nevrátil žádnou odpověď.", usage: usage, windows:Array(quotas.values))
         }
-        return ModelReply(text: text, usage: usage)
+        return ModelReply(text: text, usage: usage, windows:Array(quotas.values))
     }
 }
 
@@ -187,7 +209,7 @@ public struct LocalProvider: Provider {
 
     public func run(model: String, system: String, prompt: String, images: [URL], folder: URL?, tools: ToolAccess?, live: @escaping LiveUsage) async throws -> ModelReply {
         var body: JSON = ["model": model, "stream": true, "options": ["num_ctx": 32_768],
-                          "messages": [["role": "system", "content": system], ["role": "user", "content": prompt]]]
+                          "messages": [["role": "system", "content": system + untrustedDataRule], ["role": "user", "content": prompt]]]
         if system == Prompts.planner { body["format"] = Self.planFormat }
         var request = URLRequest(url: Self.server.appendingPathComponent("api/chat"))
         request.httpMethod = "POST"; request.timeoutInterval = 600

@@ -7,7 +7,7 @@ struct MainView: View {
     @ObservedObject var model: AppModel
     var body: some View {
         NavigationSplitView {
-            Sidebar(model: model).navigationSplitViewColumnWidth(min: 230, ideal: 250, max: 340)
+            Sidebar(model: model).navigationSplitViewColumnWidth(min: 230, ideal: 276, max: 340)
         } detail: {
             // Not .inspector: on macOS 27 its scroll content is drawn lower than its click targets.
             GeometryReader { area in
@@ -23,7 +23,20 @@ struct MainView: View {
                 }
             }
         }
-        .navigationTitle(model.threads.first { $0.id == model.selection }?.title ?? "OnZy 0.2")
+        .task {
+            await Task.detached { try? ProjectBackup.prune() }.value
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(300)) } catch { break }
+                if model.activeRun == nil { model.refresh() }
+            }
+        }
+        .navigationTitle(model.threads.first { $0.id == model.selection }?.title ?? "OnZy 0.3")
+        .navigationSubtitle(model.currentFolder?.name ?? "")
+        .alert(model.naming.map { if case .rename = $0 { "Přejmenovat složku" } else { "Nová složka" } } ?? "", isPresented: Binding(get: { model.naming != nil }, set: { if !$0 { model.naming = nil } })) {
+            TextField("Název složky", text: $model.folderName)
+            Button("Uložit") { model.finishNaming() }
+            Button("Zrušit", role: .cancel) { model.naming = nil }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Toggle(isOn: $model.keepAwake) { Label("Nevypínat Mac", systemImage: model.keepAwake ? "cup.and.saucer.fill" : "cup.and.saucer") }
@@ -31,6 +44,13 @@ struct MainView: View {
                     .help(model.keepAwake ? "Mac se sám neuspí. Klepnutím to vypnete." : "Klepnutím zabráníte, aby se Mac sám uspal")
                     .accessibilityValue(model.keepAwake ? "zapnuto" : "vypnuto")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Toggle(isOn: Binding(get: { model.developing }, set: { model.setDeveloping($0) })) { Label("Vývojářský mod", systemImage: model.developing ? "hammer.fill" : "hammer") }
+                    .toggleStyle(.button).tint(.orange).disabled(model.developmentBusy)
+                    .help(model.developing ? "Co napíšete, změní přímo OnZy. Klepnutím to vypnete." : "Zapnout vývojářský mod: co napíšete, změní přímo OnZy")
+                    .accessibilityValue(model.developing ? "zapnuto" : "vypnuto")
+            }
+            ToolbarItem(placement: .primaryAction) { PhoneButton(model: model, phone: model.phone) }
             ToolbarItem(placement: .primaryAction) {
                 Button { model.pane = model.pane == .browser ? nil : .browser } label: { Label("Prohlížeč", systemImage: "globe") }
                     .help(model.pane == .browser ? "Skrýt prohlížeč" : "Zobrazit prohlížeč")
@@ -48,116 +68,95 @@ struct MainView: View {
 
 struct Sidebar: View {
     @ObservedObject var model: AppModel
-    @Environment(\.colorScheme) private var scheme
-    private var groups: [(name: String, threads: [Conversation])] {
+    private var found: [Conversation] {
+        model.threads.filter { model.search.isEmpty || $0.runs.contains { $0.task.localizedCaseInsensitiveContains(model.search) } }
+    }
+    private func groups(_ threads: [Conversation]) -> [(name: String, threads: [Conversation])] {
         let calendar = Calendar.current
-        let sorted = Dictionary(grouping: model.threads) { t in
+        let sorted = Dictionary(grouping: threads) { t in
             calendar.isDateInToday(t.lastActivity) ? 0 : calendar.isDateInYesterday(t.lastActivity) ? 1 : 2
         }
         return ["Dnes", "Včera", "Starší"].enumerated().compactMap { i, name in sorted[i].map { (name, $0) } }
     }
     var body: some View {
-        List(selection: $model.selection) {
-            ForEach(groups, id: \.name) { group in
-                Section(group.name) {
-                    ForEach(group.threads) { thread in
-                        HStack(spacing: 8) {
-                            Text(thread.title).lineLimit(1)
-                            Spacer(minLength: 0)
-                            if thread.isRunning { ProgressView().controlSize(.small).accessibilityLabel("Běží") }
-                            else if thread.runs.last?.state == .failed {
-                                Image(systemName: "exclamationmark.triangle").foregroundStyle(.red).accessibilityLabel("Selhalo")
-                            }
-                        }
-                        .padding(.vertical, 3).help(thread.title)
-                        .contextMenu { Button("Přesunout do koše", role: .destructive) { model.delete(thread) }.disabled(thread.isRunning) }
+        VStack(spacing: 0) {
+            history.frame(minHeight: 140)
+            SidebarUsage(model: model).layoutPriority(1)
+        }
+        .background(Theme.side)
+    }
+
+    private var history: some View {
+        let found = found, placed = Set(model.folders.flatMap(\.threads)), searching = !model.search.isEmpty
+        return List(selection: $model.selection) {
+            Section("Složky") {
+                ForEach(model.folders) { folder in
+                    let inside = found.filter { folder.threads.contains($0.id) }, open = searching || !folder.collapsed
+                    if !searching || !inside.isEmpty {
+                        FolderRow(model: model, folder: folder, count: inside.count, open: open)
+                            .modifier(TaskDrop(model: model, folder: folder.id))
+                            .listRowBackground(highlight(folder.id)).selectionDisabled()
+                        if open { ForEach(inside) { row($0, in: folder.id).padding(.leading, 20) } }
                     }
                 }
+                if model.folders.isEmpty {
+                    Button { model.askNewFolder() } label: { Label("Vytvořit první složku", systemImage: "folder.badge.plus").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain).selectionDisabled()
+                }
+            }
+            if !model.folders.isEmpty, !searching {
+                Label("Mimo složky", systemImage: "tray").font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    .help("Přetažením sem úkol ze složky vyjmete")
+                    .modifier(TaskDrop(model: model, folder: nil)).listRowBackground(highlight(nil)).selectionDisabled()
+            }
+            ForEach(groups(found.filter { !placed.contains($0.id) }), id: \.name) { group in
+                Section(group.name) { ForEach(group.threads) { row($0, in: nil) } }
             }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.side)
         .safeAreaInset(edge: .top, spacing: 0) {
-            Button { model.newTask() } label: {
-                Label("Nový úkol", systemImage: "square.and.pencil").frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10).padding(.vertical, 8)
-                    .background(model.selection == nil ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.side)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-    }
-
-    /// Always visible: each subscription's tightest limit and the tokens of every model used in the period.
-    private var footer: some View {
-        let rows = modelRows(ProviderID.allCases.flatMap(model.choices), model.tokenTotals)
-        let sum = rows.reduce(0) { $0 + $1.usage.total }
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Menu {
-                    Picker("Období", selection: $model.period) { ForEach(UsagePeriod.allCases) { Text($0.name).tag($0) } }.pickerStyle(.inline)
-                } label: { Text(model.period.name) }
-                    .menuStyle(.borderlessButton).fixedSize().help("Období pro počítání tokenů")
-                Spacer(minLength: 0)
-                SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.borderless).help("Nastavení").accessibilityLabel("Nastavení")
-            }
-            Button { model.showUsage.toggle() } label: {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(ProviderID.subscriptions) { id in
-                        VStack(spacing: 5) {
-                            limit(id).padding(.bottom, 2)
-                            ForEach(rows.filter { $0.model.provider == id }) { tokens($0, of: sum) }
-                        }
-                    }
-                    let free = ProviderID.free.filter { !model.settings.isOff($0) }
-                    if !free.isEmpty {
-                        VStack(spacing: 5) {
-                            HStack { Text("Zdarma").fontWeight(.medium); Spacer() }.font(.callout)
-                            ForEach(rows.filter { $0.model.provider.isFree }) { tokens($0, of: sum) }
-                            ForEach(free.filter { model.statuses[$0]?.state != .ready }) { id in
-                                HStack { Text(id.name); Spacer(); Text(stateText(id)) }.font(.caption).foregroundStyle(.secondary).padding(.leading, 14)
-                            }
-                        }
-                    }
-                    HStack { Text("Tokeny celkem"); Spacer(); TokenCount(value: sum, estimated: !model.live.isEmpty) }.font(.callout.weight(.medium))
+            VStack(spacing: 4) {
+                TextField("Hledat v historii", text: $model.search).textFieldStyle(.roundedBorder).padding(.top, 8).padding(.horizontal, 12)
+                HStack(spacing: 2) {
+                Button { model.newTask() } label: {
+                    Label("Nový úkol", systemImage: "square.and.pencil").frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(model.selection == nil && model.newFolder == nil ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain).padding(.leading, 10).padding(.vertical, 6)
+                Button { model.askNewFolder() } label: { Image(systemName: "folder.badge.plus").frame(width: 32, height: 32).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).padding(.trailing, 8).help("Nová složka").accessibilityLabel("Nová složka")
+                }.background(Theme.side)
             }
-            .buttonStyle(.plain).help("Všechny limity a podrobnosti")
-            .popover(isPresented: $model.showUsage, arrowEdge: .trailing) { UsagePanel(model: model).frame(width: 310, height: 560) }
-        }
-        .padding(14).background(Theme.side).overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
-    }
-    private func tokens(_ row: ModelTotal, of sum: Int) -> some View {
-        let working = model.workingModels.contains { $0.covers(row.model) }
-        let share = Int((Double(row.usage.total) / Double(max(sum, 1)) * 100).rounded())
-        return HStack(spacing: 6) {
-            Circle().fill(model.color(row.model, dark: scheme == .dark)).frame(width: working ? 8 : 6, height: working ? 8 : 6).frame(width: 8)
-            Text(row.model.label).lineLimit(1)
-            Spacer(minLength: 4)
-            TokenCount(value: row.usage.total, estimated: model.live.values.contains { $0.model == row.model })
-            Text(row.usage.total > 0 ? "\(share) %" : "").monospacedDigit().foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
-        }
-        .font(.caption).foregroundStyle(row.usage.total > 0 ? .primary : .secondary)
-        .accessibilityElement(children: .combine).accessibilityHint(working ? "Právě pracuje" : "Počet tokenů a podíl na všech tokenech")
-    }
-    private func stateText(_ id: ProviderID) -> String {
-        switch model.statuses[id]?.state {
-        case .ready: "připraveno"
-        case .checking, nil: "zjišťuji…"
-        case .notInstalled, .signedOut: "připojit"
-        case .failed: "chyba"
         }
     }
-    private func limit(_ id: ProviderID) -> some View {
-        let status = model.statuses[id]
-        let top = status?.windows.filter { $0.modelFamily == nil }.max { $0.usedPercent < $1.usedPercent }
-        let text = status?.state == .ready ? top.map { "\($0.title) \(Int($0.usedPercent.rounded())) %" } ?? "připraveno" : stateText(id)
-        return VStack(spacing: 4) {
-            HStack { Text(id.name).fontWeight(.medium); Spacer(); Text(text).foregroundStyle(.secondary).monospacedDigit() }.font(.callout)
-            Meter(value: (top?.usedPercent ?? 0) / 100, color: id.color)
+    @ViewBuilder private func highlight(_ folder: UUID?) -> some View {
+        if model.dropTarget == .some(folder) { RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.3)).padding(.horizontal, 8) } else { Color.clear }
+    }
+    private func row(_ thread: Conversation, in folder: UUID?) -> some View {
+        HStack(spacing: 8) {
+            Text(thread.title).lineLimit(1)
+            Spacer(minLength: 0)
+            if thread.isRunning { ProgressView().controlSize(.small).accessibilityLabel("Běží") }
+            else if thread.runs.last?.state == .failed {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.red).accessibilityLabel("Selhalo")
+            }
         }
-        .accessibilityElement(children: .combine)
+        .padding(.vertical, 3).contentShape(Rectangle()).help(thread.title)
+        .draggable(AppModel.dragText(thread.id)) { Label(thread.title, systemImage: "text.bubble").lineLimit(1).padding(8) }
+        .modifier(TaskDrop(model: model, folder: folder))
+        .contextMenu {
+            Menu("Přesunout do složky") {
+                ForEach(model.folders.filter { $0.id != folder }) { target in Button(target.name) { model.move(thread.id, to: target.id) } }
+                Divider()
+                Button("Nová složka…") { model.askNewFolder(for: thread.id) }
+            }
+            if folder != nil { Button("Vyjmout ze složky") { model.move(thread.id, to: nil) } }
+            Divider()
+            Button("Přesunout do koše", role: .destructive) { model.delete(thread) }.disabled(thread.isRunning)
+        }
     }
 }
 
@@ -177,9 +176,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             if runs.isEmpty {
                 Spacer()
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 132, height: 132).padding(.bottom, 10).accessibilityHidden(true)
-                Text("Co dnes uděláme?").font(.system(size: 30, weight: .medium)).padding(.bottom, 6)
-                Text("Úkol si rozdělí vaše modely. Nejlepší model výsledek zkontroluje.").foregroundStyle(.secondary)
+                Welcome(model: model)
                 Spacer()
             } else {
                 GeometryReader { area in ScrollViewReader { proxy in
@@ -216,6 +213,22 @@ struct Composer: View {
     @FocusState private var focused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let current = model.activeRun, let ref = current.steps.first?.pinned, let path = current.folder {
+                Label((current.wholeMac == true ? "Celý počítač • " : "Úpravy projektu • ") + ref.model + " • " + path.lastPathComponent, systemImage: "hammer.fill")
+                    .foregroundStyle(.orange).font(.callout).help(path.path)
+            }
+            if model.developing, model.activeRun == nil {
+                Label("Vývojářský mod • Co napíšete, změní přímo OnZy", systemImage: "hammer.fill").foregroundStyle(.orange).font(.callout)
+                    .help("Po změně proběhnou testy a sestavení. Pak se OnZy samo znovu otevře.")
+            }
+            if model.selection == nil, let folder = model.currentFolder {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                    Text("Nový úkol ve složce \(folder.name)").lineLimit(1)
+                    Button { model.newFolder = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Vytvořit mimo složku")
+                }.font(.callout).help("Modely uvidí ostatní úkoly v této složce")
+            }
+            WorkspaceControls(model: model)
             if !model.photos.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(model.photos, id: \.self) { photo in
@@ -226,7 +239,7 @@ struct Composer: View {
                     }
                 }
             }
-            TextField("Zadání", text: $model.draft, prompt: Text(model.selection == nil ? model.skill?.placeholder ?? "Napište, co potřebujete" : "Navažte další zprávou"), axis: .vertical)
+            TextField("Zadání", text: $model.draft, prompt: Text(model.developing ? "Popište, co se má v OnZy změnit" : model.selection == nil ? model.skill?.placeholder ?? "Napište, co potřebujete" : "Navažte další zprávou"), axis: .vertical)
                 .textFieldStyle(.plain).labelsHidden().font(.system(size: 15)).lineLimit(1...10).focused($focused)
                 .onKeyPress(keys: [.return]) { press in
                     if press.modifiers.contains(.shift) {
@@ -235,16 +248,16 @@ struct Composer: View {
                     return .handled
                 }
             HStack(spacing: 10) {
+                Button { model.pickPhotos() } label: { Image(systemName: "photo") }.buttonStyle(.plain).help("Fotografie")
+                if !model.developing {
+                Button { model.pickFolders(reading: model.skill != nil) } label: { Image(systemName: "folder") }.buttonStyle(.plain).help(model.folder == nil ? "Vybrat složky" : "Přidat další složky").accessibilityLabel("Složky")
                 Menu {
-                    Button { model.pickPhotos() } label: { Label("Přidat fotky…", systemImage: "photo") }
-                    Button { model.pickFolder() } label: { Label("Přidat složku ke čtení…", systemImage: "folder") }
-                    Divider()
                     ForEach(Skill.allCases) { skill in
                         Toggle(isOn: Binding(get: { model.skill == skill }, set: { _ in model.toggle(skill) })) { Label(skill.name, systemImage: skill.icon) }
                     }
-                } label: { Image(systemName: "plus").font(.system(size: 15)).frame(width: 28, height: 28).contentShape(Circle()) }
+                } label: { Image(systemName: "wand.and.stars").font(.system(size: 15)).frame(width: 28, height: 28).contentShape(Circle()) }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                    .help("Přidat fotky, složku nebo dovednost").accessibilityLabel("Přidat fotky, složku nebo dovednost")
+                    .help("Dovednosti").accessibilityLabel("Dovednosti")
                 if let skill = model.skill {
                     HStack(spacing: 6) {
                         Image(systemName: skill.icon); Text(skill.name).lineLimit(1)
@@ -252,7 +265,7 @@ struct Composer: View {
                     }
                     .font(.callout).padding(.horizontal, 10).padding(.vertical, 5).background(Theme.canvas, in: Capsule()).help(skill.hint)
                 }
-                if let folder = model.folder {
+                if model.moreFolders.isEmpty == false { FoldersMenu(model: model) } else if let folder = model.folder {
                     HStack(spacing: 6) {
                         Image(systemName: "folder"); Text(folder.lastPathComponent).lineLimit(1)
                         Button { model.folder = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Odebrat složku")
@@ -266,25 +279,30 @@ struct Composer: View {
                 }
                 .buttonStyle(.plain).help(model.useBrowser ? "Modely smějí používat prohlížeč" : "Dovolit modelům prohlížeč")
                 .accessibilityLabel("Prohlížeč pro modely").accessibilityValue(model.useBrowser ? "zapnuto" : "vypnuto")
+                }
                 Spacer()
-                if model.pane != .prompts {
+                Group {
                     if let caption = voice.caption { Text(caption).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
                     if voice.state != .idle { Button("Zrušit") { voice.cancel() }.buttonStyle(.borderless) }
-                    RingButton(model: model, voice: voice, size: 44).padding(.vertical, -6)
+                    Button { voice.tap(model) } label: {
+                        Image(systemName: voice.state == .idle ? "mic" : "waveform.circle.fill")
+                            .font(.title3).foregroundStyle(voice.state == .idle ? Color.primary : Color.red)
+                    }.buttonStyle(.plain).help("Diktovat bez odeslání").accessibilityLabel("Mikrofon")
                 }
                 if model.activeRun != nil, model.activeRun?.threadID != model.selection {
                     Text("Běží jiný úkol").font(.callout).foregroundStyle(.secondary)
                 }
                 if let active = model.activeRun, active.threadID == model.selection {
-                    round("stop.fill", "Zastavit", enabled: true) { model.cancel() }
+                    Button("Zastavit",systemImage:"stop.fill") { model.cancel() }.tint(.red).help("Zastavit (⌘.)")
                 } else {
                     round("arrow.up", "Odeslat", enabled: model.canStart) { model.start() }
                 }
             }
         }
         .padding(.leading, 16).padding([.trailing, .bottom], 10).padding(.top, 14)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused ? Color.secondary.opacity(0.6) : Theme.line))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+        .shadow(color: .black.opacity(0.06), radius: 12, y: 4)
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(focused ? Color.accentColor.opacity(0.5) : Theme.line))
         .onAppear { focused = true }
         .onChange(of: model.focusRequest) { focused = true; selectPlaceholder() }
     }
@@ -343,10 +361,29 @@ struct RunView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).disabled(run.state == .running).help("Kdo na odpovědi pracoval")
+                if run.state == .running {
+                    if run.steps.count > 1 {
+                        ProgressView(value: Double(run.steps.filter { $0.state == .done }.count), total: Double(run.steps.count))
+                    } else { ProgressView().progressViewStyle(.linear) }
+                }
                 if showSteps {
                     VStack(spacing: 0) { ForEach(run.steps) { StepRow(model: model, step: $0) } }
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
                 }
+            }
+            if run.wholeMac == true {
+                Label("Celý počítač • Přehled a obnova zahrnují jen pracovní složku.",systemImage:"desktopcomputer")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let changes = run.changes {
+                DisclosureGroup("Změny v projektu (\(changes.count))") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(run.folders.map(\.path).joined(separator: "\n")).foregroundStyle(.secondary)
+                        Text(changes.joined(separator: "\n")).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        if run.restored == true { Label("Zdroje obnoveny", systemImage: "checkmark.circle") }
+                        else if !changes.isEmpty { Button("Vrátit změny…") { model.restore(run) }.disabled(model.activeRun != nil) }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(12).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
             if let error = run.error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red).textSelection(.enabled) }
             if run.state == .cancelled { Text("Úkol byl zastaven. Hotové kroky zůstaly uložené.").foregroundStyle(.secondary) }

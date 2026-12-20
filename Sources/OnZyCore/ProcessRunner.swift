@@ -39,7 +39,9 @@ public final class ProcessRunner: @unchecked Sendable {
     public func stop() {
         lock.lock(); stopped = true; let running = process.isRunning; lock.unlock()
         guard running else { return }
-        process.terminate()
+        let pid = process.processIdentifier
+        if pid > 1 && getpgid(pid) == pid { kill(-pid,SIGTERM) }
+        else { process.terminate() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
             if self.process.isRunning { kill(self.process.processIdentifier, SIGKILL) }
         }
@@ -110,7 +112,7 @@ private extension Thread {
 public enum Tools {
     static var searchPaths: [String] {
         let home = NSHomeDirectory()
-        return ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.npm-global/bin", "\(home)/.codex/bin"]
+        return ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "\(home)/.npm-global/bin", "\(home)/.codex/bin", "\(home)/.cargo/bin", "/opt/homebrew/opt/rustup/bin"]
     }
     public static func find(_ name: String) -> URL? {
         (searchPaths.map { "\($0)/\(name)" } + ["/Applications/Codex.app/Contents/Resources/\(name)"])

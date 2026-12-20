@@ -22,7 +22,9 @@ public enum Graphify {
         let home = home(folder)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         // Unchanged files come from its cache. The map is only OnZy's, so it may also shrink (--force).
-        let out = try await ProcessRunner(exe, ["update", folder.path, "--force"], cwd: home, environment: ["GRAPHIFY_OUT": home.path, "GRAPHIFY_NO_TIPS": "1"]).run(input: "", timeout: 600)
+        guard !AgentPaths.protected(folder) else { throw ProviderError("Chráněná složka.") }
+        let profile = try AgentPaths.profile(root:folder,full:false,restrictWrites:false)
+        let out = try await ProcessRunner(URL(fileURLWithPath:"/usr/bin/sandbox-exec"), ["-p",profile,exe.path,"update", folder.path, "--force"], cwd: home, environment: ["GRAPHIFY_OUT": home.path, "GRAPHIFY_NO_TIPS": "1"]).run(input: "", timeout: 600)
         try Task.checkCancellation()
         let graph = home.appendingPathComponent("graph.json"), page = home.appendingPathComponent("graph.html")
         guard out.status == 0, FileManager.default.fileExists(atPath: graph.path),

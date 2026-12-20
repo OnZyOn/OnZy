@@ -17,6 +17,8 @@ struct PromptTemplate: Identifiable {
         ("Kód", [
             .init(title: "Napsat skript", hint: "S ukázkou použití", icon: "terminal",
                   text: "Napiš skript v jazyce Python, který [co má dělat]. Přidej ošetření chyb a ukázku použití."),
+            .init(title: "Nový projekt v Rustu", hint: "Nejdřív přidejte prázdnou složku", icon: "gearshape.2",
+                  text: "Založ v připojené složce projekt v Rustu: [co má program dělat]. Napiš testy, spusť cargo fmt, clippy a test a popiš, jak program spustit."),
             .init(title: "Zkontrolovat složku s kódem", hint: "Nejdřív přidejte složku", icon: "magnifyingglass",
                   text: "Projdi kód v připojené složce. Najdi chyby a bezpečnostní rizika, seřaď je podle závažnosti a ke každému navrhni opravu."),
             .init(title: "Najít chybu", hint: "Příčina a oprava", icon: "ladybug",

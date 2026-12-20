@@ -82,7 +82,10 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
         path.wholeMatch(of: #/(?:[\p{L}\p{N}_-][\p{L}\p{N}._ -]*/)*(?:GLOSSARY\.md|GLOSSARY-MAP\.md|docs/adr/\d{4}-[a-z0-9-]+\.md)/#) != nil && !path.contains("..")
     }
     static func current(_ path: String, in folder: URL?) -> String? {
-        folder.flatMap { try? String(contentsOf: $0.appendingPathComponent(path), encoding: .utf8) }
+        folder.flatMap { folder in
+            guard let url = try? AgentPaths.resolve(path,root:folder,access:.read) else { return nil }
+            return try? String(contentsOf:url,encoding:.utf8)
+        }
     }
     /// Drafts of earlier rounds nobody saved yet. A file the user has changed meanwhile wins over its draft.
     static func pending(_ drafts: [Draft], in folder: URL?) -> [Draft] {
@@ -94,7 +97,7 @@ public struct Draft: Codable, Sendable, Equatable, Identifiable {
         while !files.fileExists(atPath: parent.path) { parent.deleteLastPathComponent() }
         let root = folder.resolvingSymlinksInPath().path, real = parent.resolvingSymlinksInPath().path
         let isLink = (try? files.destinationOfSymbolicLink(atPath: target.path)) != nil
-        guard Self.allows(path), !isLink, real == root || real.hasPrefix(root + "/") else { throw ProviderError("Soubor \(path) leží mimo složku, proto ho OnZy nezapsal.") }
+        guard !AgentPaths.protected(target), Self.allows(path), !isLink, real == root || real.hasPrefix(root + "/") else { throw ProviderError("Soubor \(path) leží mimo složku, proto ho OnZy nezapsal.") }
         if files.fileExists(atPath: target.path) {
             let now = Self.current(path, in: folder)
             if now == text { return }

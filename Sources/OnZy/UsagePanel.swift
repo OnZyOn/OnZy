@@ -114,8 +114,114 @@ struct SignInButton: View {
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    let sections = ["Obecné","Modely a effort","Limity","Agent","Vývoj OnZy","Konektory","Oprávnění","Historie","Prompty a dovednosti","Hlas","Soukromí","Pokročilé"]
+    let icons = ["gearshape","cpu","gauge","person.crop.circle","hammer","puzzlepiece","lock","clock","wand.and.stars","mic","hand.raised","slider.horizontal.3"]
     var body: some View {
-        Form {
+        HStack(spacing:0) {
+            List(selection:$model.preferences) {
+                ForEach(sections.indices,id:\.self) { i in Label(sections[i],systemImage:icons[i]).tag(sections[i]) }
+            }.listStyle(.sidebar).frame(width:215)
+            Divider()
+            VStack(alignment:.leading,spacing:0) {
+                Text(model.preferences ?? sections[0]).font(.title2.bold()).padding()
+                Form { content }.formStyle(.grouped)
+            }
+        }.frame(width:830,height:610)
+    }
+    @ViewBuilder private var content: some View {
+        switch model.preferences {
+        case "Modely a effort":
+            Section {
+                EffortPicker(model:model)
+                PriorityPicker(model:model)
+                Text("Claude / ChatGPT • kdo dělá závěrečnou kontrolu; když mu dojde limit, přepne se sám na druhého, i během rozpracované úlohy\nFree • přednostně bezplatné modely, placené s nižší spotřebou jen jako záloha, low\nMedium • bez bezplatných modelů, jen placené s nižší spotřebou tokenů (Sonnet, Haiku, Terra, Luna), medium\nHigh • jen Opus, Sonnet, Astra a Sol, high").font(.callout).foregroundStyle(.secondary)
+                Toggle("Střídat souběžné modely",isOn:Binding(get:{model.settings.spreads},set:{model.settings.spread = $0}))
+                Button("Vyzkoušet všechny modely") { model.checkAllModels() }.disabled(!model.canCheck)
+            }
+        case "Limity":
+            Section {
+                Text("Při využití 95 % se služba pozastaví. Vrací se po poklesu pod 90 % nebo po resetu. Automatická kontrola každých 5 minut.")
+                ForEach(ProviderID.allCases) { id in ProviderBars(model:model,id:id) }
+                Button("Obnovit limity") { model.refresh() }.disabled(model.refreshing)
+            }
+        case "Agent":
+            Section {
+                Toggle("Přístup k celému počítači do ukončení OnZy", isOn: $model.wholeMacAccess)
+                Text(model.wholeMacAccess
+                     ? "Každý úkol a příkaz vyžaduje souhlas. Snímek chrání pouze pracovní složku."
+                     : "Úpravy projektu a běžné příkazy Terminálu a Gitu probíhají automaticky. Vybírejte jen důvěryhodné projekty.")
+                Toggle("Ptát se při každém volání místního nástroje",isOn:Binding(get:{model.settings.confirmEveryTool == true},set:{model.settings.confirmEveryTool = $0}))
+                Button("Zastavit (⌘.)") { model.cancel() }.disabled(model.activeRun == nil)
+            }
+        case "Vývoj OnZy":
+            DevelopmentPanel(model:model)
+        case "Konektory":
+            Section {
+                ForEach(Connector.allCases,id:\.self) { item in
+                    Toggle(item.rawValue,isOn:Binding(get:{model.settings.enabled(item)},set:{ model.settings.enable(item,$0) }))
+                }
+            } footer: { Text("Místní konektory jsou dostupné vybranému agentovi. Prohlížeč funguje odděleně bez projektu. Systémové aplikace poskytují jen čtení.") }
+            if model.settings.enabled(.mcp) {
+                Section("MCP přes HTTPS") {
+                    TextField("URL",text:Binding(get:{model.settings.mcpURL ?? ""},set:{model.settings.mcpURL = $0}))
+                    HStack {
+                        Button("Přihlásit přes OAuth") { model.authenticateMCP(false) }
+                        Button("Odhlásit") { model.authenticateMCP(true) }
+                        if model.mcpBusy { ProgressView().controlSize(.small) }
+                    }.disabled(model.mcpBusy)
+                    Text("Přihlašování zpracuje Codex, tokeny uloží do Klíčenky. Připojujte jen důvěryhodný server.")
+                }
+            }
+        case "Oprávnění":
+            Section {
+                Text("Zakázané cesty • Klíčenka, ~/.ssh a ~/.gnupg. Spouštění příkazů a přístup k osobním údajům vyžadují souhlas.")
+                Text("Rizika • čtení, zápis, spuštění, nevratná akce a zakázáno. Nevratné příkazy potvrzujete dvakrát.")
+                Text("Pro práci s chráněnými daty povolte OnZy 0.3 v nastavení Úplný přístup k disku. Rozsah přístupu agenta vybíráte zvlášť pro každý úkol.")
+                Button("Úplný přístup k disku…") {
+                    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+                }
+                Button("Otevřít oprávnění macOS") { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy")!) }
+            }
+        case "Historie":
+            Section("Složky") {
+                Toggle("Sdílet kontext mezi složkami",isOn:Binding(get:{model.settings.sharesFolders},set:{model.settings.acrossFolders = $0}))
+                Text(model.settings.sharesFolders
+                     ? "Modely vidí všechny úkoly, i z jiných složek a mimo složky."
+                     : "Modely vidí jen úkoly ve stejné složce. Úkol mimo složky zná jen vlastní konverzaci.")
+                Text("Obsah souvisejících úkolů se posílá každému použitému modelu a čerpá tokeny. Úkoly s prohlížečem a ostatní úkoly se kvůli bezpečnosti nikdy nemíchají.")
+            }
+            Section {
+                LabeledContent("Konverzace",value:String(model.threads.count))
+                LabeledContent("Snímky zdrojů",value:"2 GB • 30 dní")
+                Text("Změny lze vrátit u jednotlivých úkolů. Při překročení limitu se odstraní nejstarší snímky.")
+                Button("Zobrazit data OnZy") { NSWorkspace.shared.open(Storage.root) }
+                Button("Zobrazit audit") { NSWorkspace.shared.activateFileViewerSelecting([AgentAudit.file]) }
+            }
+        case "Prompty a dovednosti":
+            Section {
+                Toggle("Zobrazit panel promptů",isOn:Binding(get:{model.pane == .prompts},set:{model.pane = $0 ? .prompts : nil}))
+                LabeledContent("Uložené prompty",value:String(model.prompts.count))
+                ForEach(Skill.allCases) { skill in Button(skill.name) { model.toggle(skill) }.help(skill.hint) }
+            }
+        case "Hlas":
+            Section {
+                Text("Čeština • diktování vloží text bez odeslání. Pokud místní čeština chybí, přepis může probíhat přes servery Apple.")
+                Button("Připravit místní češtinu") { model.voice.catchUp() }
+                Toggle("Prásknout bičem při odeslání",isOn:Binding(get:{model.settings.cracksWhip},set:{model.settings.whip = $0}))
+            }
+        case "Soukromí":
+            Section {
+                Toggle("Hledat na Stack Overflow",isOn:Binding(get:{model.settings.searchesStackOverflow},set:{model.settings.stackOverflow = $0}))
+                Text("Vyhledávání odešle obecný dotaz službě Stack Exchange. Fotky a data z konektorů mohou být součástí dotazu pro zvolený model.")
+                ForEach(ProviderID.free) { Text($0.note) }
+            }
+        case "Pokročilé":
+            Section {
+                LabeledContent("Verze",value:"0.3")
+                ForEach(ProviderID.allCases) { Text($0.tool) }
+                Button("Vrátit výchozí nastavení") { var fresh = OnZyCore.Settings(); fresh.migrate(); model.settings = fresh; model.refresh() }
+            }
+        default:
             Section {
                 ForEach(ProviderID.subscriptions) { id in LabeledContent(id.name) { account(id) } }
             } header: { Text("Předplatné") } footer: {
@@ -132,37 +238,7 @@ struct SettingsView: View {
             } header: { Text("Zdarma") } footer: {
                 Text("Dostávají jen text: úkol, předchozí zprávy a to, co se přečetlo z fotek. Samotné fotky, složky ani prohlížeč k nim nejdou.").foregroundStyle(.secondary)
             }
-            Section {
-                Toggle(isOn: Binding(get: { model.settings.spreads }, set: { model.settings.spread = $0 })) {
-                    Text("Střídat modely, bezplatné napřed")
-                    Text("Běžné kroky dostávají bezplatné modely, náročné modely z předplatného. Každý přijde na řadu.")
-                }
-                LabeledContent("Malý úkol pro každý model") {
-                    Button("Vyzkoušet všechny modely") { model.checkAllModels() }.disabled(!model.canCheck)
-                }
-            } header: { Text("Využití modelů") }
-            Section {
-                Toggle(isOn: Binding(get: { model.settings.searchesStackOverflow }, set: { model.settings.stackOverflow = $0 })) {
-                    Text("Stack Overflow")
-                    Text("U programování OnZy vyhledá hotové odpovědi. Na web jde jen krátký obecný dotaz, hledání nestojí tokeny.")
-                }
-            } header: { Text("Zdroje informací") }
-            Section {
-                ForEach(model.settings.spreads ? [Role.photos, .review] : Role.settable) { role in
-                    LabeledContent(role.name) {
-                        HStack { picker(role, 0); Text("záloha").foregroundStyle(.secondary); picker(role, 1) }
-                    }
-                }
-            } header: { Text("Který model dělá co") } footer: {
-                Text((model.settings.spreads ? "Ostatní práce se střídá mezi modely. " : "") + "Záloha nastoupí, když první model není dostupný, selže nebo mu dochází limit.").foregroundStyle(.secondary)
-            }
-            Section {
-                Slider(value: $model.settings.limitThreshold, in: 50...95, step: 5) { Text("Šetřit od \(Int(model.settings.limitThreshold)) % limitu") }
-            } footer: { Text("Model, jehož limit dosáhne této hranice, už nedostane další krok.").foregroundStyle(.secondary) }
-            Toggle("Prásknout bičem při odeslání", isOn: Binding(get: { model.settings.cracksWhip }, set: { model.settings.whip = $0; if $0 { model.crackWhip() } }))
-            Button("Vrátit výchozí nastavení") { model.settings = .init() }
         }
-        .formStyle(.grouped).frame(width: 600, height: 660)
     }
     @ViewBuilder private func account(_ id: ProviderID) -> some View {
         switch model.statuses[id]?.state {
@@ -173,15 +249,37 @@ struct SettingsView: View {
         default: SignInButton(model: model, id: id, title: id.signInTitle)
         }
     }
-    private func picker(_ role: Role, _ index: Int) -> some View {
-        let current = model.settings.models(for: role)
-        let value = current.indices.contains(index) ? current[index] : current[0]
-        var options = (role == .photos ? ProviderID.subscriptions : ProviderID.allCases).flatMap(model.choices)
-        if !options.contains(value) { options.append(value) }
-        return Picker(index == 0 ? "První volba" : "Záloha", selection: Binding(get: { value }, set: { new in
-            var list = current
-            if list.indices.contains(index) { list[index] = new } else { list.append(new) }
-            model.settings.routing[role.rawValue] = list
-        })) { ForEach(options) { Text($0.label).tag($0) } }.labelsHidden().frame(width: 150)
+}
+
+struct DevelopmentPanel: View {
+    @ObservedObject var model: AppModel
+    var body: some View {
+        Section {
+            Text(SelfDevelopment.project.path).font(.system(.callout, design:.monospaced)).textSelection(.enabled)
+            Button("Vylepšit OnZy",systemImage:"wand.and.stars") {
+                if model.improveOnZy() { NSApp.keyWindow?.close() }
+            }
+            Button("Spustit testy",systemImage:"checkmark.circle") { model.runDevelopment(.test) }
+            Button("Sestavit novou verzi",systemImage:"hammer") { model.runDevelopment(.build) }
+            Button("Obnovit předchozí verzi",systemImage:"arrow.uturn.backward") { model.runDevelopment(.restore) }
+        } footer: {
+            Text("Sestavení vytvoří novou aplikaci ve složce Aplikace uživatele. Obnova z Git mění zdroje. Pro jejich spuštění sestavte novou verzi.")
+        }.disabled(model.developmentBusy)
+        if let action = model.developmentAction {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(action.rawValue)
+                Spacer()
+                Button("Zastavit") { model.stopDevelopment() }
+            }
+        }
+        if !model.developmentResult.isEmpty {
+            Section("Výsledek") {
+                Text(model.developmentResult).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+                if let url = model.builtApp {
+                    Button("Ukázat ve Finderu") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+            }
+        }
     }
 }

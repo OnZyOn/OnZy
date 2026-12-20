@@ -44,7 +44,8 @@ public enum Photos {
         ocr.recognitionLevel = .accurate; ocr.usesLanguageCorrection = true
         ocr.recognitionLanguages = [Locale.Language(identifier: "cs-CZ"), Locale.Language(identifier: "en-US")]
         ocr.automaticallyDetectsLanguage = true
-        async let lines = try? ocr.perform(on: photo).compactMap { $0.topCandidates(1).first?.string }
+        let request = ocr
+        async let lines = try? request.perform(on: photo).compactMap { $0.topCandidates(1).first?.string }
         async let codes = try? DetectBarcodesRequest().perform(on: photo).compactMap(\.payloadString)
         async let labels = try? ClassifyImageRequest().perform(on: photo).filter { $0.confidence >= 0.3 }.sorted { $0.confidence > $1.confidence }.prefix(8)
         async let faces = try? DetectFaceRectanglesRequest().perform(on: photo).count

@@ -9,13 +9,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
     var body: some Scene {
-        Window("OnZy 0.2", id: "main") {
+        Window("OnZy 0.3", id: "main") {
             MainView(model: model).frame(minWidth: 1040, minHeight: 640).environment(\.locale, Locale(identifier: "cs_CZ"))
-                .onAppear { model.voice.catchUp() }
+                .onAppear { model.voice.catchUp(); model.phone.begin() }
         }
         .defaultSize(width: 1240, height: 780)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("O aplikaci OnZy 0.3") {
+                    NSApp.orderFrontStandardAboutPanel(options:[.applicationName:"OnZy 0.3",.applicationVersion:"0.3"])
+                }
+            }
             CommandGroup(replacing: .newItem) { Button("Nový úkol") { model.newTask() }.keyboardShortcut("n") }
+            CommandGroup(after: .appSettings) {
+                Button("Zastavit") { model.cancel() }.keyboardShortcut(".",modifiers:.command).disabled(model.activeRun == nil)
+            }
             CommandGroup(after: .toolbar) { Button("Obnovit limity") { model.refresh() }.keyboardShortcut("r") }
         }
         SwiftUI.Settings { SettingsView(model: model).environment(\.locale, Locale(identifier: "cs_CZ")) }
@@ -27,7 +35,9 @@ extension ProviderID {
         switch self {
         case .claude: Color(red: 0.80, green: 0.42, blue: 0.28)
         case .chatgpt: Color(red: 0.13, green: 0.55, blue: 0.50)
-        default: Color(red: 0.50, green: 0.62, blue: 0.22)
+        case .local: .green
+        case .gemini: .blue
+        case .copilot: .purple
         }
     }
     var tool: String {

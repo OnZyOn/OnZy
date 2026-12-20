@@ -3,6 +3,7 @@ import Foundation
 /// Talks to the official, unmodified `claude` binary under the user's own subscription login.
 public struct ClaudeProvider: Provider {
     public let id = ProviderID.claude
+    var effort: Effort?
     public init() {}
 
     static let isolation = ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"]
@@ -23,9 +24,10 @@ public struct ClaudeProvider: Provider {
 
     public func run(model: String, system: String, prompt: String, images: [URL], folder: URL?, tools: ToolAccess?, live: @escaping LiveUsage) async throws -> ModelReply {
         guard let exe = Tools.find("claude") else { throw ProviderError("Claude Code není nainstalovaný.") }
-        // Read-only: with a folder the model may look at files, it can never change them.
-        let args = ["-p", "--model", model, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--system-prompt", system,
-                    "--disable-slash-commands", "--tools", folder == nil ? "" : "Read,Glob,Grep"] + Self.isolation + Self.toolArguments(tools)
+        // Agent file operations go through the local MCP server and its approval checks.
+        let reasoning = effort.map { ["--effort", $0.reasoning] } ?? []
+        let args = reasoning + ["-p", "--model", model, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--system-prompt", system + untrustedDataRule,
+                    "--disable-slash-commands", "--tools", folder == nil || tools != nil ? "" : "Read,Glob,Grep"] + Self.isolation + Self.toolArguments(tools)
             + (images.isEmpty ? [] : ["--input-format", "stream-json"])
         let runner = ProcessRunner(exe, args, cwd: folder ?? Tools.emptyFolder, environment: tools?.environment ?? [:])
         let stream = Stream(LiveCounter(ModelRef(.claude, model), live))

@@ -101,6 +101,7 @@ public struct LimitWindow: Codable, Hashable, Sendable, Identifiable {
 
 public struct ProviderStatus: Sendable, Equatable {
     public enum State: Sendable, Equatable { case checking, notInstalled, signedOut, ready, failed(String) }
+    public var heldWindows: [String:LimitWindow] = [:]
     public var state: State
     public var plan: String?
     public var windows: [LimitWindow]
@@ -167,6 +168,9 @@ public struct Run: Codable, Identifiable, Sendable, Equatable {
     public var createdAt = Date()
     public var task: String
     public var folder: URL?
+    /// Other folders the agent may work in.
+    public var moreFolders: [URL]?
+    public var folders: [URL] { (folder.map { [$0] } ?? []) + (moreFolders ?? []) }
     /// OnZy's copies of the attached photos.
     public var photos: [URL]?
     /// Photos from earlier in the conversation; the models may look at them again.
@@ -177,6 +181,8 @@ public struct Run: Codable, Identifiable, Sendable, Equatable {
     public var thread: UUID?
     /// Earlier messages and answers the models should know about.
     public var context: String?
+    /// Other tasks this one may know about (the same folder).
+    public var related: String?
     public var skill: Skill?
     /// Files proposed by Domain Modeling, including older ones nobody saved yet.
     public var drafts: [Draft]?
@@ -186,6 +192,19 @@ public struct Run: Codable, Identifiable, Sendable, Equatable {
     public var map: URL?
     /// What Playwright photographed.
     public var shots: [URL]?
+    public var wholeMac: Bool?
+    public var automaticWorkspace: Bool?
+    public var browserTask: Bool?
+    /// Nobody may be at the Mac, so anything that needs a yes is refused.
+    public var fromPhone: Bool?
+    public mutating func isolateBrowser(_ enabled: Bool, prior: [Run]) {
+        browserTask = enabled
+        let compatible = prior.filter { ($0.browserTask == true || $0.skill == .playwright) == enabled }
+        context = Self.context(from: compatible)
+        earlierPhotos = compatible.last { $0.photos != nil }?.photos
+    }
+    public var changes: [String]?
+    public var restored: Bool?
     public var state: State = .running
     public var steps: [Step] = []
     public var result = ""
@@ -203,7 +222,7 @@ public struct Run: Codable, Identifiable, Sendable, Equatable {
     public var threadID: UUID { thread ?? id }
 
     /// The latest exchanges, oldest first. Capped, so a long conversation does not eat the limits.
-    static func context(from runs: [Run], limit: Int = 24_000) -> String? {
+    public static func context(from runs: [Run], limit: Int = 24_000) -> String? {
         var parts: [String] = [], room = limit
         for run in runs.reversed() where !run.result.isEmpty {
             let photos = run.photoNotes.map { "\n<fotky>\n\($0)\n</fotky>" } ?? ""
@@ -219,6 +238,9 @@ public struct Run: Codable, Identifiable, Sendable, Equatable {
     public var usage: TokenUsage { steps.reduce(TokenUsage()) { $0 + $1.usage } }
 }
 
+public enum AIProfile: String, Codable, CaseIterable, Sendable {
+    case custom = "Vlastní", quality = "Kvalita", economy = "Úsporný"
+}
 public struct Settings: Codable, Sendable, Equatable {
     /// Per role: first choice, then backups.
     public var routing: [String: [ModelRef]]
@@ -233,8 +255,18 @@ public struct Settings: Codable, Sendable, Equatable {
     public var whip: Bool?
     public var cracksWhip: Bool { whip ?? true }
     /// Take turns among all models, the free ones first. Optional, so older settings still load.
+    public var effort: Effort?
+    public var confirmEveryTool: Bool?
+    public var connectors: Set<Connector>?
+    public var mcpURL: String?
+    public var priority: ProviderID?
+    public var profile: AIProfile?
+    public var preferChatGPT: Bool?
     public var spread: Bool?
     public var spreads: Bool { spread ?? true }
+    /// Tasks know about tasks in other folders too. Optional, so older settings still load.
+    public var acrossFolders: Bool?
+    public var sharesFolders: Bool { acrossFolders ?? false }
     public func isOff(_ id: ProviderID) -> Bool { off?.contains(id) ?? false }
     public init(routing: [String: [ModelRef]] = Self.defaultRouting, limitThreshold: Double = 90) {
         self.routing = routing; self.limitThreshold = limitThreshold

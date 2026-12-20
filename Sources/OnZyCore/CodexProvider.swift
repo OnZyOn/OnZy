@@ -3,7 +3,59 @@ import Foundation
 /// ChatGPT models through the official `codex` binary signed in with a ChatGPT plan.
 public struct CodexProvider: Provider {
     public let id = ProviderID.chatgpt
+    public typealias Approval = @Sendable (String) async -> Bool
+    var effort: Effort?
+    var access = Access.read
+    var agentTools: ToolAccess?
+    var external: MCPConnection?
+    private var writer: ModelRef?
+    private var project: URL?
+    private var approval: Approval?
     public init() {}
+    init(writer: ModelRef, project: URL, approval: @escaping Approval) {
+        self.writer = writer
+        self.project = project
+        self.approval = approval
+    }
+
+    static func approvalResult(_ method: String, _ params: JSON, ask: Approval?) async -> JSON? {
+        if method == "mcpServer/elicitation/request" {
+            let accepted = await ask?("MCP • " + (params.str("serverName") ?? "") + "\n" + (params.str("message") ?? "")) ?? false
+            return ["action":accepted ? "accept" : "decline","content":JSON()]
+        }
+        let permission = method == "item/permissions/requestApproval"
+        guard permission || method == "item/commandExecution/requestApproval" || method == "item/fileChange/requestApproval" else { return nil }
+        let denied: JSON = permission ? ["permissions": JSON()] : ["decision": "decline"]
+        guard let ask else { return denied }
+        guard !AgentPaths.sensitive(String(describing:params)) && !String(describing:params).lowercased().contains("keychain") else { return denied }
+        let reason = params.str("reason") ?? ""
+        if permission {
+            guard let request = params.obj("permissions"), !request.isEmpty,
+                  let data = try? JSONSerialization.data(withJSONObject: request, options: [.prettyPrinted, .withoutEscapingSlashes]),
+                  await ask("Rozšíření pro tento tah\n\(reason)\n\(String(decoding: data, as: UTF8.self))") else { return denied }
+            return ["permissions": request, "scope":"turn"]
+        }
+        let fallback = (try? JSONSerialization.data(withJSONObject:params,options:[.prettyPrinted,.withoutEscapingSlashes])).map { String(decoding:$0,as:UTF8.self) }
+        let operation = params.str("command") ?? params.str("grantRoot") ?? fallback ?? ""
+        guard !operation.isEmpty, !params.isEmpty, Risk.command(operation) != .blocked,
+              await ask("Operace může proběhnout mimo omezení projektu a změnit další soubory.\n\(params.str("cwd") ?? "")\n\(operation)\n\(reason)") else { return denied }
+        if Risk.command(operation) == .irreversible, !(await ask("Potvrďte nevratnou akci\n" + operation)) { return denied }
+        return ["decision":"accept"]
+    }
+
+    static func validThread(_ result: JSON, model: String, cwd: URL, write: Bool, full: Bool = false) -> Bool {
+        if full {
+            return write && result.obj("sandbox")?.str("type") == "dangerFullAccess" &&
+                result.str("approvalPolicy") == "on-request" && result.str("approvalsReviewer") == "user" &&
+                result.str("cwd") == cwd.path && result.str("model") == model
+        }
+        guard let sandbox = result.obj("sandbox"), sandbox.str("type") == (write ? "workspaceWrite" : "readOnly"),
+              result.str("approvalPolicy") == (write ? Access.workspace : Access.read).approvalPolicy else { return false }
+        if !write { return true }
+        return result.str("approvalsReviewer") == "user" && result.str("model") == model &&
+            result.str("cwd") == cwd.path && sandbox["networkAccess"] as? Bool == false &&
+            (sandbox["writableRoots"] as? [String])?.allSatisfy { $0 == cwd.path } == true
+    }
 
     public func status() async -> ProviderStatus {
         guard let exe = Tools.find("codex") else { return .init(state: .notInstalled) }
@@ -18,7 +70,7 @@ public struct CodexProvider: Provider {
                     + #"{"method":"model/list","id":3,"params":{"limit":100,"includeHidden":false}}"# + "\n")
             } else if answers.add(id, message) == 3 { runner.stop() }
         }
-        runner.write(#"{"method":"initialize","id":0,"params":{"clientInfo":{"name":"onzy","title":"OnZy","version":"0.2.0"}}}"# + "\n")
+        runner.write(#"{"method":"initialize","id":0,"params":{"clientInfo":{"name":"onzy","title":"OnZy","version":"0.3"}}}"# + "\n")
         do {
             let out = try await runner.run(input: nil, timeout: 30)
             guard answers[1] != nil else {
@@ -75,7 +127,7 @@ public struct CodexProvider: Provider {
         }
     }
 
-    /// The user's own Codex add-ons can drive the browser and the computer. OnZy promises read-only work,
+    /// The user's own Codex add-ons can drive the browser and the computer,
     /// so its runs start without them. The user's Codex settings are not touched.
     static let isolation = ["plugins", "apps", "hooks", "browser_use", "browser_use_external", "browser_use_full_cdp_access",
                             "computer_use", "multi_agent", "image_generation"].flatMap { ["-c", "features.\($0)=false"] }
@@ -96,19 +148,32 @@ public struct CodexProvider: Provider {
 
     public func run(model: String, system: String, prompt: String, images: [URL], folder: URL?, tools: ToolAccess?, live: @escaping LiveUsage) async throws -> ModelReply {
         guard let exe = Tools.find("codex") else { throw ProviderError("Codex není nainstalovaný.") }
+        let write = writer != nil
+        guard write == (access != .read), !write || (writer == ModelRef(.chatgpt, model) && folder != nil && project == folder && tools == nil),
+              tools == nil || folder == nil else { throw ProviderError("Neplatná kombinace oprávnění.") }
         let cwd = folder ?? Tools.emptyFolder
+        guard !AgentPaths.protected(cwd), !write || (agentTools != nil && access != .read) else { throw ProviderError("Nepovolená pracovní složka nebo chybějící agent.") }
         let listed = try await ProcessRunner(exe, Self.isolation + ["mcp", "list", "--json"], cwd: cwd).run(input: "", timeout: 30)
-        guard listed.status == 0 else { throw ProviderError("Nepodařilo se vypnout doplňky Codexu, krok raději neběžel.") }
+        guard listed.status == 0, (try? JSONSerialization.jsonObject(with: Data(listed.lines.joined().utf8))) is [JSON] else { throw ProviderError("Nepodařilo se vypnout doplňky Codexu, krok raději neběžel.") }
 
-        let switches = Self.isolation + Self.serverSwitches(listed.lines.joined(separator: "\n")) + Self.toolArguments(tools)
-        let runner = ProcessRunner(exe, switches + ["app-server"], cwd: cwd, environment: tools?.environment ?? [:])
+        let noFiles = folder == nil && tools == nil ? ["-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "features.view_image=false"] : []
+        let switches = Self.isolation + noFiles + ["-c","sandbox_workspace_write.writable_roots=[]","-c","sandbox_workspace_write.network_access=false"] + Self.serverSwitches(listed.lines.joined(separator: "\n")) + Self.toolArguments(agentTools ?? tools)
+        let remote = external?.arguments ?? []
+        let profile = try AgentPaths.profile(root:cwd,full:false,broker:write,restrictWrites:false)
+        let runner = ProcessRunner(URL(fileURLWithPath:"/usr/bin/sandbox-exec"), ["-p",profile,exe.path] + switches + remote + ["app-server"], cwd: cwd, environment: (agentTools ?? tools)?.environment ?? [:])
         let counter = LiveCounter(ModelRef(.chatgpt, model), live)
         runner.onLine = { line, runner in
             guard let m = parseJSON(line) else { return }
             let params = m.obj("params") ?? [:]
             if let method = m.str("method") {
-                // A request from the server (an approval, say): nobody is here to grant it.
-                if let id = m["id"] { runner.send(["id": id, "error": ["code": -32601, "message": "unsupported"]]); return }
+                if let id = m["id"] {
+                    Task {
+                        if let response = await Self.approvalResult(method, params, ask: approval) {
+                            runner.send(["id": id, "result": response])
+                        } else { runner.send(["id": id, "error": ["code": -32601, "message": "unsupported"]]) }
+                    }
+                    return
+                }
                 switch method {
                 case "item/agentMessage/delta": counter.text(params.str("delta") ?? "")
                 case "thread/tokenUsage/updated": if let u = Self.usage(params) { counter.set(u) }
@@ -122,17 +187,18 @@ public struct CodexProvider: Provider {
             case 0:
                 runner.send(["method": "initialized", "params": JSON()])
                 runner.send(["method": "thread/start", "id": 1, "params": [
-                    "model": model, "cwd": cwd.path, "sandbox": "read-only", "approvalPolicy": "never",
-                    "ephemeral": true, "developerInstructions": system] as JSON])
+                    "model": model, "cwd": cwd.path, "sandbox": access.sandbox,
+                    "approvalPolicy": access.approvalPolicy, "approvalsReviewer": "user",
+                    "ephemeral": true, "developerInstructions": write ? system + untrustedDataRule : system + untrustedDataRule + "\nMístní soubory jsou pouze pro čtení. Neprováděj zápis."] as JSON])
             case 1:
-                guard let thread = m.obj("result")?.obj("thread")?.str("id") else { runner.stop(); return }
+                guard let result = m.obj("result"), Self.validThread(result, model: model, cwd: cwd, write: write, full: access == .full), let thread = result.obj("thread")?.str("id") else { runner.stop(); return }
                 runner.send(["method": "turn/start", "id": 2, "params": [
-                    "threadId": thread, "input": images.map { ["type": "localImage", "path": $0.path] as JSON }
+                    "threadId": thread, "effort": effort?.reasoning as Any, "input": images.map { ["type": "localImage", "path": $0.path] as JSON }
                         + [["type": "text", "text": prompt, "text_elements": [String]()] as JSON]] as JSON])
             default: break
             }
         }
-        runner.send(["method": "initialize", "id": 0, "params": ["clientInfo": ["name": "onzy", "title": "OnZy", "version": "0.2.0"]]])
+        runner.send(["method": "initialize", "id": 0, "params": ["clientInfo": ["name": "onzy", "title": "OnZy", "version": "0.3"]]])
         let out = try await runner.run(input: nil, timeout: 1200)
         try Task.checkCancellation()
         return try Self.parseReply(out.lines, stderr: out.stderr, model: model)

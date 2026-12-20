@@ -2,7 +2,7 @@ import AVFoundation
 import OnZyCore
 import SwiftUI
 
-/// Tap, speak, and after a pause the message is sent.
+/// Tap, speak, and after a pause leave the transcript for review.
 @MainActor final class Voice: ObservableObject {
     enum State { case idle, preparing, downloading, listening, finishing }
     @Published private(set) var state = State.idle
@@ -38,6 +38,7 @@ import SwiftUI
 
     private func start(_ model: AppModel) {
         state = .preparing; note = nil
+        let thread = model.selection
         let before = model.draft, microphone = Microphone()
         self.microphone = microphone
         job = Task {
@@ -69,19 +70,19 @@ import SwiftUI
                 }
                 defer { watch.cancel() }
                 for try await text in words {
+                    try Task.checkCancellation()
                     heard = text; end.heard(text)
                     model.draft = before.isEmpty ? text : before + " " + text
                 }
                 try Task.checkCancellation()
                 if heard.isEmpty { note = "Nic jsem nezachytil" }
             } catch {
-                if Task.isCancelled || error is CancellationError { if !heard.isEmpty { model.draft = before }; heard = "" }
+                if Task.isCancelled || error is CancellationError { if !heard.isEmpty, model.selection == thread { model.draft = before }; heard = "" }
                 else { heard = ""; model.problem = error.localizedDescription }
             }
             microphone.stop()
             self.microphone = nil; state = .idle
-            // With another task running the text simply waits in the message field.
-            if !heard.isEmpty { model.start() }
+
         }
     }
 }
@@ -95,11 +96,11 @@ struct RingButton: View {
         Button { voice.tap(model) } label: { ModelRings(model: model, listening: voice.state == .listening, size: size).contentShape(Circle()) }
             .buttonStyle(.plain)
             .help(help)
-            .accessibilityLabel(voice.state == .idle ? "Mluvit" : voice.state == .listening ? "Dokončit a odeslat" : "Zrušit")
+            .accessibilityLabel(voice.state == .idle ? "Mluvit" : voice.state == .listening ? "Dokončit diktování" : "Zrušit")
             .accessibilityValue(voice.caption ?? "")
     }
     private var help: String {
         let working = model.allModels.filter(model.workingModels.contains).map(\.label).joined(separator: ", ")
-        return voice.state == .listening ? "Klepnutím dokončíte a odešlete" : "Klepněte a mluvte" + (working.isEmpty ? "" : ". Pracuje \(working)")
+        return voice.state == .listening ? "Klepnutím dokončíte diktování" : "Klepněte a mluvte" + (working.isEmpty ? "" : ". Pracuje \(working)")
     }
 }
