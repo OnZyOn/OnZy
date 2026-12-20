@@ -2,7 +2,6 @@ use crate::*;
 use std::{
     env, fs,
     io::{Read, Seek, Write},
-    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
@@ -15,6 +14,31 @@ pub const SERVICES: [(&str, &str, &str); 5] = [
     ("copilot", "Copilot", "copilot"),
     ("local", "Ollama", "ollama"),
 ];
+#[cfg(windows)]
+pub(crate) fn paths() -> String {
+    let mut dirs = Vec::new();
+    for (key, suffix) in [
+        ("USERPROFILE", ".local/bin"),
+        ("USERPROFILE", ".codex/bin"),
+        ("LOCALAPPDATA", "Programs/Ollama"),
+        ("LOCALAPPDATA", "Microsoft/WinGet/Links"),
+        ("LOCALAPPDATA", "Microsoft/WindowsApps"),
+        ("APPDATA", "npm"),
+        ("ProgramFiles", "Git/cmd"),
+    ] {
+        if let Some(base) = env::var_os(key) {
+            dirs.push(PathBuf::from(base).join(suffix));
+        }
+    }
+    if let Some(path) = env::var_os("PATH") {
+        dirs.extend(env::split_paths(&path).filter(|p| p.is_absolute()));
+    }
+    env::join_paths(dirs)
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+#[cfg(unix)]
 pub(crate) fn paths() -> String {
     let h = env::var("HOME").unwrap_or_default();
     format!(
@@ -28,9 +52,17 @@ pub fn find(name: &str) -> Option<PathBuf> {
     {
         return None;
     }
+    #[cfg(windows)]
+    let name = if name.to_lowercase().ends_with(".exe") {
+        name.to_owned()
+    } else {
+        format!("{name}.exe")
+    };
+    #[cfg(windows)]
+    let name = name.as_str();
     env::split_paths(&paths())
         .map(|p| p.join(name))
-        .find(|p| p.is_file() && fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o111 != 0))
+        .find(|p| system::executable(p))
 }
 pub(crate) fn run(cmd: &mut Command, dir: &Path, input: &str, stop: &AtomicBool) -> Result<String> {
     run_counted(cmd, dir, input, stop, None)
@@ -146,11 +178,13 @@ fn run_counted(
         .file_name()
         .and_then(|v| v.to_str())
         .unwrap_or_default();
+    let tool = tool.strip_suffix(".exe").unwrap_or(tool);
     let quota = (tool == "agy" && cmd.get_args().eq(["usage", "--json"]))
         || (tool == "copilot" && cmd.get_args().any(|a| a == "--headless"))
         || (tool == "claude" && cmd.get_args().any(|a| a == "/usage"));
     let rpc = tool == "codex" && cmd.get_args().eq(["app-server"]);
-    let long = tool == "uv"
+    let long = tool == "winget"
+        || tool == "uv"
         || tool == "python"
         || cmd
             .get_args()
@@ -162,10 +196,10 @@ fn run_counted(
         cmd.env("COPILOT_HOME", home)
             .env("COPILOT_AUTO_UPDATE", "false");
     }
+    system::prepare(cmd);
     cmd.envs(overrides);
     let mut child = cmd
         .current_dir(dir)
-        .process_group(0)
         .stdin(if rpc {
             std::process::Stdio::piped()
         } else {
@@ -198,9 +232,8 @@ fn run_counted(
             counter.update(meter.total(), false);
         }
         if rpc {
-            use std::os::unix::fs::FileExt;
             let mut buf = vec![0; out.metadata()?.len().min(4_000_000) as usize];
-            let n = out.read_at(&mut buf, 0)?;
+            let n = system::read_at(&out, &mut buf, 0)?;
             let raw = String::from_utf8_lossy(&buf[..n]);
             let ids = raw
                 .lines()
@@ -222,10 +255,7 @@ fn run_counted(
                     1200
                 }
         {
-            // SAFETY: child is unreaped and leads its own process group.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
+            system::stop(&mut child);
             child.wait()?;
             return Err(if stop.load(Ordering::Relaxed) {
                 "Zastaveno"
@@ -697,7 +727,7 @@ fn attempt(
                 return Err("Model není stažený.".into());
             }
             wait_for_ollama(stop, false)?;
-            cmd = Command::new("/usr/bin/curl");
+            cmd = crate::system::curl_command();
             cmd.args([
                 "-q",
                 "--noproxy",
@@ -724,7 +754,7 @@ fn attempt(
     )
 }
 pub fn local_models() -> Vec<String> {
-    let Ok(out) = Command::new("/usr/bin/curl")
+    let Ok(out) = crate::system::curl_command()
         .args([
             "-q",
             "--noproxy",
@@ -765,7 +795,7 @@ pub fn graph(folder: &Path, home: &Path, stop: &AtomicBool) -> Result<String> {
 }
 
 pub(crate) fn local_lock_path() -> Result<PathBuf> {
-    let dir = PathBuf::from(env::var("HOME")?).join("Library/Application Support/OnZy 0.4");
+    let dir = store::data_dir()?;
     fs::create_dir_all(&dir)?;
     Ok(dir.join("local.lock"))
 }
@@ -801,7 +831,7 @@ pub(crate) fn wait_for_ollama(stop: &AtomicBool, media: bool) -> Result<()> {
         if stop.load(Ordering::Relaxed) {
             return Err("Zrušeno".into());
         }
-        let result = Command::new("/usr/bin/curl")
+        let result = crate::system::curl_command()
             .args([
                 "-q",
                 "--noproxy",
@@ -867,6 +897,7 @@ fn streamed_final_usage() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn live_estimate_changes_before_process_finishes() -> Result<()> {
     let dir = tempfile::tempdir()?;

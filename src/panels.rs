@@ -249,7 +249,8 @@ impl Panels {
                         ui.label(&self.output);
                         if ui.button("Kopírovat výsledek").clicked(){ctx.copy_text(self.output.clone())}
                         if self.output.starts_with(db.0.join("Local/Outputs").to_string_lossy().as_ref()) && std::path::Path::new(&self.output).is_file() && ui.button("Ukázat ve Finderu").clicked(){
-                            let _=std::process::Command::new("/usr/bin/open").args(["-R",&self.output]).spawn();
+                            #[cfg(unix)] let _=std::process::Command::new("/usr/bin/open").args(["-R",&self.output]).spawn();
+                            #[cfg(windows)] if let Some(dir)=std::path::Path::new(&self.output).parent(){crate::platform::open(dir);}
                         }
                     });
                 }
@@ -281,7 +282,7 @@ impl Panels {
                             });
                             if installed{
                                 if ui.add_enabled(!busy&&!job,Button::new("Odinstalovat").min_size(vec2(action_width,26.))).clicked(){self.removing=Some(source.into());}
-                            }else if ui.add_enabled(!busy,Button::new("Stáhnout").min_size(vec2(action_width,26.))).clicked(){if ollama && !setup::ollama_running(){self.setup=true;self.notice="Nejdřív spusťte Ollamu a pak zopakujte stažení.".into();}
+                            }else if m["unsupported"]==true {ui.weak("Jen macOS");}else if ui.add_enabled(!busy,Button::new("Stáhnout").min_size(vec2(action_width,26.))).clicked(){if ollama && !setup::ollama_running(){self.setup=true;self.notice="Nejdřív spusťte Ollamu a pak zopakujte stažení.".into();}
                             else if !ollama && !Media.installed(){self.setup=true;self.install=Some(Media);}
                             else{action=Some(Action::Download(source.into()));}}
                         });
@@ -301,7 +302,7 @@ impl Panels {
                         else{
                             ui.label(format!("{} · {}",s(&m["mac"]),s(&m["gpu"])));
                             if local::memory()>0 && ram>local::memory(){
-                                ui.colored_label(ui.visuals().warn_fg_color,format!("Tomuto Macu chybí {} GB do doporučené RAM.",ram-local::memory()));
+                                ui.colored_label(ui.visuals().warn_fg_color,format!("Tomuto počítači chybí {} GB do doporučené RAM.",ram-local::memory()));
                             }
                             ui.weak(s(&m["use"]));
                         }
@@ -412,14 +413,14 @@ impl Panels {
             gui::control_spacing(ui);
             ui.set_width(510.);
             ui.add_space(6.);
-            ui.heading("OnZy 0.4 · Nastavení služeb");
+            ui.heading("OnZy 0.5 · Nastavení služeb");
             ui.label("Vyberte si jen to, co chcete používat. K průvodci se můžete kdykoli vrátit v nastavení.");
             ui.add_space(6.);
             ScrollArea::vertical().max_height(ctx.content_rect().height()-210.).show(ui,|ui|{
             if let Some(c)=self.install {
                 gui::surface(ui,|ui|{
                     ui.strong(format!("Nainstalovat {}?",c.title()));
-                    ui.label(if c==Ollama {"OnZy stáhne balíček, ověří ho v macOS a uloží do ~/Applications. Při prvním spuštění můžete ponechat aplikaci v této složce. Modely si stáhnete zvlášť."}else{"OnZy stáhne a spustí oficiální instalační skript s právy vašeho uživatele. Může upravit nastavení Terminálu. Přihlášení je samostatný krok."});
+                    ui.label(if cfg!(windows){"OnZy spustí instalaci vybraného nástroje pomocí WinGet. Modely si stáhnete zvlášť."}else if c==Ollama {"OnZy stáhne balíček, ověří ho v macOS a uloží do ~/Applications. Při prvním spuštění můžete ponechat aplikaci v této složce. Modely si stáhnete zvlášť."}else{"OnZy stáhne a spustí oficiální instalační skript s právy vašeho uživatele. Může upravit nastavení Terminálu. Přihlášení je samostatný krok."});
                     ui.hyperlink(c.url());
                     ui.horizontal(|ui|{
                         if ui.button("Zpět").clicked(){self.install=None;}

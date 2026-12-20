@@ -14,7 +14,7 @@ fn request(path: &str, params: &[(&str, &str)], stop: &AtomicBool) -> Result<V> 
         .extend_pairs(params);
     let dir = tempfile::tempdir()?;
     let text = provider::run(
-        std::process::Command::new("/usr/bin/curl").args([
+        crate::system::curl_command().args([
             "-q",
             "-fsS",
             "--compressed",

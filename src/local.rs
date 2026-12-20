@@ -1,7 +1,6 @@
 use crate::{provider::*, store::Store, *};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
     process::Command,
     sync::{OnceLock, atomic::AtomicBool},
@@ -14,6 +13,19 @@ pub fn catalog() -> &'static [V] {
             serde_json::from_str(include_str!("catalog.json")).expect("catalog.json");
         for m in &mut items {
             let ram = m["ram"].as_u64().expect("RAM");
+            if cfg!(windows) {
+                m["mac"] = json!("Windows x64");
+                match s(&m["engine"]) {
+                    "Ollama" => m["gpu"] = json!("CPU nebo podporovaná GPU"),
+                    "Diffusers" => m["gpu"] = json!("NVIDIA CUDA · experimentálně"),
+                    "MLX Audio" => {
+                        m["gpu"] = json!("Vyžaduje Apple Silicon");
+                        m["unsupported"] = json!(true);
+                    }
+                    _ => m["gpu"] = json!("Vyžaduje kompatibilní adaptér pro Windows"),
+                }
+                continue;
+            }
             let chips = match ram {
                 0..=16 => "M1–M5",
                 17..=24 => "M2–M5 nebo M1 Pro/Max s dostatkem RAM",
@@ -44,6 +56,24 @@ pub fn catalog() -> &'static [V] {
         items
     })
 }
+#[cfg(windows)]
+pub fn chip() -> &'static str {
+    "Windows x64"
+}
+#[cfg(windows)]
+pub fn memory() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::*;
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        0
+    } else {
+        (status.ullTotalPhys + (1 << 29)) >> 30
+    }
+}
+#[cfg(unix)]
 pub fn chip() -> &'static str {
     static CHIP: OnceLock<String> = OnceLock::new();
     CHIP.get_or_init(|| {
@@ -57,6 +87,7 @@ pub fn chip() -> &'static str {
             .unwrap_or_else(|| "Tento Mac".into())
     })
 }
+#[cfg(unix)]
 pub fn memory() -> u64 {
     static MEM: OnceLock<u64> = OnceLock::new();
     *MEM.get_or_init(|| {
@@ -81,14 +112,22 @@ fn folder(root: &Path, m: &V) -> PathBuf {
     root.join("Models").join(slug(m))
 }
 fn interpreter(root: &Path, m: &V) -> PathBuf {
-    root.join("Envs").join(s(&m["engine"])).join("bin/python")
+    root.join("Envs")
+        .join(s(&m["engine"]))
+        .join(if cfg!(windows) {
+            "Scripts/python.exe"
+        } else {
+            "bin/python"
+        })
 }
 fn executable(path: &Path) -> bool {
-    path.metadata()
-        .is_ok_and(|f| f.is_file() && f.permissions().mode() & 0o111 != 0)
+    system::executable(path)
 }
 fn adapter(root: &Path, m: &V) -> PathBuf {
-    root.join("Runners").join(slug(m))
+    let name = slug(m);
+    #[cfg(windows)]
+    let name = format!("{name}.exe");
+    root.join("Runners").join(name)
 }
 fn complete(dir: &Path) -> bool {
     let Some(V::Object(files)) = fs::read(dir.join(".onzy.json"))
@@ -130,9 +169,14 @@ pub fn inventory(db: &Store) -> Vec<V> {
         });
         m["ready"] = json!(if m["engine"] == "Adaptér" {
             executable(&adapter(&root, m))
-                || (m["name"] == "Stable Fast 3D" && executable(&root.join("Envs/SF3D/bin/python")))
+                || (m["name"] == "Stable Fast 3D"
+                    && executable(&root.join(if cfg!(windows) {
+                        "Envs/SF3D/Scripts/python.exe"
+                    } else {
+                        "Envs/SF3D/bin/python"
+                    })))
         } else {
-            text || executable(&interpreter(&root, m))
+            m["unsupported"] != true && (text || executable(&interpreter(&root, m)))
         });
     }
     for t in tags {
@@ -183,11 +227,18 @@ pub fn select<'a>(
 fn worker(python: &Path, root: &Path, request: &V, stop: &AtomicBool) -> Result<()> {
     let exe = std::env::current_exe()?;
     let module = exe.parent().ok_or("Chybí adresář")?;
-    if !module.join("onzy_media.so").is_file() {
-        return Err("Chybí modul onzy_media.so. Použijte sestavenou aplikaci.".into());
+    if !module
+        .join(if cfg!(windows) {
+            "onzy_media.pyd"
+        } else {
+            "onzy_media.so"
+        })
+        .is_file()
+    {
+        return Err("Chybí modul onzy_media. Použijte sestavenou aplikaci.".into());
     }
     let mut cmd = Command::new(python);
-    cmd.args(["-I","-c","import sys;sys.path.insert(0,sys.argv[1]);import onzy_media;onzy_media.run(sys.stdin.read())"]).arg(module);
+    cmd.args(["-I","-X","utf8","-c","import sys;sys.path.insert(0,sys.argv[1]);import onzy_media;onzy_media.run(sys.stdin.read())"]).arg(module);
     if request["action"] != "download" {
         offline(&mut cmd);
     }
@@ -220,7 +271,7 @@ fn remove_weights(root: &Path, m: &V) -> Result<()> {
     Ok(())
 }
 fn delete_tag(root: &Path, source: &str, port: u16, stop: &AtomicBool) -> Result<()> {
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = crate::system::curl_command();
     cmd.args([
         "-q",
         "--noproxy",
@@ -260,6 +311,12 @@ pub fn uninstall(db: &Store, source: &str, ollama: bool, stop: &AtomicBool) -> R
     Ok(())
 }
 pub fn download(db: &Store, source: &str, stop: &AtomicBool) -> Result<()> {
+    if catalog()
+        .iter()
+        .any(|m| m["source"] == source && m["unsupported"] == true)
+    {
+        return Err("Model vyžaduje Apple Silicon".into());
+    }
     let m = catalog()
         .iter()
         .find(|m| m["source"] == source)
@@ -267,7 +324,7 @@ pub fn download(db: &Store, source: &str, stop: &AtomicBool) -> Result<()> {
     let root = model_root(db)?;
     let _change = reserve_local(&root.join("models.lock"), stop)?;
     if m["engine"] == "Ollama" {
-        let mut cmd = Command::new("/usr/bin/curl");
+        let mut cmd = crate::system::curl_command();
         cmd.args([
             "-q",
             "--noproxy",
@@ -387,7 +444,11 @@ pub fn generate(
         run(&mut cmd, &root, &request.to_string(), stop)?;
     } else {
         let python = if m["name"] == "Stable Fast 3D" {
-            root.join("Envs/SF3D/bin/python")
+            root.join(if cfg!(windows) {
+                "Envs/SF3D/Scripts/python.exe"
+            } else {
+                "Envs/SF3D/bin/python"
+            })
         } else {
             interpreter(&root, m)
         };
@@ -436,6 +497,18 @@ mod tests {
             "gemma4:12b"
         );
     }
+    #[cfg(windows)]
+    #[test]
+    fn windows_catalog_and_executables() {
+        let root = Path::new("models");
+        let model = catalog()
+            .iter()
+            .find(|m| m["engine"] == "MLX Audio")
+            .unwrap();
+        assert_eq!(model["unsupported"], true);
+        assert!(interpreter(root, model).ends_with("Scripts/python.exe"));
+        assert!(adapter(root, model).to_string_lossy().ends_with(".exe"));
+    }
     #[test]
     fn memory_order_and_hardware() {
         let rows = catalog();
@@ -466,7 +539,9 @@ mod tests {
         fs::create_dir(root.join("Envs"))?;
         remove_weights(&root, first)?;
         assert!(!a.exists() && complete(&b) && root.join("Envs").exists());
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&b, &a)?;
+        #[cfg(unix)]
         assert!(remove_weights(&root, first).is_err());
         assert!(complete(&b));
         Ok(())

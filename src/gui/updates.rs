@@ -30,7 +30,7 @@ fn newer(data: &V, current: &str) -> Check {
 }
 
 fn check() -> Check {
-    let output = std::process::Command::new("/usr/bin/curl")
+    let output = onzy::system::curl_command()
         .args([
             "-q",
             "--silent",
@@ -201,10 +201,7 @@ impl Updates {
                     ui.strong("Ondřej Zýka");
                     ui.horizontal(|ui| {
                         if ui.link(EMAIL).on_hover_text("Napsat e-mail").clicked() {
-                            self.mail_failed = !std::process::Command::new("/usr/bin/open")
-                                .arg(format!("mailto:{EMAIL}"))
-                                .status()
-                                .is_ok_and(|s| s.success());
+                            self.mail_failed = !platform::open(format!("mailto:{EMAIL}"));
                         }
                         if ui.button("Kopírovat").clicked() {
                             ctx.copy_text(EMAIL.to_owned());
@@ -222,7 +219,7 @@ impl Updates {
             Window::new("Aktualizace OnZy").open(&mut self.offer).collapsible(false).resizable(false).default_width(370.).anchor(Align2::CENTER_CENTER,Vec2::ZERO).show(ctx,|ui|{
                 control_spacing(ui);
                 ui.heading(format!("Je dostupná verze {tag}"));
-                ui.label(format!("Používáte verzi {VERSION}. Na GitHubu si můžete přečíst změny a stáhnout nový balíček pro Mac."));
+                ui.label(format!("Používáte verzi {VERSION}. Na GitHubu si můžete přečíst změny a stáhnout nový balíček pro svůj systém."));
                 ui.horizontal(|ui|{
                     if ui.button("Později").clicked(){close=true;}
                     if ui.button("Otevřít vydání na GitHubu").clicked(){

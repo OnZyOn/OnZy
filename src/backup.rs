@@ -4,14 +4,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 const CAP: u64 = 2_000_000_000;
 type Index = BTreeMap<String, String>;
 // macOS CommonCrypto CommonDigest.h, CC_SHA256_CTX contains 26 CC_LONG values.
+#[cfg(unix)]
 type Context = [u32; 26];
+#[cfg(unix)]
 unsafe extern "C" {
     fn CC_SHA256_Init(c: *mut Context) -> i32;
     fn CC_SHA256_Update(c: *mut Context, p: *const u8, n: u32) -> i32;
@@ -23,41 +24,61 @@ fn fingerprint(
     budget: &mut u64,
     stop: &AtomicBool,
 ) -> Result<String> {
-    let mut src = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
+    let mut src = system::regular_file(path, false)?;
     let meta = src.metadata()?;
     if !meta.is_file() {
         return Err("Neplatný soubor snímku".into());
     }
+    #[cfg(unix)]
     let mut ctx = [0; 26];
+    #[cfg(unix)]
     let mut bytes = [0; 32];
+    #[cfg(windows)]
+    use sha2::{Digest, Sha256};
+    #[cfg(windows)]
+    let mut hash = Sha256::new();
     let mut buf = vec![0; meta.len().clamp(4096, 128 * 1024) as usize];
     // SAFETY: context and digest match CommonCrypto's declared sizes. Each
     // update reads only the initialized prefix of this bounded buffer.
+    #[cfg(unix)]
     unsafe {
         CC_SHA256_Init(&mut ctx);
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                return Err("Zastaveno".into());
-            }
-            let n = src.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            *budget = budget
-                .checked_sub(n as u64)
-                .ok_or("Záloha všech projektů přesahuje 2 GB.")?;
-            CC_SHA256_Update(&mut ctx, buf.as_ptr(), n as u32);
-            if let Some(dst) = copy.as_mut() {
-                dst.write_all(&buf[..n])?
-            }
+    }
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Zastaveno".into());
         }
+        let n = src.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        *budget = budget
+            .checked_sub(n as u64)
+            .ok_or("Záloha všech projektů přesahuje 2 GB.")?;
+        #[cfg(unix)]
+        unsafe {
+            CC_SHA256_Update(&mut ctx, buf.as_ptr(), n as u32);
+        }
+        #[cfg(windows)]
+        hash.update(&buf[..n]);
+        if let Some(dst) = copy.as_mut() {
+            dst.write_all(&buf[..n])?
+        }
+    }
+    #[cfg(unix)]
+    unsafe {
         CC_SHA256_Final(bytes.as_mut_ptr(), &mut ctx);
     }
+    #[cfg(windows)]
+    let bytes: [u8; 32] = hash.finalize().into();
+    #[cfg(windows)]
+    let mode = u32::from(meta.permissions().readonly());
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     let mode = meta.permissions().mode() & 0o777;
     if let Some(dst) = copy {
+        #[cfg(unix)]
         dst.set_permissions(fs::Permissions::from_mode(mode))?;
         dst.sync_all()?
     }
@@ -128,7 +149,7 @@ fn scan(
                     .strip_prefix(root)?
                     .to_str()
                     .ok_or("Nepodporovaný název souboru")?;
-                let key = format!("{i}/{rel}");
+                let key = format!("{i}/{}", rel.replace(std::path::MAIN_SEPARATOR, "/"));
                 let mut out = if let Some(base) = target {
                     let dst = base.join(&key);
                     fs::create_dir_all(dst.parent().ok_or("Chybí složka")?)?;
@@ -224,7 +245,7 @@ impl Snapshot {
             for d in list(&run["proposals"]) {
                 let i = d["projectIndex"].as_u64().unwrap_or_default() as usize;
                 let rel = s(&d["path"]);
-                let key = format!("{i}/{rel}");
+                let key = format!("{i}/{}", rel.replace(std::path::MAIN_SEPARATOR, "/"));
                 let file = safe(self.roots.get(i).ok_or("Chybí projekt")?, rel)?;
                 let expected = if d["applied"] == true {
                     &d["text"]
@@ -435,6 +456,25 @@ pub fn edit(
 mod tests {
     use super::*;
     #[test]
+    fn nested_paths_round_trip() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().canonicalize()?;
+        let db = Store::init(root.join("data"), None)?;
+        let project = root.join("český projekt");
+        fs::create_dir_all(project.join("src"))?;
+        let path = project.join("src/číslo.txt");
+        fs::write(&path, "před")?;
+        let mut run = json!({"id":id(),"folder":url::Url::from_directory_path(&project).unwrap().as_str(),"proposals":[{"path":"src/číslo.txt","before":"před","text":"po","applied":false}]});
+        let snap = Snapshot::capture(&db, &run, &AtomicBool::new(false))?;
+        drafts::batch(&mut run, false)?;
+        snap.finish(&mut run)?;
+        assert_eq!(list(&run["changes"]).len(), 1);
+        assert_eq!(fs::read_to_string(&path)?, "po");
+        restore(&db, &mut run)?;
+        assert_eq!(fs::read_to_string(&path)?, "před");
+        Ok(())
+    }
+    #[test]
     fn proposal_undo_preserves_parallel_edit_and_detects_damaged_backup() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().canonicalize()?;
@@ -464,7 +504,9 @@ mod tests {
         Ok(())
     }
     #[test]
+    #[cfg(unix)]
     fn binary_conflict_and_undo() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().canonicalize()?;
         let db = Store(root.join("data"));

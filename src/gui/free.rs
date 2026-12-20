@@ -105,7 +105,7 @@ impl Catalog {
         self.notice = if change.connected {
             format!("{name} · přihlášeno. Pro chat vyberte Free.")
         } else {
-            format!("{name} · odhlášeno z tohoto Macu.")
+            format!("{name} · odhlášeno z tohoto počítače.")
         };
     }
 
@@ -165,7 +165,7 @@ impl Catalog {
             ui.label("Groq obdrží zadání i kontext. OnZy nedokáže ověřit tarif. Klíč placeného účtu může způsobit poplatky.");
             if !self.notice.is_empty(){ui.label(&self.notice);}
             if list(&settings["onlineFree"]).iter().any(|id|s(id).ends_with(":free")) {
-                ui.weak("OpenRouter je odpojený. Původní klíče zůstaly v Klíčence tohoto Macu.");
+                ui.weak("OpenRouter je odpojený. Původní klíče zůstaly v úložišti tohoto počítače.");
                 if ui.add_enabled(!busy,Button::new("Odstranit místní klíče OpenRouteru")).clicked(){
                     self.notice=match online::remove_legacy_keys(){
                         Ok(())=>{
@@ -192,7 +192,7 @@ impl Catalog {
                         ui.hyperlink_to("Získat API klíč na Groq ↗","https://console.groq.com/keys");
                         let input=ui.add(TextEdit::singleline(&mut self.secret).password(true).hint_text("API klíč Groq").desired_width(f32::INFINITY));
                         if std::mem::take(&mut self.focus) {input.request_focus();}
-                        ui.weak("Klíč se uloží do Klíčenky macOS zvlášť pro tento model. Odhlášení odstraní pouze jeho místní kopii.");
+                        ui.weak("Klíč se uloží do systémového úložiště zvlášť pro tento model. Odhlášení odstraní pouze jeho místní kopii.");
                         ui.horizontal(|ui|{
                             if ui.add_enabled(self.confirmed_free && !self.secret.trim().is_empty(),Button::new("Přihlásit")).clicked(){self.start(ctx,id,true,None);}
                             if ui.button("Zrušit").clicked(){self.editing=None;self.secret.clear();self.notice.clear();}

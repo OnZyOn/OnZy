@@ -1,6 +1,6 @@
 //! Live usage from provider events. Keep the estimates out of the billing log.
 use crate::{V, s};
-use std::{fs::File, os::unix::fs::FileExt};
+use std::fs::File;
 
 #[derive(Default)]
 pub(crate) struct Meter {
@@ -37,7 +37,7 @@ impl Meter {
     pub fn poll(&mut self, out: &File, service: &str) {
         let mut buf = [0; 16384];
         for _ in 0..64 {
-            let Ok(size) = out.read_at(&mut buf, self.offset) else {
+            let Ok(size) = crate::system::read_at(out, &mut buf, self.offset) else {
                 break;
             };
             if size == 0 {

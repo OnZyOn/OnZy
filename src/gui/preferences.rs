@@ -81,18 +81,14 @@ impl App {
                 group(ui, "Chování aplikace", |ui| {
                     toggle(ui, &mut self.settings, "whip", "Zvuk při odeslání zadání");
                     let mut awake = self.wake.is_some();
-                    if switch(ui, &mut awake, "Neuspávat Mac při nečinnosti") {
+                    if switch(ui, &mut awake, "Neuspávat počítač při nečinnosti") {
                         if awake {
-                            match std::process::Command::new("/usr/bin/caffeinate")
-                                .args(["-i", "-w", &std::process::id().to_string()])
-                                .spawn()
-                            {
+                            match platform::stay_awake() {
                                 Ok(child) => self.wake = Some(child),
                                 Err(e) => self.info = e.to_string(),
                             }
-                        } else if let Some(mut child) = self.wake.take() {
-                            let _ = child.kill();
-                            let _ = child.wait();
+                        } else {
+                            self.wake = None;
                         }
                     }
                 });
@@ -347,11 +343,13 @@ impl App {
                         switch(
                             ui,
                             &mut self.whole_mac,
-                            "Agent · celý Mac jen do ukončení aplikace",
+                            "Agent · celý počítač jen do ukončení aplikace",
                         );
                     });
                     ui.weak("Pouze ručně vybraný Agent bez fotek. Každý úkol a přístup potvrzujete. Výstupy se předají modelu. Mimo projekty nelze vracet změny.");
-                    if self.whole_mac && ui.button("Otevřít nastavení přístupu k disku").clicked()
+                    if cfg!(unix)
+                        && self.whole_mac
+                        && ui.button("Otevřít nastavení přístupu k disku").clicked()
                     {
                         let _=std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").spawn();
                     }
@@ -373,15 +371,15 @@ impl App {
                 });
             }
             4 => {
-                group(ui, "Data z Macu", |ui| {
-                    ui.weak("Vyberte aplikaci, kalendář, poznámky nebo poštu. Před vložením do zadání uvidíte náhled.");
+                group(ui, "Data z počítače", |ui| {
+                    ui.weak("Vyberte zdroj dat. Před vložením do zadání uvidíte náhled.");
                     if ui.button("Otevřít konektory").clicked() {
                         self.tools.open = true;
                         pending.leave = true;
                     }
                 });
                 group(ui, "Hlas", |ui| {
-                    ui.weak("Při nedostupnosti místního přepisu si OnZy vyžádá souhlas se zpracováním přes Apple.");
+                    ui.weak(if cfg!(windows){"Přepis používá nastavení řeči ve Windows. Zvuk může zpracovat Microsoft."}else{"Při nedostupnosti místního přepisu si OnZy vyžádá souhlas se zpracováním přes Apple."});
                     if ui
                         .add_enabled(
                             self.tools.voice.is_none() && self.rx.is_none(),

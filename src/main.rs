@@ -1,7 +1,14 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod bookmarks;
+#[cfg_attr(windows, path = "win_browser.rs")]
 mod browser;
 mod connector_panel;
+#[cfg(unix)]
 mod vault;
+#[cfg_attr(windows, path = "win_voice.rs")]
 mod voice;
+#[cfg(windows)]
+mod win;
 use onzy::{engine::Job, provider::*, store::*, *};
 use std::sync::atomic::AtomicBool;
 mod gui;
@@ -10,6 +17,12 @@ mod phone;
 mod platform;
 
 fn main() {
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::Console::AttachConsole(
+            windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS,
+        );
+    }
     if let Err(e) = start() {
         eprintln!("OnZy · {e}");
         std::process::exit(1)
@@ -23,7 +36,7 @@ fn start() -> Result<()> {
         .peekable();
     let cli = std::env::args()
         .next()
-        .is_some_and(|p| p.ends_with("onzy-cli"));
+        .is_some_and(|p| p.ends_with("onzy-cli") || p.ends_with("onzy-cli.exe"));
     if args.peek().is_some_and(|x| x == "--help") {
         println!(
             "onzy [--compact] [--status] [--catalog] [--local KATEGORIE] [--input SOUBOR] [--download ID] [--all-models] [--allow HOST] [--folder CESTA] [--skill agent|grilling|domainModeling|graphify|playwright|graphify+playwright] [--multi | --parallel] [--effort Free|Medium|High|Custom] [--photo SOUBOR] [zadání]"

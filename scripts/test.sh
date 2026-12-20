@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "${0:A:h}/.."
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:$PATH"
-export ONZY_DATA=$(mktemp -d "${TMPDIR:-/private/tmp}/onzy04-test.XXXXXXXX")
+export ONZY_DATA=$(mktemp -d "${TMPDIR:-/private/tmp}/onzy05-test.XXXXXXXX")
 export ONZY_OFFLINE=1
 for manifest in Cargo.toml media/Cargo.toml; do
     cargo fmt --manifest-path "$manifest" --check

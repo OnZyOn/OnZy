@@ -3,9 +3,7 @@ use crate::{
     provider::{find, run},
     *,
 };
-use std::{
-    fs, os::unix::fs::DirBuilderExt, path::PathBuf, process::Command, sync::atomic::AtomicBool,
-};
+use std::{fs, path::PathBuf, process::Command, sync::atomic::AtomicBool};
 
 fn folder(service: &str, n: usize) -> Result<PathBuf> {
     if !matches!(service, "claude" | "chatgpt") {
@@ -30,11 +28,13 @@ pub fn add(service: &str) -> Result<usize> {
         return Err("Příliš mnoho profilů".into());
     }
     let path = folder(service, n)?;
-    fs::DirBuilder::new()
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
         .recursive(true)
-        .mode(0o700)
         .create(path.parent().ok_or("Chybí cesta")?)?;
-    fs::DirBuilder::new().mode(0o700).create(path)?;
+    builder.recursive(false).create(path)?;
     Ok(n)
 }
 pub(crate) fn profile(cmd: &mut Command, service: &str, n: usize) -> Result<()> {
@@ -346,7 +346,7 @@ pub fn status(service: &str, n: usize, stop: &AtomicBool) -> Result<Status> {
     profile(&mut cmd, service, n)?;
     if service == "chatgpt" {
         let input = concat!(
-            "{\"method\":\"initialize\",\"id\":0,\"params\":{\"clientInfo\":{\"name\":\"onzy\",\"title\":\"OnZy\",\"version\":\"0.4\"}}}\n",
+            "{\"method\":\"initialize\",\"id\":0,\"params\":{\"clientInfo\":{\"name\":\"onzy\",\"title\":\"OnZy\",\"version\":\"0.5\"}}}\n",
             "{\"method\":\"initialized\",\"params\":{}}\n",
             "{\"method\":\"account/read\",\"id\":1,\"params\":{\"refreshToken\":false}}\n",
             "{\"method\":\"account/rateLimits/read\",\"id\":2}\n",

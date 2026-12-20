@@ -1,8 +1,12 @@
 use onzy::{engine::*, provider::*, store::*, *};
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use tempfile::tempdir;
+#[cfg(unix)]
 use url::Url;
 #[test]
+#[cfg(unix)]
 fn import_once() -> Result<()> {
     let dir = tempdir()?;
     let old = dir.path().join("OnZy 0.3");
@@ -100,6 +104,7 @@ fn response_formats() -> Result<()> {
     Ok(())
 }
 #[test]
+#[cfg(unix)]
 fn proposals_and_undo() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path();
@@ -123,6 +128,7 @@ fn proposals_and_undo() -> Result<()> {
     Ok(())
 }
 #[test]
+#[cfg(unix)]
 fn cli_plan_and_usage() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let home = tempdir()?;
@@ -168,6 +174,7 @@ echo '{"type":"turn.completed","usage":{"input_tokens":2,"output_tokens":5}}'
 }
 
 #[test]
+#[cfg(unix)]
 fn cli_switches_profiles_on_both_limits() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let home = tempdir()?;
@@ -221,6 +228,7 @@ echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\"
 }
 
 #[test]
+#[cfg(unix)]
 fn cli_agent_in_two_folders() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let home = tempdir()?;
@@ -267,6 +275,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
 }
 
 #[test]
+#[cfg(unix)]
 fn check_all_runs_full_test_even_in_free_mode() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let home = tempdir()?;
@@ -360,6 +369,7 @@ esac"#,
 }
 
 #[test]
+#[cfg(unix)]
 fn parallel_bullets_overlap_and_preserve_order() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let home = tempdir()?;
@@ -469,6 +479,7 @@ fn graph_and_browser_toggles_are_independent() {
 }
 
 #[test]
+#[cfg(unix)]
 fn combined_web_and_graph_review_is_isolated() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let home = tempdir()?;

@@ -139,11 +139,26 @@ fn run(py: Python<'_>, raw: &str) -> PyResult<()> {
             args.set_item("torch_dtype", py.import("torch")?.getattr("bfloat16")?)?;
             args.set_item("local_files_only", true)?;
             args.set_item("use_safetensors", true)?;
+            #[cfg(windows)]
+            let device = if py
+                .import("torch")?
+                .getattr("cuda")?
+                .call_method0("is_available")?
+                .is_truthy()?
+            {
+                "cuda"
+            } else {
+                return Err(invalid(
+                    "Tento model vyžaduje PyTorch s podporou CUDA a grafickou kartu NVIDIA.",
+                ));
+            };
+            #[cfg(not(windows))]
+            let device = "mps";
             let pipe = py
                 .import("diffusers")?
                 .getattr(class)?
                 .call_method("from_pretrained", (path,), Some(&args))?
-                .call_method1("to", ("mps",))?;
+                .call_method1("to", (device,))?;
             let (w, h, steps, scale) = if video {
                 (640, 384, 30, 5.)
             } else if fibo {

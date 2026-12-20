@@ -51,9 +51,15 @@ fn czech_fonts() -> FontDefinitions {
             data.index = index;
             Some(data)
         } else {
-            std::fs::read(format!("/System/Library/Fonts/Supplemental/{fallback}.ttf"))
-                .ok()
-                .map(FontData::from_owned)
+            #[cfg(unix)]
+            let file = PathBuf::from(format!("/System/Library/Fonts/Supplemental/{fallback}.ttf"));
+            #[cfg(windows)]
+            let file = crate::win::font(match fallback {
+                "Arial" => "segoeui.ttf",
+                "Arial Bold" => "segoeuib.ttf",
+                _ => "consola.ttf",
+            });
+            std::fs::read(file).ok().map(FontData::from_owned)
         };
         if let Some(data) = data {
             let key = format!("OnZy {name}");
@@ -61,6 +67,15 @@ fn czech_fonts() -> FontDefinitions {
             order.insert(0, key);
         }
         fonts.families.insert(family, order);
+    }
+    #[cfg(windows)]
+    if let Ok(data) = std::fs::read(crate::win::font("segmdl2.ttf")) {
+        fonts
+            .font_data
+            .insert("Symbols".into(), FontData::from_owned(data).into());
+        fonts
+            .families
+            .insert(FontFamily::Name("Symbols".into()), vec!["Symbols".into()]);
     }
     fonts
 }
@@ -130,7 +145,7 @@ pub fn launch(db: Store) -> onzy::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "OnZy 0.4",
+        "OnZy 0.5",
         opts,
         Box::new(move |cc| {
             app.classic.logo = Some(cc.egui_ctx.load_texture(
@@ -220,7 +235,7 @@ struct App {
     project: Option<PathBuf>,
     photos: Vec<PathBuf>,
     delay: u64,
-    wake: Option<std::process::Child>,
+    wake: Option<platform::Wake>,
     tools: platform::Tools,
     phone: Option<phone::Phone>,
     remote: Option<V>,
@@ -525,6 +540,11 @@ impl App {
         };
         self.classic.parallel = false;
         self.info = job.task.clone();
+        #[cfg(windows)]
+        if self.settings["whip"] != false {
+            crate::win::sound();
+        }
+        #[cfg(unix)]
         if self.settings["whip"] != false
             && let Ok(exe) = std::env::current_exe()
             && let Some(base) = exe.parent().and_then(|p| p.parent())
@@ -611,7 +631,7 @@ impl App {
                 }
             }
             if !job.photos.is_empty() {
-                let _ = tx.send(Event::Progress("Čtu fotky v Macu…".into()));
+                let _ = tx.send(Event::Progress("Čtu fotky v počítači…".into()));
                 ctx.request_repaint();
                 for (i, p) in job.photos.iter().enumerate() {
                     if stop.load(Ordering::Relaxed) {
@@ -671,7 +691,7 @@ impl App {
                 {
                     let _ = msg.reply.send((
                         409,
-                        json!({"error":"Vyberte jiný režim nebo zapněte model v OnZy na Macu."}),
+                        json!({"error":"Vyberte jiný režim nebo zapněte model v OnZy na počítači."}),
                     ));
                     return;
                 }
@@ -951,12 +971,20 @@ impl App {
                     continue;
                 }
                 let path = self.db.0.join("runs").join(format!("{uid}.json"));
-                let file = objc2_foundation::NSURL::fileURLWithPath(
-                    &objc2_foundation::NSString::from_str(&path.to_string_lossy()),
-                );
-                if let Err(e) = objc2_foundation::NSFileManager::defaultManager()
-                    .trashItemAtURL_resultingItemURL_error(&file, None)
+                #[cfg(unix)]
                 {
+                    let file = objc2_foundation::NSURL::fileURLWithPath(
+                        &objc2_foundation::NSString::from_str(&path.to_string_lossy()),
+                    );
+                    if let Err(e) = objc2_foundation::NSFileManager::defaultManager()
+                        .trashItemAtURL_resultingItemURL_error(&file, None)
+                    {
+                        self.info = e.to_string();
+                        break;
+                    }
+                }
+                #[cfg(windows)]
+                if let Err(e) = crate::win::trash(&path) {
                     self.info = e.to_string();
                     break;
                 }
@@ -1113,9 +1141,7 @@ impl App {
                                     .clicked()
                             };
                             if clicked {
-                                let _ = std::process::Command::new("/usr/bin/open")
-                                    .arg(file)
-                                    .spawn();
+                                let _ = platform::open(file);
                             }
                         }
                     }
@@ -1171,9 +1197,7 @@ impl App {
                         && path.is_file()
                         && ui.link("Mapa projektu").clicked()
                     {
-                        let _ = std::process::Command::new("/usr/bin/open")
-                            .arg(path)
-                            .spawn();
+                        let _ = platform::open(path);
                     }
                     if !web(r)
                         && let Ok(url) = url::Url::parse(s(&r["folder"]))
@@ -1215,9 +1239,7 @@ impl App {
                                         batch = Some((i, true))
                                     }
                                     if ui.button("Ukázat projekt").clicked() {
-                                        let _ = std::process::Command::new("/usr/bin/open")
-                                            .arg(&dir)
-                                            .spawn();
+                                        let _ = platform::open(&dir);
                                     }
                                 });
                             });
@@ -1321,7 +1343,7 @@ impl App {
     }
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.poll();
         self.updates.tick(ctx);
         self.classic.checks.show(ctx);
@@ -1520,7 +1542,7 @@ impl eframe::App for App {
             self.tools.browser.open = false;
             self.tools
                 .browser
-                .panel(ctx, true, &mut self.tools.text, &self.db);
+                .panel(frame, ctx, true, &mut self.tools.text, &self.db);
             if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Period)) {
                 self.panels.cancel()
             }
@@ -1568,7 +1590,7 @@ impl eframe::App for App {
         self.free_catalog
             .show(ctx, &mut self.settings, &self.db, self.rx.is_some());
         self.options(ctx);
-        self.layout(ctx);
+        self.layout(ctx, frame);
         if !self.panels.setup && self.pending.is_none() {
             self.updates.dialogs(ctx);
         }

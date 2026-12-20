@@ -24,14 +24,46 @@ pub(crate) fn task_url(task: &str, site: &str) -> Result<Url> {
         .ok_or("Vložte do zadání úplnou adresu webu.")?;
     allowed(link, site)
 }
+pub(crate) fn playwright_path() -> Result<std::path::PathBuf> {
+    if let Some(exe) = find("playwright-cli") {
+        return Ok(exe);
+    }
+    #[cfg(windows)]
+    {
+        for dir in std::env::split_paths(&crate::provider::paths()).filter(|p| p.is_absolute()) {
+            let root = dir.join("node_modules/@playwright/cli");
+            let Ok(data) = std::fs::read(root.join("package.json")) else {
+                continue;
+            };
+            let manifest: V = serde_json::from_slice(&data)?;
+            let bin = &manifest["bin"];
+            if let Some(entry) = bin["playwright-cli"].as_str().or_else(|| bin.as_str()) {
+                let script = root.join(entry);
+                if script.is_file() && script.canonicalize()?.starts_with(root.canonicalize()?) {
+                    return Ok(script);
+                }
+            }
+        }
+    }
+    Err("Chybí playwright-cli".into())
+}
+pub(crate) fn playwright_command(exe: &std::path::Path) -> Result<Command> {
+    #[cfg(windows)]
+    if !crate::system::executable(exe) {
+        let mut node = Command::new(find("node").ok_or("Chybí Node.js")?);
+        node.arg(exe);
+        return Ok(node);
+    }
+    Ok(Command::new(exe))
+}
 pub fn snapshot(task: &str, site: &str, stop: &AtomicBool) -> Result<String> {
     let url = task_url(task, site)?;
-    let exe = find("playwright-cli").ok_or("Chybí playwright-cli")?;
+    let exe = playwright_path()?;
     let dir = tempfile::tempdir()?;
     let session = format!("-s=onzy-{}", id());
     let call = |args: &[&str], cancel: &AtomicBool| {
         run(
-            Command::new(&exe).arg(&session).args(args),
+            playwright_command(&exe)?.arg(&session).args(args),
             dir.path(),
             "",
             cancel,

@@ -40,10 +40,24 @@ impl Component {
         match self {
             Claude => "Claude Code pro chat, projekty a konektory",
             Codex => "Codex CLI pro chat a práci s projekty",
-            Ollama => "Textové modely stažené do tohoto Macu",
+            Ollama => "Textové modely stažené do tohoto počítače",
             Media => "uv pro Python a modely z Hugging Face",
         }
     }
+    #[cfg(windows)]
+    fn package(self) -> &'static str {
+        match self {
+            Claude => "Anthropic.ClaudeCode",
+            Codex => "OpenAI.Codex",
+            Ollama => "Ollama.Ollama",
+            Media => "astral-sh.uv",
+        }
+    }
+    #[cfg(windows)]
+    pub fn url(self) -> &'static str {
+        self.help()
+    }
+    #[cfg(unix)]
     pub fn url(self) -> &'static str {
         match self {
             Claude => "https://claude.ai/install.sh",
@@ -56,6 +70,7 @@ impl Component {
         match self {
             Claude => "https://code.claude.com/docs/en/setup",
             Codex => "https://github.com/openai/codex#installing-and-running-codex-cli",
+            Ollama if cfg!(windows) => "https://ollama.com/download/windows",
             Ollama => "https://ollama.com/download/mac",
             Media => "https://docs.astral.sh/uv/getting-started/installation/",
         }
@@ -63,6 +78,37 @@ impl Component {
     pub fn installed(self) -> bool {
         find(self.tool()).is_some()
     }
+    #[cfg(windows)]
+    pub fn install(self, stop: &AtomicBool) -> Result<()> {
+        if self.installed() {
+            return Ok(());
+        }
+        if std::env::var_os("ONZY_OFFLINE").is_some() {
+            return Err("Instalace vyžaduje internet.".into());
+        }
+        let dir = tempfile::tempdir()?;
+        let exe = find("winget")
+            .ok_or("Chybí WinGet. Aktualizujte Instalátor aplikací v Microsoft Store.")?;
+        run(
+            Command::new(exe).args([
+                "install",
+                "--id",
+                self.package(),
+                "--exact",
+                "--source",
+                "winget",
+                "--disable-interactivity",
+            ]),
+            dir.path(),
+            "",
+            stop,
+        )?;
+        if !self.installed() {
+            return Err("Po instalaci restartujte OnZy, aby se obnovila cesta k nástroji.".into());
+        }
+        Ok(())
+    }
+    #[cfg(unix)]
     pub fn install(self, stop: &AtomicBool) -> Result<()> {
         if self.installed() {
             return Ok(());
@@ -120,6 +166,7 @@ impl Component {
         Ok(())
     }
 }
+#[cfg(unix)]
 fn install_ollama(stop: &AtomicBool) -> Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt, path::PathBuf};
     let root = PathBuf::from(std::env::var("HOME")?).join("Applications");
@@ -182,6 +229,7 @@ fn install_ollama(stop: &AtomicBool) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(unix)]
 fn validate_script(bytes: &[u8]) -> Result<()> {
     let line = bytes.split(|b| *b == b'\n').next().unwrap_or_default();
     if !matches!(
@@ -202,16 +250,31 @@ pub fn ollama_running() -> bool {
 }
 pub fn start_ollama(stop: &AtomicBool) -> Result<()> {
     if !ollama_running() {
-        let dir = tempfile::tempdir()?;
-        let mut cmd = Command::new("/usr/bin/open");
-        let app = std::path::PathBuf::from(std::env::var("HOME")?).join("Applications/Ollama.app");
-        if app.is_dir() {
-            cmd.arg(app);
-        } else {
-            cmd.args(["-a", "Ollama"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut child = Command::new(find("ollama").ok_or("Chybí Ollama")?)
+                .arg("serve")
+                .creation_flags(0x08000000)
+                .spawn()?;
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
         }
-        run(&mut cmd, dir.path(), "", stop)
-            .map_err(|_| "Otevřete aplikaci Ollama nebo spusťte ollama serve v Terminálu.")?;
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir()?;
+            let mut cmd = Command::new("/usr/bin/open");
+            let app =
+                std::path::PathBuf::from(std::env::var("HOME")?).join("Applications/Ollama.app");
+            if app.is_dir() {
+                cmd.arg(app);
+            } else {
+                cmd.args(["-a", "Ollama"]);
+            }
+            run(&mut cmd, dir.path(), "", stop)
+                .map_err(|_| "Otevřete aplikaci Ollama nebo spusťte ollama serve v Terminálu.")?;
+        }
         for _ in 0..100 {
             if stop.load(Ordering::Relaxed) {
                 return Err("Zastaveno".into());
@@ -225,7 +288,7 @@ pub fn start_ollama(stop: &AtomicBool) -> Result<()> {
     }
     Ok(())
 }
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     #[test]

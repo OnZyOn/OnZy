@@ -1,10 +1,6 @@
 //! Bounded, user-confirmed interaction with a disposable Playwright session.
-use crate::{
-    provider::{find, run},
-    *,
-};
+use crate::{provider::run, *};
 use std::{
-    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc,
@@ -64,7 +60,7 @@ pub fn browse(
     shots: &std::path::Path,
     ask: impl FnMut(&str) -> Result<String>,
 ) -> Result<String> {
-    let exe = find("playwright-cli").ok_or("Chybí playwright-cli")?;
+    let exe = web::playwright_path()?;
     drive(&exe, task, site, approval, stop, shots, ask)
 }
 fn drive(
@@ -81,7 +77,7 @@ fn drive(
     let session = format!("-s=onzy-{}", id());
     let call = |args: &[&str], cancel: &AtomicBool| {
         run(
-            Command::new(exe).arg(&session).args(args),
+            web::playwright_command(exe)?.arg(&session).args(args),
             dir.path(),
             "",
             cancel,
@@ -188,6 +184,7 @@ fn web_operates_only_on_valid_refs() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn approved_step_is_run_only_after_confirmation() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;

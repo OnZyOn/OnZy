@@ -5,7 +5,6 @@ use onzy::{
     *,
 };
 use std::{
-    net::Ipv4Addr,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -61,21 +60,36 @@ fn value<'a>(r: &'a Request, name: &'static str) -> &'a str {
 }
 impl Phone {
     pub fn start(ctx: &Context) -> onzy::Result<Self> {
+        #[cfg(windows)]
+        let addr = {
+            let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
+            // Select the default interface without sending a datagram.
+            socket.connect("192.0.2.1:9")?;
+            match socket.local_addr()?.ip() {
+                std::net::IpAddr::V4(ip) if ip.is_private() => Some(ip),
+                _ => None,
+            }
+        };
+        #[cfg(unix)]
         let mut addr = None;
+        #[cfg(unix)]
         for iface in ["en0", "en1"] {
             let out = std::process::Command::new("/usr/sbin/ipconfig")
                 .args(["getifaddr", iface])
                 .output()?;
             if let Ok(ip) = String::from_utf8_lossy(&out.stdout)
                 .trim()
-                .parse::<Ipv4Addr>()
+                .parse::<std::net::Ipv4Addr>()
                 && ip.is_private()
             {
                 addr = Some(ip);
                 break;
             }
         }
-        let host = format!("{}:47304", addr.ok_or("Připojte Mac k soukromé Wi-Fi.")?);
+        let host = format!(
+            "{}:47304",
+            addr.ok_or("Připojte počítač k soukromé Wi-Fi.")?
+        );
         let server = Server::http(&host)?;
         let code = id();
         let key = id();
@@ -146,7 +160,12 @@ impl Phone {
                         ctx.request_repaint();
                         respond(r, 200, json!({"ok":true}), Some(&key));
                     } else {
-                        respond(r, 403, json!({"error":"Obnovte párování na Macu."}), None)
+                        respond(
+                            r,
+                            403,
+                            json!({"error":"Obnovte párování na počítači."}),
+                            None,
+                        )
                     }
                     continue;
                 }
@@ -259,7 +278,7 @@ pub fn state(runs: &[V], selected: &str, active: Option<&V>, settings: &V, busy:
         );
     }
     if busy {
-        state["obstacle"] = json!("Na Macu běží úkol.")
+        state["obstacle"] = json!("Na počítači běží úkol.")
     }
     if !history.is_empty() {
         history.reverse();

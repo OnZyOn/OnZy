@@ -1,14 +1,17 @@
 //! Groq Cloud text models offered on the Free plan.
+#[cfg(windows)]
+use crate::win_keys::*;
 use crate::{
     provider::{Live, Reply},
     *,
 };
+#[cfg(unix)]
 use security_framework::passwords::{
     delete_generic_password, get_generic_password, set_generic_password,
 };
 use std::{
     io::{Read, Seek, Write},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -86,7 +89,7 @@ pub fn connect(id: &str, secret: String, reuse: Option<&str>) -> Result<()> {
         return Err("Tento účet nemá zvolený model k dispozici.".into());
     }
     set_generic_password(SERVICE, id, secret.as_bytes())
-        .map_err(|_| "Uložení do Klíčenky se nezdařilo.")?;
+        .map_err(|_| "Uložení do zabezpečeného úložiště se nezdařilo.")?;
     availability::clear(id);
     Ok(())
 }
@@ -106,6 +109,7 @@ pub fn remove_legacy_keys() -> Result<()> {
     ] {
         match delete_generic_password("local.onzy.app.v04.openrouter", id) {
             Ok(()) => (),
+            #[cfg(unix)]
             Err(e) if e.code() == -25300 => (),
             Err(_) => return Err("Některé klíče se nepodařilo odstranit.".into()),
         }
@@ -116,8 +120,9 @@ pub fn disconnect(id: &str) -> Result<()> {
     lookup(id).ok_or("Neznámý model")?;
     match delete_generic_password(SERVICE, id) {
         Ok(()) => Ok(()),
+        #[cfg(unix)]
         Err(e) if e.code() == -25300 => Ok(()),
-        _ => Err("Klíč se nepodařilo odebrat z Klíčenky.".into()),
+        _ => Err("Klíč se nepodařilo odebrat z úložiště.".into()),
     }
 }
 fn request(secret: &str, chat: Option<(&str, &str, bool)>, stop: &AtomicBool) -> Result<String> {
@@ -131,7 +136,7 @@ fn request(secret: &str, chat: Option<(&str, &str, bool)>, stop: &AtomicBool) ->
     {
         return Err("Zadejte platný API klíč Groq.".into());
     }
-    let mut cmd = Command::new("/usr/bin/curl");
+    let mut cmd = crate::system::curl_command();
     // Authorization is supplied through a pipe, never in process arguments or files.
     cmd.args([
         "-q",

@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(unix)]
 use eframe::egui::emath::GuiRounding;
 use std::time::{Duration, Instant};
 #[derive(Default)]
@@ -33,6 +34,9 @@ pub(super) fn color(dark: bool, light: u32, night: u32) -> Color32 {
 pub(super) fn raised(ui: &Ui) -> Color32 {
     color(ui.visuals().dark_mode, 0xf0f0ec, 0x2f2f2b)
 }
+#[cfg(windows)]
+pub(super) use crate::win::symbol;
+#[cfg(unix)]
 pub(super) fn symbol(ui: &Ui, name: &str, center: Pos2, size: f32, c: Color32) {
     let pixels = (size * ui.ctx().pixels_per_point()).round().max(1.) as u32;
     let id = Id::new(("symbol", name, pixels));
@@ -908,7 +912,7 @@ impl App {
                 .iter()
                 .find(|r| thread(r) == self.thread)
                 .map(|r| s(&r["task"]))
-                .unwrap_or("OnZy 0.4");
+                .unwrap_or("OnZy 0.5");
             let center = ui.ctx().content_rect().center().x;
             let left = ui.cursor().left();
             let right = ui.max_rect().right() - 5. * (35. + ui.spacing().item_spacing.x);
@@ -941,18 +945,16 @@ impl App {
                     self.classic.section = 5;
                     self.prefs = true
                 }
-                if toolbar_icon(ui, "cup.and.saucer", "Nevypínat Mac", self.wake.is_some()) {
-                    if let Some(mut child) = self.wake.take() {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    } else {
-                        match std::process::Command::new("/usr/bin/caffeinate")
-                            .args(["-i", "-w", &std::process::id().to_string()])
-                            .spawn()
-                        {
-                            Ok(c) => self.wake = Some(c),
-                            Err(e) => self.info = e.to_string(),
-                        }
+                if toolbar_icon(
+                    ui,
+                    "cup.and.saucer",
+                    "Neuspávat počítač",
+                    self.wake.is_some(),
+                ) && self.wake.take().is_none()
+                {
+                    match platform::stay_awake() {
+                        Ok(c) => self.wake = Some(c),
+                        Err(e) => self.info = e.to_string(),
                     }
                 }
             });
@@ -1058,7 +1060,11 @@ impl App {
                 ui.label(caption);
                 if ui
                     .small_button(if online {
-                        "Povolit přepis přes Apple"
+                        if cfg!(windows) {
+                            "Povolit přepis přes Windows"
+                        } else {
+                            "Povolit přepis přes Apple"
+                        }
                     } else {
                         "Dokončit"
                     })
@@ -1103,7 +1109,7 @@ impl App {
         }
         if self.whole_mac {
             ui.horizontal(|ui| {
-                ui.colored_label(Color32::ORANGE, "Ruční Agent · celý Mac");
+                ui.colored_label(Color32::ORANGE, "Ruční Agent · celý počítač");
                 if ui
                     .add_enabled(self.rx.is_none(), Button::new("Vypnout"))
                     .clicked()
@@ -1251,7 +1257,7 @@ impl App {
         if !self.photos.is_empty() {
             ui.checkbox(
                 &mut self.classic.vision,
-                "Modelu předat jen rozpoznaný text, kódy a popis z Macu",
+                "Modelu předat jen rozpoznaný text, kódy a popis z počítače",
             );
             ui.horizontal_wrapped(|ui| {
                 self.classic.thumbs.retain(|p, _| self.photos.contains(p));
@@ -1436,7 +1442,7 @@ impl App {
                     if icon(
                         ui,
                         "mic",
-                        "Diktovat bez odeslání · bez místního přepisu zpracuje zvuk Apple",
+                        "Diktovat bez odeslání",
                         self.tools.voice.is_some(),
                     ) {
                         self.tools.dictate()
@@ -1445,7 +1451,7 @@ impl App {
             });
         });
     }
-    pub(super) fn layout(&mut self, ctx: &Context) {
+    pub(super) fn layout(&mut self, ctx: &Context, frame: &eframe::Frame) {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
             self.prefs = !self.prefs
         }
@@ -1490,6 +1496,7 @@ impl App {
             )
             .show(ctx, |ui| self.toolbar(ui));
         self.tools.browser.panel(
+            frame,
             ctx,
             self.pending.is_some()
                 || self.free_catalog.open

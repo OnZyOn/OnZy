@@ -89,18 +89,18 @@ function open(id){thread=id;last='';flash='';$('chat').replaceChildren();$('main
 function message(text){last='';thread=null;$('foot').hidden=true;$('back').hidden=true;$('logo').hidden=false;$('chat').hidden=true;$('list').hidden=false;$('model').hidden=true;$('title').textContent='OnZy';$('list').replaceChildren(el('p','hint',text))}
 async function poll(){clearTimeout(timer);const mine=++seq;
   try{const r=await call('/state'+(thread?'?thread='+thread:''));if(mine!==seq)return;
-    if(r.status===401){message('Telefon není spárovaný. V OnZy na Macu klepněte nahoře na telefon a naskenujte QR kód.');return}
-    if(r.status!==200)throw 0;if(flash.startsWith('Mac neodpovídá'))flash='';render(r.data)}
-  catch(e){if(mine!==seq)return;flash='Mac neodpovídá. Zkontrolujte, že OnZy běží, Mac nespí a telefon je na stejné Wi-Fi.';if(last)controls();else message(flash)}
+    if(r.status===401){message('Telefon není spárovaný. V OnZy na počítači klepněte nahoře na telefon a naskenujte QR kód.');return}
+    if(r.status!==200)throw 0;if(flash.startsWith('Počítač neodpovídá'))flash='';render(r.data)}
+  catch(e){if(mine!==seq)return;flash='Počítač neodpovídá. Zkontrolujte, že OnZy běží, počítač nespí a telefon je na stejné Wi-Fi.';if(last)controls();else message(flash)}
   if(!document.hidden)timer=setTimeout(poll,wait)}
 $('back').onclick=()=>open(null);
 $('text').oninput=()=>{const t=$('text');t.style.height='auto';t.style.height=t.scrollHeight+2+'px';flash='';controls()};
 $('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text||changing||busy||obstacle)return;busy=true;flash='';controls();
   try{const r=await call('/send',{text,thread});if(r.status===200){$('text').value='';$('text').style.height='auto';busy=false;open(r.data.thread);return}flash=r.data.error||'Odeslání se nepovedlo.'}
-  catch(e){flash='Mac neodpovídá. Než zadání pošlete znovu, podívejte se, jestli už neběží.'}busy=false;controls()};
+  catch(e){flash='Počítač neodpovídá. Než zadání pošlete znovu, podívejte se, jestli už neběží.'}busy=false;controls()};
 $('stop').onclick=async()=>{const r=await call('/stop',{run:active}).catch(()=>({status:0,data:{}}));if(r.status!==200)flash=r.data.error||'Zastavení se nepovedlo.';poll()};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
 (async()=>{const code=location.hash.slice(1);if(code){history.replaceState(null,'','/');
   try{const r=await call('/pair',{code});if(r.status!==200){const known=await call('/state');if(known.status!==200){message(r.data.error||'Spárování se nepovedlo.');return}}}
-  catch(e){message('Mac neodpovídá. Zkontrolujte, že je telefon na stejné Wi-Fi, a naskenujte kód znovu.');return}}poll()})();
+  catch(e){message('Počítač neodpovídá. Zkontrolujte, že je telefon na stejné Wi-Fi, a naskenujte kód znovu.');return}}poll()})();
 </script></body></html>

@@ -657,6 +657,9 @@ impl Job {
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("heic"))
             {
+                if cfg!(windows) {
+                    return Err("Pro Windows přiložte fotku ve formátu JPEG nebo PNG.".into());
+                }
                 converted = tempfile::Builder::new().suffix(".jpg").tempfile()?;
                 run(
                     std::process::Command::new("/usr/bin/sips")
@@ -688,7 +691,7 @@ impl Job {
         }
         if self.settings["localVision"] == true && !images.is_empty() {
             if !self.context.contains("<fotka_") {
-                return Err("Rozpoznání na Macu selhalo".into());
+                return Err("Rozpoznání na počítači selhalo".into());
             }
             images.clear();
         }

@@ -1,12 +1,18 @@
-//! Native macOS windows and on-device OCR, driven directly by Rust.
+//! Shared desktop tools with platform-specific implementations.
+#[cfg(windows)]
+pub use crate::win::{device, pasted_photo, recognize};
 use eframe::egui::*;
+#[cfg(unix)]
 use objc2::AnyThread;
 
+#[cfg(unix)]
 use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
+#[cfg(unix)]
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest};
 
 use std::sync::mpsc;
 
+#[cfg(unix)]
 pub fn recognize(path: &std::path::Path) -> onzy::Result<String> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str().ok_or("Neplatná cesta")?));
     let req = VNRecognizeTextRequest::new();
@@ -117,62 +123,128 @@ impl Tools {
         }
         self.connectors.poll(ctx, &mut self.preview, &mut self.open);
         let mut open = self.open;
-        Window::new("Web, hlas a konektory").fade_in(false).collapsible(false).default_pos(ctx.content_rect().center()-vec2(285.,225.)).open(&mut open).min_width(420.).default_width(580.).default_height(420.).vscroll(true).show(ctx,|ui|{
-            crate::gui::control_spacing(ui);
-            if self.connectors.confirming(){crate::gui::surface(ui,|ui|self.connectors.ui(ui,db));return;}
-            ui.horizontal(|ui|{
- ui.selectable_value(&mut self.connectors.show,false,"Mac a web");
- ui.selectable_value(&mut self.connectors.show,true,"Konektory Claude");
- });
-            if !self.preview.is_empty(){
-                ui.label("Náhled před vložením");
-                ui.add(TextEdit::multiline(&mut self.preview).desired_rows(5).desired_width(f32::INFINITY));
-                ui.horizontal(|ui|{
-                    if ui.button("Vložit do zadání").clicked(){
-                        if !input.is_empty(){input.push('\n');}
-                        input.push_str(&std::mem::take(&mut self.preview));
-                    }
-                    if ui.button("Zahodit").clicked(){self.preview.clear()}
+        Window::new("Web, hlas a konektory")
+            .fade_in(false)
+            .collapsible(false)
+            .default_pos(ctx.content_rect().center() - vec2(285., 225.))
+            .open(&mut open)
+            .min_width(420.)
+            .default_width(580.)
+            .default_height(420.)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                crate::gui::control_spacing(ui);
+                if self.connectors.confirming() {
+                    crate::gui::surface(ui, |ui| self.connectors.ui(ui, db));
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.connectors.show, false, "Počítač a web");
+                    ui.selectable_value(&mut self.connectors.show, true, "Konektory Claude");
                 });
-            }
-            if self.connectors.show{crate::gui::surface(ui,|ui|self.connectors.ui(ui,db));return;}
-            crate::gui::surface(ui,|ui|{ui.heading("Načíst z Macu");
-                ui.weak("Vybrané údaje se nejprve zobrazí v náhledu. Pošta načte předměty posledních 20 zpráv, kalendář názvy událostí na týden.");
-                ui.horizontal_wrapped(|ui|{
-                    for kind in ["Aplikace","Obrazovka","Kalendář","Připomínky","Poznámky","Pošta"]{
-                        if ui.add_enabled(self.text.is_none(),Button::new(kind)).clicked(){
-                            let(tx,rx)=mpsc::channel();self.text=Some(rx);let ctx=ctx.clone();
-                            std::thread::spawn(move||{
-                                let _=tx.send(device(kind).unwrap_or_else(|e|e.to_string()));ctx.request_repaint();
-                            });
+                if !self.preview.is_empty() {
+                    ui.label("Náhled před vložením");
+                    ui.add(
+                        TextEdit::multiline(&mut self.preview)
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Vložit do zadání").clicked() {
+                            if !input.is_empty() {
+                                input.push('\n');
+                            }
+                            input.push_str(&std::mem::take(&mut self.preview));
                         }
+                        if ui.button("Zahodit").clicked() {
+                            self.preview.clear()
+                        }
+                    });
+                }
+                if self.connectors.show {
+                    crate::gui::surface(ui, |ui| self.connectors.ui(ui, db));
+                    return;
+                }
+                crate::gui::surface(ui, |ui| {
+                    ui.heading("Načíst z počítače");
+                    ui.weak("Vybrané údaje se nejprve zobrazí v náhledu.");
+                    ui.horizontal_wrapped(|ui| {
+                        #[cfg(unix)]
+                        let sources = [
+                            "Aplikace",
+                            "Obrazovka",
+                            "Kalendář",
+                            "Připomínky",
+                            "Poznámky",
+                            "Pošta",
+                        ];
+                        #[cfg(windows)]
+                        let sources = ["Aplikace", "Obrázek ze schránky"];
+                        for kind in sources {
+                            if ui
+                                .add_enabled(self.text.is_none(), Button::new(kind))
+                                .clicked()
+                            {
+                                let (tx, rx) = mpsc::channel();
+                                self.text = Some(rx);
+                                let ctx = ctx.clone();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(device(kind).unwrap_or_else(|e| e.to_string()));
+                                    ctx.request_repaint();
+                                });
+                            }
+                        }
+                    });
+                });
+                crate::gui::surface(ui, |ui| {
+                    ui.heading("Hlas");
+                    ui.weak(if cfg!(windows) {
+                        "Používá rozpoznávání řeči Windows. Zvuk může zpracovat Microsoft."
+                    } else {
+                        "Pokud není dostupný místní přepis, zvuk zpracuje služba Apple."
+                    });
+                    if ui.button("Diktování").clicked() {
+                        self.dictate();
                     }
                 });
-            });
-            crate::gui::surface(ui,|ui|{ui.heading("Hlas");
-ui.weak("Pokud není dostupný místní přepis, zvuk zpracuje služba Apple.");
-if ui.button("Diktování").clicked(){self.dictate();}
- });ui.heading("Stack Overflow");
-            ui.horizontal(|ui|{
-                ui.add(TextEdit::singleline(&mut self.query).desired_width((ui.available_width()-145.).max(80.)).hint_text("Dotaz na Stack Overflow"));
-                if ui.button("Vyhledat odkazy").clicked() && !self.query.trim().is_empty(){
-                    let(tx,rx)=mpsc::channel();self.text=Some(rx);
-                    let ctx=ctx.clone();let query=self.query.clone();
-                    std::thread::spawn(move||{
-                        let value=onzy::web::search(&query,&std::sync::atomic::AtomicBool::new(false)).unwrap_or_else(|e|e.to_string());
-                        let _=tx.send(value);ctx.request_repaint();
+                ui.heading("Stack Overflow");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        TextEdit::singleline(&mut self.query)
+                            .desired_width((ui.available_width() - 145.).max(80.))
+                            .hint_text("Dotaz na Stack Overflow"),
+                    );
+                    if ui.button("Vyhledat odkazy").clicked() && !self.query.trim().is_empty() {
+                        let (tx, rx) = mpsc::channel();
+                        self.text = Some(rx);
+                        let ctx = ctx.clone();
+                        let query = self.query.clone();
+                        std::thread::spawn(move || {
+                            let value = onzy::web::search(
+                                &query,
+                                &std::sync::atomic::AtomicBool::new(false),
+                            )
+                            .unwrap_or_else(|e| e.to_string());
+                            let _ = tx.send(value);
+                            ctx.request_repaint();
+                        });
+                    }
+                });
+                if ui.button("Rozpoznat text na počítači").clicked()
+                    && let Some(file) = rfd::FileDialog::new()
+                        .add_filter("Obrázky", &["png", "jpg", "jpeg", "heic"])
+                        .pick_file()
+                {
+                    let (tx, rx) = mpsc::channel();
+                    self.text = Some(rx);
+                    let ctx = ctx.clone();
+                    std::thread::spawn(move || {
+                        let value = recognize(&file).unwrap_or_else(|e| e.to_string());
+                        let _ = tx.send(value);
+                        ctx.request_repaint();
                     });
                 }
             });
-            if ui.button("Rozpoznat text na Macu").clicked() && let Some(file)=rfd::FileDialog::new().add_filter("Obrázky",&["png","jpg","jpeg","heic"]).pick_file(){
-                let(tx,rx)=mpsc::channel();self.text=Some(rx);
-                let ctx=ctx.clone();
-                std::thread::spawn(move||{
-                    let value=recognize(&file).unwrap_or_default();
-                    let _=tx.send(value);ctx.request_repaint();
-                });
-            }
-        });
         if self.connectors.catalog {
             self.connectors.catalog = false;
             self.browser.open = true;
@@ -186,6 +258,7 @@ if ui.button("Diktování").clicked(){self.dictate();}
     }
 }
 
+#[cfg(unix)]
 fn device(kind: &str) -> onzy::Result<String> {
     use std::process::Command;
     if kind == "Obrazovka" {
@@ -234,6 +307,7 @@ end tell"#
         .collect())
 }
 
+#[cfg(unix)]
 pub fn symbol(name: &str, pixels: u32) -> Option<ColorImage> {
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
@@ -261,6 +335,7 @@ pub fn symbol(name: &str, pixels: u32) -> Option<ColorImage> {
     ))
 }
 
+#[cfg(unix)]
 pub fn pasted_photo() -> onzy::Result<Option<tempfile::NamedTempFile>> {
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSPasteboard};
     let Some(image) =
@@ -280,4 +355,52 @@ pub fn pasted_photo() -> onzy::Result<Option<tempfile::NamedTempFile>> {
     let file = tempfile::Builder::new().suffix(".png").tempfile()?;
     std::fs::write(file.path(), png.to_vec())?;
     Ok(Some(file))
+}
+pub struct Wake {
+    #[cfg(unix)]
+    child: std::process::Child,
+}
+pub fn stay_awake() -> std::io::Result<Wake> {
+    #[cfg(unix)]
+    let child = std::process::Command::new("/usr/bin/caffeinate")
+        .args(["-i", "-w", &std::process::id().to_string()])
+        .spawn()?;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Power::*;
+        if unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(Wake {
+        #[cfg(unix)]
+        child,
+    })
+}
+impl Drop for Wake {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::System::Power::*;
+            SetThreadExecutionState(ES_CONTINUOUS);
+        }
+    }
+}
+pub fn open(item: impl AsRef<std::ffi::OsStr>) -> bool {
+    #[cfg(unix)]
+    {
+        std::process::Command::new("/usr/bin/open")
+            .arg(item)
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(windows)]
+    {
+        crate::win::open(item.as_ref())
+    }
 }

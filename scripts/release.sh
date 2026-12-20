@@ -14,7 +14,7 @@ xcrun --find stapler >/dev/null
 scripts/test.sh
 work=$(mktemp -d "${TMPDIR:-/private/tmp}/onzy-release.XXXXXXXX")
 ONZY_DISTRIBUTION=1 ONZY_OUTPUT="$work" scripts/build-app.sh
-app="$work/OnZy 0.4.app"
+app="$work/OnZy 0.5.app"
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 sign=(codesign --force --options runtime --timestamp --sign "$ONZY_SIGN_ID")
 "${sign[@]}" "$app/Contents/MacOS/onzy_media.so"
@@ -26,7 +26,7 @@ xcrun stapler staple "$app"
 zip="OnZy-$version-macOS.zip"
 ditto -c -k --keepParent "$app" "$work/$zip"
 ditto -x -k "$work/$zip" "$work/check"
-checked="$work/check/OnZy 0.4.app"
+checked="$work/check/OnZy 0.5.app"
 codesign --verify --deep --strict "$checked"
 xcrun stapler validate "$checked"
 spctl --assess --type execute --verbose=2 "$checked"

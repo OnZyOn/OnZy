@@ -14,7 +14,8 @@ pub fn validate(root: &Path) -> Result<()> {
     let real = root.canonicalize()?;
     if !real.is_dir()
         || real.parent().is_none()
-        || std::env::var_os("HOME").is_some_and(|home| real == Path::new(&home))
+        || std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .is_some_and(|home| Path::new(&home).canonicalize().is_ok_and(|p| real == p))
         || real.components().any(|c| {
             matches!(
                 c.as_os_str().to_string_lossy().to_lowercase().as_str(),

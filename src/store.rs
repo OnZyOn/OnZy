@@ -79,13 +79,31 @@ fn import(old: &Path, new: &Path, rel: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn data_dir() -> Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        Ok(
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Chybí LOCALAPPDATA")?)
+                .join("OnZy"),
+        )
+    }
+    // Keep the 0.4 profile, installed weights and account directories in place.
+    #[cfg(unix)]
+    {
+        Ok(PathBuf::from(std::env::var("HOME")?).join("Library/Application Support/OnZy 0.4"))
+    }
+}
 impl Store {
     pub fn open() -> Result<Self> {
         if let Some(dir) = std::env::var_os("ONZY_DATA") {
             return Self::init(PathBuf::from(dir), None);
         }
-        let base = PathBuf::from(std::env::var("HOME")?).join("Library/Application Support");
-        Self::init(base.join("OnZy 0.4"), Some(&base.join("OnZy 0.3")))
+        let dir = data_dir()?;
+        #[cfg(unix)]
+        let old = Some(dir.with_file_name("OnZy 0.3"));
+        #[cfg(windows)]
+        let old: Option<PathBuf> = None;
+        Self::init(dir, old.as_deref())
     }
     pub fn init(root: PathBuf, old: Option<&Path>) -> Result<Self> {
         fs::create_dir_all(root.join("runs"))?;

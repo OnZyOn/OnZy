@@ -2,7 +2,6 @@
 use crate::{accounts, provider, store::Store, *};
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -63,10 +62,7 @@ struct Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        // SAFETY: this unreaped child leads its own process group.
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-        }
+        system::stop(&mut self.child);
         let _ = self.child.wait();
     }
 }
@@ -114,9 +110,9 @@ impl Session {
     }
     fn spawn(mut cmd: Command) -> Result<Self> {
         let dir = tempfile::tempdir()?;
+        system::prepare(&mut cmd);
         let mut child = cmd
             .current_dir(dir.path())
-            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -352,7 +348,7 @@ pub fn run(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     #[test]
