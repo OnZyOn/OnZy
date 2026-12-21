@@ -1,4 +1,4 @@
-//! Opt-in local network UI. Pairing is single-use, held in memory until disconnected.
+//! Paired phone UI. Only explicit ZeroTier persistence can survive an app restart.
 use eframe::egui::*;
 use onzy::lang::tr;
 use onzy::{
@@ -14,28 +14,25 @@ use std::{
     time::{Duration, Instant},
 };
 use tiny_http::{Header, Method, Request, Response, Server};
+mod network;
+mod server;
+use onzy::store::Store;
+pub use server::{Phone, Preferences, diagnose};
+
 pub enum Operation {
     State(String),
+    Prompts,
     Effort(String),
-    Send(String, String),
+    Options(V),
+    Bible(V),
+    Send(V),
     Stop(String),
 }
 pub struct Incoming {
     pub operation: Operation,
     pub reply: mpsc::Sender<(u16, V)>,
-}
-pub struct Phone {
-    rx: mpsc::Receiver<Incoming>,
-    stop: Arc<AtomicBool>,
-    connected: Arc<AtomicBool>,
-    url: String,
-    qr: qrcode::QrCode,
-    start: Instant,
-}
-impl Drop for Phone {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-    }
+    deadline: Instant,
+    generation: u64,
 }
 fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("valid HTTP header")
@@ -63,41 +60,27 @@ fn value<'a>(r: &'a Request, name: &'static str) -> &'a str {
 /// conversation content belongs in this unpaired GET response.
 fn phone_page() -> String {
     use onzy::lang::{LANGUAGES, current};
-    const KEYS: &[&str] = &[
-        "Běží",
-        "Effort pro další úlohu",
-        "Free · předplatné",
-        "Navažte další zprávou",
-        "Nový úkol",
-        "Odeslat",
-        "Odeslání se nepovedlo.",
-        "Počítač neodpovídá. Než zadání pošlete znovu, podívejte se, jestli už neběží.",
-        "Počítač neodpovídá. Zkontrolujte, že OnZy běží, počítač nespí a telefon je na stejné Wi-Fi.",
-        "Počítač neodpovídá. Zkontrolujte, že je telefon na stejné Wi-Fi, a naskenujte kód znovu.",
-        "Připravuji…",
-        "Spárování se nepovedlo.",
-        "Telefon není spárovaný. V OnZy na počítači klepněte nahoře na telefon a naskenujte QR kód.",
-        "Zadání",
-        "Zastavení se nepovedlo.",
-        "Zastavit",
-        "Zatím tu není žádný úkol. Napište první.",
-        "Změna režimu se nezdařila.",
-        "Změnu režimu se nepodařilo ověřit.",
-        "Změněné soubory: ",
-        "Zpět na úkoly",
-        "Úkol",
-        "Úkol byl zastaven.",
-    ];
+    const JS: &str = include_str!("../Resources/phone.js");
+    let keys = JS
+        .split("uiText('")
+        .skip(1)
+        .map(|s| s.split_once("')").unwrap().0)
+        .collect::<std::collections::BTreeSet<_>>();
     let mut translations = json!({});
     for &language in LANGUAGES {
-        for &key in KEYS {
+        for &key in &keys {
             translations[language.code()][key] = json!(language.translate(key));
         }
     }
     let script = translations.to_string().replace('<', r"\u003c");
     include_str!("../Resources/phone.html")
         .replacen("lang=\"en\"", &format!("lang=\"{}\"", current().code()), 1)
-        .replacen("/*ONZY_TRANSLATIONS*/{}", &script, 1)
+        .replacen("/*ONZY_CSS*/", include_str!("../Resources/phone.css"), 1)
+        .replacen(
+            "/*ONZY_JS*/",
+            &JS.replacen("/*ONZY_TRANSLATIONS*/{}", &script, 1),
+            1,
+        )
 }
 
 #[test]
@@ -122,203 +105,13 @@ fn phone_page_translates_every_ui_key_without_exposing_other_strings() {
         assert_eq!(keys.len(), actual.len());
         for key in keys {
             assert_eq!(actual[key], lang.translate(key));
-            if lang != onzy::lang::Language::Czech {
+            if lang != onzy::lang::Language::Czech && key != "Bible" {
                 assert_ne!(actual[key], key, "{lang:?} {key}");
             }
         }
     }
 }
 
-impl Phone {
-    pub fn start(ctx: &Context) -> onzy::Result<Self> {
-        #[cfg(windows)]
-        let addr = {
-            let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
-            // Select the default interface without sending a datagram.
-            socket.connect("192.0.2.1:9")?;
-            match socket.local_addr()?.ip() {
-                std::net::IpAddr::V4(ip) if ip.is_private() => Some(ip),
-                _ => None,
-            }
-        };
-        #[cfg(unix)]
-        let mut addr = None;
-        #[cfg(unix)]
-        for iface in ["en0", "en1"] {
-            let out = std::process::Command::new("/usr/sbin/ipconfig")
-                .args(["getifaddr", iface])
-                .output()?;
-            if let Ok(ip) = String::from_utf8_lossy(&out.stdout)
-                .trim()
-                .parse::<std::net::Ipv4Addr>()
-                && ip.is_private()
-            {
-                addr = Some(ip);
-                break;
-            }
-        }
-        let host = format!(
-            "{}:47304",
-            addr.ok_or(tr("Připojte počítač k soukromé Wi-Fi."))?
-        );
-        let server = Server::http(&host)?;
-        let code = id();
-        let key = id();
-        let start = Instant::now();
-        let url = format!("http://{host}/#{code}");
-        let qr =
-            qrcode::QrCode::new(url.as_bytes()).map_err(|_| tr("QR kód se nepodařilo vytvořit"))?;
-        let (tx, rx) = mpsc::channel();
-        let app = Self {
-            rx,
-            stop: Arc::default(),
-            connected: Arc::default(),
-            url,
-            qr,
-            start,
-        };
-        let stop = app.stop.clone();
-        let connected = app.connected.clone();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                let Ok(Some(mut r)) = server.recv_timeout(Duration::from_millis(250)) else {
-                    continue;
-                };
-                if value(&r, "Host") != host {
-                    respond(r, 403, V::Null, None);
-                    continue;
-                }
-                if r.method() == &Method::Get && r.url() == "/" {
-                    let _ = r.respond(
-                        Response::from_string(phone_page())
-                            .with_header(header("Content-Type", "text/html; charset=utf-8"))
-                            .with_header(header("Referrer-Policy", "no-referrer"))
-                            .with_header(header("X-Frame-Options", "DENY")),
-                    );
-                    continue;
-                }
-                if r.method() == &Method::Get && r.url() == "/logo.png" {
-                    let _ = r.respond(
-                        Response::from_data(include_bytes!("../Resources/OnZy-logo.png").to_vec())
-                            .with_header(header("Content-Type", "image/png")),
-                    );
-                    continue;
-                }
-                if value(&r, "X-OnZy") != "1"
-                    || (!value(&r, "Origin").is_empty()
-                        && value(&r, "Origin") != format!("http://{host}"))
-                {
-                    respond(r, 403, V::Null, None);
-                    continue;
-                }
-                let post = r.method() == &Method::Post;
-                let data = if post {
-                    if r.body_length().is_none_or(|n| n > 64000) {
-                        respond(r, 413, V::Null, None);
-                        continue;
-                    }
-                    serde_json::from_reader(r.as_reader()).unwrap_or(V::Null)
-                } else {
-                    V::Null
-                };
-                if post && r.url() == "/pair" {
-                    if !connected.load(Ordering::Relaxed)
-                        && start.elapsed().as_secs() < 300
-                        && data["code"] == code
-                    {
-                        connected.store(true, Ordering::Relaxed);
-                        ctx.request_repaint();
-                        respond(r, 200, json!({"ok":true}), Some(&key));
-                    } else {
-                        respond(
-                            r,
-                            403,
-                            json!({"error":tr("Obnovte párování na počítači.")}),
-                            None,
-                        )
-                    }
-                    continue;
-                }
-                if !connected.load(Ordering::Relaxed)
-                    || !value(&r, "Cookie")
-                        .split(';')
-                        .any(|p| p.trim().strip_prefix("onzy=") == Some(&key))
-                {
-                    respond(r, 401, V::Null, None);
-                    continue;
-                }
-                let op = match (r.method(), r.url().split('?').next().unwrap_or("")) {
-                    (&Method::Get, "/state") => Operation::State(
-                        r.url()
-                            .split_once("?thread=")
-                            .map_or("", |p| p.1)
-                            .to_owned(),
-                    ),
-                    (&Method::Post, "/effort") => Operation::Effort(s(&data["effort"]).to_owned()),
-                    (&Method::Post, "/send") => {
-                        Operation::Send(s(&data["thread"]).into(), s(&data["text"]).trim().into())
-                    }
-                    (&Method::Post, "/stop") => Operation::Stop(s(&data["run"]).into()),
-                    _ => {
-                        respond(r, 404, V::Null, None);
-                        continue;
-                    }
-                };
-                let (reply, answer) = mpsc::channel();
-                if tx
-                    .send(Incoming {
-                        operation: op,
-                        reply,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                ctx.request_repaint();
-                let (status, body) = answer
-                    .recv_timeout(Duration::from_secs(8))
-                    .unwrap_or((503, V::Null));
-                respond(r, status, body, None);
-            }
-        });
-        Ok(app)
-    }
-    pub fn next(&self) -> Option<Incoming> {
-        self.rx.try_recv().ok()
-    }
-    pub fn draw(&self, ui: &mut Ui) {
-        if self.connected.load(Ordering::Relaxed) {
-            ui.label(tr("Telefon je připojený."));
-            return;
-        }
-        if self.start.elapsed().as_secs() >= 300 {
-            ui.label(tr("Kód vypršel. Vypněte a zapněte spojení."));
-            return;
-        }
-        let width = self.qr.width();
-        let size = (width + 8) as f32 * 4.;
-        let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-        ui.painter().rect_filled(rect, 0., Color32::WHITE);
-        for y in 0..width {
-            for x in 0..width {
-                if self.qr[(x, y)] == qrcode::Color::Dark {
-                    ui.painter().rect_filled(
-                        Rect::from_min_size(
-                            rect.min + vec2((x + 4) as f32 * 4., (y + 4) as f32 * 4.),
-                            vec2(4., 4.),
-                        ),
-                        0.,
-                        Color32::BLACK,
-                    );
-                }
-            }
-        }
-        if ui.button(tr("Kopírovat párovací odkaz")).clicked() {
-            ui.ctx().copy_text(self.url.clone())
-        }
-    }
-}
 pub fn state(runs: &[V], selected: &str, active: Option<&V>, settings: &V, busy: bool) -> V {
     let mut seen = std::collections::HashSet::new();
     let mut threads = vec![];

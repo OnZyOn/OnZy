@@ -457,18 +457,8 @@ impl App {
                 });
             }
             5 => group(ui, tr("Párování telefonu"), |ui| {
-                ui.weak(tr("Pouze na důvěryhodné Wi-Fi. HTTP není šifrované. Spárovaný telefon může číst konverzace a spouštět textové úlohy."));
-                if let Some(phone) = &self.phone {
-                    phone.draw(ui);
-                    if ui.button(tr("Odpojit telefon a vypnout server")).clicked() {
-                        self.phone = None;
-                    }
-                } else if ui.button(tr("Spárovat telefon na 5 minut")).clicked() {
-                    match phone::Phone::start(ctx) {
-                        Ok(p) => self.phone = Some(p),
-                        Err(e) => self.info = e.to_string(),
-                    }
-                }
+                self.phone_preferences
+                    .show(ui, ctx, &self.db, &mut self.phone, &mut self.info);
             }),
             6 => group(ui, tr("Knihovna promptů"), |ui| {
                 ui.label(trf(

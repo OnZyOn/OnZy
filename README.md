@@ -4,6 +4,8 @@
 
 **Čeština** · Před připojením služeb si u nového profilu vyberete jazyk. Výchozí volbou je angličtina. Starší české profily si zachovají češtinu. Jazyk změníte v **Nastavení → Obecné → Jazyk aplikace**. Připojený telefon přepne jazyk spolu s počítačem.
 
+**Phone · Telefon** · Pair one browser in **Settings → Phone** on trusted Wi-Fi or a private ZeroTier network. Optional 30-day remote access reconnects when OnZy starts. Keep the computer awake and the desktop app running. [Návod pro telefon, vzdálený přístup a kontrolu spojení](docs/telefon.md)
+
 **OnZy 0.6.3 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.

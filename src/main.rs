@@ -39,9 +39,17 @@ fn start() -> Result<()> {
         .is_some_and(|p| p.ends_with("onzy-cli") || p.ends_with("onzy-cli.exe"));
     if args.peek().is_some_and(|x| x == "--help") {
         println!(
-            "onzy [--compact] [--status] [--catalog] [--local KATEGORIE] [--input SOUBOR] [--download ID] [--all-models] [--allow HOST] [--folder CESTA] [--skill agent|grilling|domainModeling|graphify|playwright|graphify+playwright] [--multi | --parallel] [--effort Free|Medium|High|Custom] [--photo SOUBOR] [zadání]"
+            "onzy [--compact] [--phone-check lan|zerotier] [--status] [--catalog] [--local KATEGORIE] [--input SOUBOR] [--download ID] [--all-models] [--allow HOST] [--folder CESTA] [--skill agent|grilling|domainModeling|graphify|playwright|graphify+playwright] [--multi | --parallel] [--effort Free|Medium|High|Custom] [--photo SOUBOR] [zadání]"
         );
         return Ok(());
+    }
+    if args.peek().is_some_and(|x| x == "--phone-check") {
+        args.next();
+        return match args.next().as_deref() {
+            Some("lan") => phone::diagnose(false),
+            Some("zerotier") => phone::diagnose(true),
+            _ => Err("Use --phone-check lan|zerotier".into()),
+        };
     }
     let db = Store::open()?;
     if !cli

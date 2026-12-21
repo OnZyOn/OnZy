@@ -8,6 +8,7 @@ mod counter;
 mod features;
 mod free;
 mod language;
+mod mobile;
 mod orbit;
 mod preferences;
 mod updates;
@@ -263,6 +264,9 @@ struct App {
     wake: Option<platform::Wake>,
     tools: platform::Tools,
     phone: Option<phone::Phone>,
+    phone_preferences: phone::Preferences,
+    phone_initialized: bool,
+    mobile: mobile::Mobile,
     remote: Option<V>,
     panels: panels::Panels,
     prefs: bool,
@@ -342,6 +346,9 @@ impl App {
             wake: None,
             tools,
             phone: None,
+            phone_preferences: Default::default(),
+            phone_initialized: false,
+            mobile: Default::default(),
             remote: None,
             panels,
             prefs: false,
@@ -787,79 +794,6 @@ impl App {
             let _ = tx.send(Event::Done(result.map_err(|e| e.to_string())));
             ctx.request_repaint();
         });
-    }
-    fn receive_phone(&mut self, ctx: &Context) {
-        let Some(msg) = self.phone.as_ref().and_then(phone::Phone::next) else {
-            return;
-        };
-        let busy = self.rx.is_some() || self.panels.busy();
-        let reply = match msg.operation {
-            phone::Operation::Effort(level) => {
-                let result = phone::set_effort(&self.db, &mut self.settings, &level);
-                if result.0 == 200 {
-                    self.classic.confirm_model = None;
-                }
-                result
-            }
-            phone::Operation::State(t) => (
-                200,
-                phone::state(&self.runs, &t, self.remote.as_ref(), &self.settings, busy),
-            ),
-            phone::Operation::Stop(run) if self.remote.as_ref().is_some_and(|r| r["id"] == run) => {
-                self.stop.store(true, Ordering::Relaxed);
-                (200, json!({"ok":true}))
-            }
-            phone::Operation::Send(t, text)
-                if !busy
-                    && !text.is_empty()
-                    && !list(&self.settings["archived"]).iter().any(|id| id == &t)
-                    && (t.is_empty() || self.runs.iter().any(|r| thread(r) == t && !web(r))) =>
-            {
-                if engine::pool(&self.runtime_settings(), "quick", false, false, &[]).is_empty()
-                    && !self.panels.models.iter().any(|m| {
-                        m["installed"] == true
-                            && m["engine"] == "Ollama"
-                            && engine::selected(&self.settings, "local", s(&m["source"]))
-                    })
-                {
-                    let _ = msg.reply.send((
-                        409,
-                        json!({"error":tr("Vyberte jiný režim nebo zapněte model v OnZy na počítači.")}),
-                    ));
-                    return;
-                }
-                let thread_id = if t.is_empty() { id() } else { t };
-                let mut job = Job {
-                    trace: self.classic.flow.start(),
-                    thread: thread_id.clone(),
-                    settings: self.runtime_settings(),
-                    task: text,
-                    ..Default::default()
-                };
-                let folder = group(&self.folders, &thread_id);
-                reliability::bind_bible(&mut job.settings, &self.folders, folder, false);
-                job.context = context(&self.runs, &json!([]), &thread_id, "", false);
-                self.remote =
-                    Some(json!({"id":id(),"thread":thread_id,"task":job.task,"state":"running"}));
-                let (tx, rx) = mpsc::channel();
-                self.rx = Some(rx);
-                self.stop = Arc::default();
-                let stop = self.stop.clone();
-                let db = self.db.clone();
-                let ctx = ctx.clone();
-                std::thread::spawn(move || {
-                    let result = job.execute(&db, &stop, |p| {
-                        let _ = tx.send(Event::Progress(p));
-                        ctx.request_repaint();
-                    });
-                    let _ = tx.send(Event::Done(result.map_err(|e| e.to_string())));
-                    ctx.request_repaint();
-                });
-                (200, json!({"thread":thread_id}))
-            }
-            _ => (409, json!({"error":tr("Úloha není dostupná.")})),
-        };
-        let _ = msg.reply.send(reply);
     }
     fn poll(&mut self) {
         while let Some(rx) = &self.rx {
@@ -1601,6 +1535,10 @@ impl eframe::App for App {
             self.choose_language(ctx);
             preview_snapshot(ctx);
             return;
+        }
+        if !self.phone_initialized {
+            self.phone_initialized = true;
+            self.phone = phone::Phone::resume(ctx, &self.db);
         }
         self.poll();
         self.updates.tick(ctx);
