@@ -309,7 +309,10 @@ impl Panel {
                     if url.starts_with("http://"){ui.label("HTTP není šifrované. Použijte jen důvěryhodnou místní síť nebo HTTPS.");}
                     ui.add(TextEdit::singleline(&mut self.ha_token).password(true).hint_text("Přístupový token HA").desired_width(f32::INFINITY));
                     ui.add(TextEdit::singleline(&mut self.ha_filter).hint_text("Filtr názvu nebo entity").desired_width(f32::INFINITY));
-                    if ui.add_enabled(!self.ha_token.is_empty(),Button::new("Načíst stavy do náhledu")).clicked(){
+                    if ui.add_enabled(!self.ha_token.is_empty(),Button::new("Otestovat připojení")).clicked(){
+                        let action=Action::TestHome(url.clone(),self.ha_token.clone());
+                        self.start(db,ui.ctx(),action);
+                    }else if ui.add_enabled(!self.ha_token.is_empty(),Button::new("Načíst stavy do náhledu")).clicked(){
                         let action=Action::Home(url.clone(),self.ha_token.clone(),self.ha_filter.clone());
                         self.start(db,ui.ctx(),action);
                     }
@@ -324,7 +327,7 @@ impl Panel {
                     ui.add_enabled_ui(!self.running(),|ui|{
                         ui.add(TextEdit::singleline(&mut self.repo).hint_text("vlastník/repozitář"));
                         ui.horizontal_wrapped(|ui|{
-                            for (label,kind) in [("Moje repozitáře",Github::Repositories),("Otevřené issues",Github::Issues),("Pull requesty",Github::PullRequests)]{
+                            for (label,kind) in [("Otestovat připojení",Github::Test),("Moje repozitáře",Github::Repositories),("Otevřené issues",Github::Issues),("Pull requesty",Github::PullRequests)]{
                                 if ui.button(label).clicked(){self.start(db,ui.ctx(),Action::Github(kind,self.repo.clone()));}
                             }
                         });
@@ -339,6 +342,7 @@ impl Panel {
             Component::Codex
         };
         if !component.installed() && !busy {
+            ui.label(&self.notice);
             if ui.button("Nastavit služby").clicked() {
                 self.setup = true;
             }
@@ -364,6 +368,10 @@ impl Panel {
                     && self.tab != 3
                     && self.selected.is_empty()
                     && self.updated.is_some_and(|t| t.elapsed().as_secs() >= 120))
+            {
+                self.reload(db, ui.ctx());
+            }
+            if self.tab == 0 && !self.running() && ui.button("Otestovat připojení MCP").clicked()
             {
                 self.reload(db, ui.ctx());
             }
@@ -528,6 +536,9 @@ impl Panel {
                             self.task = if claude { String::new() } else { "{}".into() };
                         }
                         ui.weak(state);
+                        if !connected {
+                            ui.weak(server.advice());
+                        }
                         if ui
                             .small_button("ID")
                             .on_hover_text("Vyplnit ID ve správě MCP")

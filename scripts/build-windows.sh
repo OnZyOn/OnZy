@@ -8,7 +8,7 @@ export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build/home"$'\x1f'"--
 mkdir -p dist
 stage=$(mktemp -d "$PWD/dist/win.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-base=OnZy-0.5.5-Windows-x64
+base=OnZy-0.6.0-Windows-x64
 bundle="$stage/$base"
 mkdir "$bundle"
 echo '1 ICON "Resources/OnZy.ico"' > "$stage/icon.rc"

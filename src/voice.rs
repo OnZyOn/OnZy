@@ -30,6 +30,11 @@ pub struct Voice {
     last: Instant,
     start: Instant,
     heard: bool,
+    consent: bool,
+    pub continuing: bool,
+    pending_stop: bool,
+    processing: Option<Retained<NSURL>>,
+    transcribing: Option<Instant>,
     pub online_consent: bool,
     pub level: f32,
     pub caption: String,
@@ -62,6 +67,11 @@ impl Voice {
             last: Instant::now(),
             start: Instant::now(),
             heard: false,
+            consent: false,
+            continuing: true,
+            pending_stop: false,
+            processing: None,
+            transcribing: None,
             online_consent: false,
             level: 0.,
             caption: "Připravuji diktování…".into(),
@@ -81,13 +91,38 @@ impl Voice {
             }
             self.recorder = Some(rec);
         }
+        self.heard = false;
         self.caption = "Poslouchám…".into();
         self.start = Instant::now();
         Ok(())
     }
     pub fn finish(&mut self) -> onzy::Result<()> {
-        let consent = self.online_consent;
-        if !consent && self.recorder.is_none() {
+        if self.pending_stop || (self.task.is_some() && self.recorder.is_none()) {
+            return Ok(());
+        }
+        if self.online_consent {
+            self.consent = true;
+        } else {
+            self.continuing = false;
+        }
+        if self.task.is_some() {
+            if let Some(rec) = &self.recorder {
+                // SAFETY: stop is idempotent on this retained recorder.
+                unsafe {
+                    let _: () = msg_send![&**rec, stop];
+                }
+                self.pending_stop = self.heard;
+                if !self.heard {
+                    self.recorder = None;
+                }
+                self.caption = "Dokončuji přepis…".into();
+            }
+            return Ok(());
+        }
+        self.segment()
+    }
+    fn segment(&mut self) -> onzy::Result<()> {
+        if !self.online_consent && self.recorder.is_none() {
             return Err("Diktování zrušeno".into());
         }
         self.online_consent = false;
@@ -103,7 +138,7 @@ impl Voice {
                 msg_send![msg_send![class!(SFSpeechRecognizer),alloc],initWithLocale:&*locale];
             let recognizer = recognizer.ok_or("Český přepis není k dispozici")?;
             let local: bool = msg_send![&*recognizer, supportsOnDeviceRecognition];
-            if !local && !consent {
+            if !local && !self.consent {
                 self.caption = "Místní čeština není dostupná.".into();
                 self.online_consent = true;
                 self.start = Instant::now();
@@ -136,13 +171,29 @@ impl Voice {
             let task: Retained<AnyObject> =
                 msg_send![&*recognizer,recognitionTaskWithRequest:&*req,resultHandler:&*block];
             self.task = Some(task);
+            self.processing = Some(self.url.clone());
             self.start = Instant::now();
+            self.transcribing = Some(self.start);
+            if self.continuing {
+                self.url = NSURL::fileURLWithPath(&NSString::from_str(
+                    self._tmp
+                        .path()
+                        .join(format!("{}.caf", onzy::id()))
+                        .to_str()
+                        .ok_or("Neplatná cesta")?,
+                ));
+                self.record()?;
+            }
         }
         Ok(())
     }
     pub fn poll(&mut self, ctx: &Context) -> onzy::Result<Option<String>> {
         ctx.request_repaint_after(Duration::from_millis(55));
-        if self.start.elapsed().as_secs() > 65 {
+        if self.start.elapsed().as_secs() > 65
+            || self
+                .transcribing
+                .is_some_and(|start| start.elapsed().as_secs() > 48)
+        {
             return Err("Diktování vypršelo".into());
         }
         while let Ok(event) = self.rx.try_recv() {
@@ -164,6 +215,19 @@ impl Voice {
                 Event::Speech(true) => self.record()?,
                 Event::Text(text) => {
                     self.task = None;
+                    self.transcribing = None;
+                    if let Some(url) = self.processing.take()
+                        && let Some(path) = url.path()
+                    {
+                        let _ = std::fs::remove_file(path.to_string());
+                    }
+                    if self.pending_stop {
+                        self.pending_stop = false;
+                        self.segment()?;
+                        self.continuing = true;
+                    } else if self.recorder.is_none() {
+                        self.continuing = false;
+                    }
                     if text.is_empty() {
                         return Err("Řeč se nepodařilo rozpoznat".into());
                     }
@@ -182,10 +246,14 @@ impl Voice {
                 self.heard = true;
                 self.last = Instant::now();
             }
-            if self.start.elapsed().as_secs() >= 54
-                || self.heard && self.last.elapsed() > Duration::from_millis(1600)
+            if self.task.is_none()
+                && (self.start.elapsed().as_secs() >= 32
+                    || (self.heard && self.last.elapsed() > Duration::from_millis(1600)))
             {
-                self.finish()?
+                if !self.heard {
+                    return Err("Diktování ukončeno po delším tichu.".into());
+                }
+                self.segment()?
             }
         }
         Ok(None)

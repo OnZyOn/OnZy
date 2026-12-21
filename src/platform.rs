@@ -10,6 +10,7 @@ use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
 #[cfg(unix)]
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest};
 
+use onzy::{V, json, reliability, s, store::Store};
 use std::sync::mpsc;
 
 #[cfg(unix)]
@@ -74,9 +75,28 @@ pub struct Tools {
     pub browser: crate::browser::Browser,
     pub voice: Option<crate::voice::Voice>,
     pub note: String,
+    pub draft: V,
+    pub dictionary: String,
+    pub editing_draft: bool,
     pub text: Option<mpsc::Receiver<String>>,
 }
 impl Tools {
+    pub fn dictionary_ui(&mut self, ui: &mut Ui, db: &Store) {
+        ui.collapsing("Slovník diktování", |ui| {
+            ui.weak("Jedna náhrada na řádek, například onzy = OnZy");
+            ui.add(
+                TextEdit::multiline(&mut self.dictionary)
+                    .desired_rows(4)
+                    .char_limit(4096),
+            );
+            if ui.button("Uložit slovník").clicked() {
+                self.note = match db.save("dictionary.json", &json!({"rules":self.dictionary})) {
+                    Ok(()) => "Slovník uložen.".into(),
+                    Err(e) => e.to_string(),
+                };
+            }
+        });
+    }
     pub fn dictate(&mut self) {
         if self.voice.as_ref().is_some_and(|v| v.online_consent) {
             return;
@@ -97,20 +117,51 @@ impl Tools {
             }
         }
     }
-    pub fn show(&mut self, ctx: &Context, input: &mut String, db: &onzy::store::Store) {
+    pub fn sent_dictation(&mut self, db: &Store) {
+        if self.editing_draft {
+            if let Err(e) = reliability::save_transcript(db, "", "", "") {
+                self.note = e.to_string();
+                return;
+            }
+            self.draft = json!({});
+            self.editing_draft = false;
+        }
+    }
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        input: &mut String,
+        db: &Store,
+        thread: &str,
+        folder: &str,
+    ) {
         if let Some(v) = &mut self.voice {
             match v.poll(ctx) {
                 Ok(Some(t)) => {
-                    if !input.is_empty() {
-                        input.push(' ')
+                    reliability::append_transcript(input, &t, &self.dictionary);
+                    self.editing_draft = true;
+                    if !v.continuing {
+                        self.voice = None
                     }
-                    input.push_str(&t);
-                    self.voice = None
                 }
                 Ok(None) => {}
                 Err(e) => {
                     self.note = e.to_string();
                     self.voice = None;
+                }
+            }
+        }
+        if self.editing_draft && s(&self.draft["input"]) != input.as_str() {
+            match reliability::save_transcript(db, input, thread, folder) {
+                Ok(()) => {
+                    self.draft = json!({"input":input,"thread":thread,"folder":folder});
+                    if input.is_empty() {
+                        self.editing_draft = false;
+                    }
+                }
+                Err(e) => {
+                    self.note = e.to_string();
+                    self.editing_draft = false;
                 }
             }
         }
@@ -203,6 +254,7 @@ impl Tools {
                     } else {
                         "Pokud není dostupný místní přepis, zvuk zpracuje služba Apple."
                     });
+                    self.dictionary_ui(ui, db);
                     if ui.button("Diktování").clicked() {
                         self.dictate();
                     }

@@ -3,6 +3,7 @@ use std::sync::mpsc;
 use windows::Media::SpeechRecognition::*;
 pub struct Voice {
     pub caption: String,
+    pub continuing: bool,
     pub online_consent: bool,
     result: Option<mpsc::Receiver<Result<String>>>,
     command: Option<mpsc::Sender<bool>>,
@@ -12,12 +13,14 @@ impl Voice {
         Ok(Self {
             caption: "Přepis může odeslat zvuk společnosti Microsoft.".into(),
             online_consent: true,
+            continuing: true,
             result: None,
             command: None,
         })
     }
     pub fn finish(&mut self) -> Result<()> {
         if let Some(tx) = &self.command {
+            self.continuing = false;
             let _ = tx.send(true);
             return Ok(());
         }
@@ -28,7 +31,14 @@ impl Voice {
         self.command = Some(control);
         self.result = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(listen(commands));
+            loop {
+                let mut finished = false;
+                let result = listen(&commands, &mut finished);
+                let last = finished || result.as_ref().map_or(true, |t| t.is_empty());
+                if tx.send(result).is_err() || last {
+                    break;
+                }
+            }
         });
         Ok(())
     }
@@ -51,7 +61,7 @@ impl Drop for Voice {
         }
     }
 }
-fn listen(commands: mpsc::Receiver<bool>) -> Result<String> {
+fn listen(commands: &mpsc::Receiver<bool>, finished: &mut bool) -> Result<String> {
     let _apt = crate::win::Apartment::start()?;
     let speech = SpeechRecognizer::new()?;
     if speech.CompileConstraintsAsync()?.get()?.Status()? != SpeechRecognitionResultStatus::Success
@@ -65,6 +75,7 @@ fn listen(commands: mpsc::Receiver<bool>) -> Result<String> {
     while op.Status()?.0 == 0 {
         match commands.recv_timeout(std::time::Duration::from_millis(100)) {
             Ok(true) => {
+                *finished = true;
                 speech.StopRecognitionAsync()?.get()?;
                 break;
             }

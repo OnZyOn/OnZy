@@ -100,3 +100,7 @@ pub mod system;
 mod win_keys;
 
 pub mod transfer;
+
+mod diagnostics;
+pub mod documents;
+pub mod reliability;

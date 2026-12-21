@@ -542,7 +542,7 @@ impl App {
             ui.spacing_mut().interact_size.y=height;
             let test=Button::new(RichText::new("Test").strong()).min_size(vec2(test_width,height));
             start=ui.add_enabled(self.rx.is_none() && !self.panels.busy(),test)
-                .on_hover_text("Otestuje všechny modely povolených služeb bez ohledu na Effort. Čerpá i placené kvóty. U médií ověří instalaci.")
+                .on_hover_text("Ověří i sedm funkcí na vlastních zkušebních datech. Otestuje všechny modely povolených služeb bez ohledu na Effort. Čerpá i placené kvóty. U médií ověří instalaci.")
                 .clicked();
             ComboBox::from_id_salt("model_filter")
                 .width(service_width)
@@ -562,6 +562,11 @@ impl App {
                 });
         });
         ui.add_space(5.);
+        if !self.features.last_report.is_empty()
+            && ui.small_button("Výsledky posledního testu").clicked()
+        {
+            self.features.report = Some(self.features.last_report.clone());
+        }
         if start {
             self.start_check(ui.ctx());
         }
@@ -1054,6 +1059,25 @@ impl App {
         self.classic.template = true;
     }
     fn composer(&mut self, ui: &mut Ui) {
+        if !self.tools.editing_draft
+            && !s(&self.tools.draft["input"]).is_empty()
+            && self.tools.draft["thread"] == self.thread
+            && self.tools.draft["folder"] == self.folder
+        {
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(self.input.is_empty(), Button::new("Obnovit diktát"))
+                    .clicked()
+                {
+                    self.input = s(&self.tools.draft["input"]).to_owned();
+                    self.tools.editing_draft = true;
+                }
+                if ui.small_button("Zahodit diktát").clicked() {
+                    self.tools.editing_draft = true;
+                    self.tools.sent_dictation(&self.db);
+                }
+            });
+        }
         if let Some(v) = &self.tools.voice {
             let caption = v.caption.clone();
             let online = v.online_consent;
@@ -1100,10 +1124,18 @@ impl App {
                 .find(|f| f["id"] == self.folder)
                 .cloned()
         {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Složka · {}", s(&f["name"])));
+                if ui.small_button("Paměť projektu").clicked() {
+                    self.features.editing = Some((self.folder.clone(), s(&f["rules"]).to_owned()))
+                }
+                if !s(&f["rules"]).is_empty() {
+                    ui.checkbox(&mut self.features.skip_rules, "Vynechat jednou")
+                        .on_hover_text(s(&f["rules"]));
+                }
                 if ui.small_button("×").clicked() {
                     self.folder.clear();
+                    self.features.skip_rules = false;
                     self.assign();
                 }
             });
@@ -1255,6 +1287,12 @@ impl App {
                 ui.small("Free · Pouze bezplatné modely a Local.");
             }
         }
+        if !self.features.docs.is_empty() {
+            ui.horizontal_wrapped(|ui|{
+                self.features.docs.retain(|p| !ui.small_button(format!("{} ×",p.file_name().unwrap_or_default().to_string_lossy())).on_hover_text("Odebrat dokument").clicked());
+                ui.checkbox(&mut self.features.all_pages,"Celý dokument").on_hover_text("Jinak použiji až osm nejrelevantnějších částí. Celá kontrola může vyžadovat více dotazů.");
+            });
+        }
         if !self.photos.is_empty() {
             ui.checkbox(
                 &mut self.classic.vision,
@@ -1340,6 +1378,10 @@ impl App {
                 }
             });
         ui.allocate_ui_with_layout(vec2(ui.available_width(),32.),Layout::left_to_right(Align::Center),|ui| {
+            if ui.small_button("+ Dokument").on_hover_text("PDF, DOCX, PPTX, TXT, CSV, MD").clicked()
+                && let Some(files)=rfd::FileDialog::new().add_filter("Dokumenty",&["pdf","docx","pptx","txt","csv","md"]).pick_files(){
+                    self.features.docs.extend(files);self.features.docs.truncate(6);
+                }
             if icon(ui, "photo", "Fotografie pro ChatGPT", false)
                 && let Some(files) = rfd::FileDialog::new()
                     .add_filter("Fotky", &["jpg", "jpeg", "png", "heic"])
@@ -1629,4 +1671,112 @@ fn effort_and_limit_text_stays_aligned_at_desktop_scales() {
             }
         }
     }
+}
+
+#[cfg(test)]
+fn exercise_button(live: bool) -> onzy::Result<()> {
+    let ctx = Context::default();
+    let tmp = tempfile::tempdir()?;
+    let db = if live {
+        Store::open()?
+    } else {
+        Store::init(tmp.path().into(), None)?
+    };
+    let mut app = App::new(db)?;
+    ctx.set_fonts(czech_fonts());
+    app.panels.setup = false;
+    app.settings["effort"] = json!("Custom");
+    let history = app.runs.len();
+    let start = Instant::now();
+    if live {
+        assert!(std::env::var_os("ONZY_OFFLINE").is_none());
+        app.panels.refresh(&ctx, &app.db);
+        while app.panels.busy() {
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                app.panels.show(ctx, &app.db, &app.settings, false);
+            });
+            if start.elapsed().as_secs() > 120 {
+                return Err("Načtení profilů vypršelo".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    } else {
+        app.settings["off"] = json!(["claude", "chatgpt", "local", "gemini", "groq", "copilot"]);
+    }
+    let frame = |app: &mut App, events: Vec<eframe::egui::Event>| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(318., 770.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.usage(ui));
+            },
+        )
+    };
+    let out = frame(&mut app, vec![]);
+    let pos = out
+        .shapes
+        .iter()
+        .find_map(|s| {
+            if let Shape::Text(t) = &s.shape
+                && t.galley.text() == "Test"
+            {
+                Some(t.pos + t.galley.size() / 2.)
+            } else {
+                None
+            }
+        })
+        .ok_or("Tlačítko Test nenalezeno")?;
+    for pressed in [true, false] {
+        frame(
+            &mut app,
+            vec![
+                eframe::egui::Event::PointerMoved(pos),
+                eframe::egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert!(app.rx.is_some(), "Tlačítko Test nereagovalo");
+    let mut last = String::new();
+    while app.rx.is_some() {
+        app.poll();
+        if live && last != app.info {
+            last = app.info.clone();
+            eprintln!("{last}");
+        }
+        if start.elapsed().as_secs() > 1200 {
+            app.stop.store(true, Ordering::Relaxed);
+            return Err("Kontrola vypršela".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let report = app
+        .features
+        .report
+        .as_deref()
+        .ok_or("Chybí výsledek tlačítka Test")?;
+    if live {
+        eprintln!("{report}")
+    }
+    assert!(report.contains("Funkce 7/7"), "{report}");
+    assert_eq!(app.runs.len(), history);
+    assert_eq!(app.db.runs()?.len(), history);
+    let _ = ctx.run(RawInput::default(), |ctx| app.feature_windows(ctx));
+    Ok(())
+}
+#[test]
+fn test_button_checks_features_without_profiles() -> onzy::Result<()> {
+    exercise_button(false)
+}
+#[test]
+#[ignore = "Uses signed-in accounts and live model quotas"]
+fn live_test_button() -> onzy::Result<()> {
+    exercise_button(true)
 }

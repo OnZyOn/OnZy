@@ -2,6 +2,7 @@ use super::*;
 mod checks;
 pub(crate) mod classic;
 mod counter;
+mod features;
 mod free;
 mod orbit;
 mod preferences;
@@ -223,10 +224,11 @@ enum Event {
     Progress(String),
     Checked(String, bool, String),
     Login(String),
-    Deferred(String, Vec<PathBuf>),
+    Deferred(String, Vec<PathBuf>, Vec<PathBuf>, bool),
     Done(std::result::Result<V, String>),
 }
 struct App {
+    features: features::Features,
     pasted: Vec<tempfile::NamedTempFile>,
     whole_mac: bool,
     approvals: Option<mpsc::Receiver<interactive::Approval>>,
@@ -287,8 +289,15 @@ impl App {
         } else {
             db.load("setup.json", json!(false))? != true
         };
+        let mut tools = platform::Tools::default();
+        tools.draft = db
+            .load(reliability::DICTATION, json!({}))
+            .unwrap_or_default();
+        tools.dictionary =
+            s(&db.load("dictionary.json", json!({})).unwrap_or_default()["rules"]).to_owned();
         Ok(Self {
             updates: Default::default(),
+            features: Default::default(),
             free_catalog: Default::default(),
             pasted: vec![],
             whole_mac: false,
@@ -317,7 +326,7 @@ impl App {
             photos: vec![],
             delay: 0,
             wake: None,
-            tools: Default::default(),
+            tools,
             phone: None,
             remote: None,
             panels,
@@ -370,15 +379,27 @@ impl App {
     fn select(&mut self, t: String) {
         self.classic.parallel = false;
         self.folder = group(&self.folders, &t).to_string();
+        if self.folder.is_empty()
+            && let Some(r) = self
+                .runs
+                .iter()
+                .find(|r| thread(r) == t && reliability::can_resume(r))
+        {
+            self.folder = s(&r["originFolder"]).to_owned();
+        }
         self.thread = t;
         self.project = None;
         self.more.clear();
         self.classic.history.clear();
         self.tools.voice = None;
+        self.tools.editing_draft = false;
 
         self.classic.auto_apply = false;
         self.classic.focus = true;
         self.photos.clear();
+        self.features.docs.clear();
+        self.features.all_pages = false;
+        self.features.skip_rules = false;
         self.pasted.clear();
         self.skill.clear();
         self.input.clear();
@@ -463,7 +484,15 @@ impl App {
             self.info = "Pro odeslání fotek nejprve vypněte agenta.".into();
             return;
         }
-        let parallel = self.classic.parallel && self.can_parallel();
+        let has_docs = !self.features.docs.is_empty();
+        if has_docs && (!self.skill.is_empty() || self.project.is_some() || !self.photos.is_empty())
+        {
+            self.info =
+                "Dokumenty přiložte k textovému dotazu bez fotek, nástrojů a propojeného adresáře."
+                    .into();
+            return;
+        }
+        let parallel = !has_docs && self.classic.parallel && self.can_parallel();
         if engine::uses_graph(&self.skill) && self.project.is_none() {
             self.info = "Pro Graphify vyberte složku projektu.".into();
             return;
@@ -510,8 +539,8 @@ impl App {
             self.panels.setup = true;
             return;
         }
-        let automatic = (self.project.is_some()
-            || onzy::routing::Profile::classify(input).project_action)
+        let automatic = !has_docs
+            && (self.project.is_some() || onzy::routing::Profile::classify(input).project_action)
             && !parallel
             && self.skill.is_empty()
             && paid_only
@@ -544,6 +573,11 @@ impl App {
             task: std::mem::take(&mut self.input),
             settings: {
                 let mut cfg = self.runtime_settings();
+                cfg["_folderId"] = json!(self.folder);
+                cfg["_rules"] = json!(self.project_rules());
+                cfg["_skippedRules"] = json!(self.features.skip_rules);
+                cfg["_documents"] = json!(std::mem::take(&mut self.features.docs));
+                cfg["_allPages"] = json!(std::mem::take(&mut self.features.all_pages));
                 cfg["parallel"] = json!(parallel);
                 cfg["allowedSite"] = json!(self.site);
                 cfg["localVision"] = json!(self.classic.vision);
@@ -580,6 +614,8 @@ impl App {
             },
         };
         self.classic.parallel = false;
+        self.features.skip_rules = false;
+        self.tools.sent_dictation(&self.db);
         self.info = job.task.clone();
         #[cfg(windows)]
         if self.settings["whip"] != false {
@@ -620,7 +656,15 @@ impl App {
                 while !accounts::ready_for_delay(&job.settings, delay == 14, &stop) {
                     for _ in 0..240 {
                         if stop.load(Ordering::Relaxed) {
-                            let _ = tx.send(Event::Deferred(job.task, job.photos));
+                            let _ = tx.send(Event::Deferred(
+                                job.task,
+                                job.photos,
+                                list(&job.settings["_documents"])
+                                    .iter()
+                                    .map(|p| PathBuf::from(s(p)))
+                                    .collect(),
+                                job.settings["_allPages"] == true,
+                            ));
                             ctx.request_repaint();
                             return;
                         }
@@ -649,7 +693,15 @@ impl App {
                     }
 
                     if stop.load(Ordering::Relaxed) {
-                        let _ = tx.send(Event::Deferred(job.task, job.photos));
+                        let _ = tx.send(Event::Deferred(
+                            job.task,
+                            job.photos,
+                            list(&job.settings["_documents"])
+                                .iter()
+                                .map(|p| PathBuf::from(s(p)))
+                                .collect(),
+                            job.settings["_allPages"] == true,
+                        ));
                         ctx.request_repaint();
                         return;
                     }
@@ -658,6 +710,7 @@ impl App {
             }
             if !job.whole_mac
                 && !parallel
+                && !candidates.iter().all(|m| m["provider"] == "local")
                 && job.settings["autoStack"] == true
                 && matches!(job.skill.as_str(), "" | "agent")
                 && std::env::var_os("ONZY_OFFLINE").is_none()
@@ -743,6 +796,9 @@ impl App {
                     task: text,
                     ..Default::default()
                 };
+                let folder = group(&self.folders, &thread_id);
+                job.settings["_rules"] = json!(reliability::rules(&self.folders, folder));
+                job.settings["_folderId"] = json!(folder);
                 job.context = context(&self.runs, &json!([]), &thread_id, "", false);
                 self.remote =
                     Some(json!({"id":id(),"thread":thread_id,"task":job.task,"state":"running"}));
@@ -769,7 +825,12 @@ impl App {
     fn poll(&mut self) {
         while let Some(rx) = &self.rx {
             match rx.try_recv() {
-                Ok(Event::Deferred(task, photos)) => {
+                Ok(Event::Deferred(task, photos, mut docs, all)) => {
+                    if !docs.is_empty() {
+                        docs.append(&mut self.features.docs);
+                        self.features.docs = docs;
+                        self.features.all_pages = all;
+                    }
                     if self.input.is_empty() {
                         self.input = task
                     } else {
@@ -805,6 +866,8 @@ impl App {
                     self.info.clear();
                     match result {
                         Ok(r) if r["modelCheck"] == true => {
+                            self.features.last_report = s(&r["result"]).to_owned();
+                            self.features.report = Some(self.features.last_report.clone());
                             self.info = s(&r["result"]).lines().next().unwrap_or_default().into();
                         }
                         Ok(r) => {
@@ -815,7 +878,19 @@ impl App {
                                 self.thread = thread(&r).to_string();
                                 self.classic.auto_apply = false;
                             }
-                            self.runs.push(r);
+                            if !remote {
+                                let group_id = group(&self.folders, &self.thread);
+                                self.folder = if group_id.is_empty() {
+                                    s(&r["originFolder"]).to_owned()
+                                } else {
+                                    group_id.to_owned()
+                                };
+                            }
+                            if let Some(old) = self.runs.iter_mut().find(|v| v["id"] == r["id"]) {
+                                *old = r
+                            } else {
+                                self.runs.push(r);
+                            }
                             if !remote && group(&self.folders, &self.thread) != self.folder {
                                 self.assign();
                             }
@@ -914,6 +989,11 @@ impl App {
                                     toggle = Some(folder.to_owned())
                                 }
                                 h.context_menu(|ui| {
+                                    if ui.button("Paměť projektu").clicked() {
+                                        self.features.editing =
+                                            Some((folder.to_owned(), s(&f["rules"]).to_owned()));
+                                        ui.close()
+                                    }
                                     if ui.button("Přejmenovat složku").clicked() {
                                         self.classic.naming = Some(folder.to_owned());
                                         self.new_folder = s(&f["name"]).to_owned();
@@ -1096,7 +1176,9 @@ impl App {
         }
         if let Some((t, f)) = selected {
             self.select(t);
-            self.folder = f
+            if !f.is_empty() || self.thread.is_empty() {
+                self.folder = f
+            }
         }
         ui.separator();
         control_spacing(ui);
@@ -1117,6 +1199,7 @@ impl App {
         let mut batch = None;
 
         let mut finish = None;
+        let mut resume = None;
         ScrollArea::vertical()
             .id_salt(("chat", &self.thread))
             .stick_to_bottom(true)
@@ -1189,6 +1272,11 @@ impl App {
                             }
                         }
                     }
+                    if let Some(b)=r["budget"].as_str(){ui.weak(b);}
+                    if !list(&r["sources"]).is_empty(){
+                        ui.push_id(i,|ui|ui.collapsing("Zdroje v přílohách",|ui|{for source in list(&r["sources"]){ui.label(s(source));}}));
+                    }
+                    if let Some(note)=r["verification"].as_str(){ui.weak(note);}
                     for step in list(&r["steps"]) {
                         ui.push_id(s(&step["id"]), |ui| {
                             ui.collapsing(
@@ -1331,6 +1419,19 @@ impl App {
                     } else if r["state"] == "cancelled" {
                         ui.weak("Přerušeno");
                     }
+                    if reliability::can_resume(r){
+                        let count=r["recovery"]["finished"].as_object().map_or(0,|m|m.len());
+                        ui.weak(format!("Uložené kroky · {count}"));
+                        let button=if r["recovery"]["ready"]==true{"Zopakovat jen závěrečnou kontrolu"}else{"Pokračovat od posledního hotového kroku"};
+                        if ui.add_enabled(self.rx.is_none(),Button::new(button)).on_hover_text("Použijí se jen původně i nyní zapnuté modely. Při změně dokumentu se obnoví dotčené podklady.").clicked(){resume=Some((i,0))}
+                        let now=chrono::Utc::now().timestamp();
+                        if let Some(t)=reliability::next_reset(r,&self.runtime_settings(),now)
+                            && ui.add_enabled(self.rx.is_none(),Button::new(format!("Pokračovat po obnově · {}",accounts::countdown(t,now)))).clicked(){
+                            resume=Some((i,t))
+                        }
+                    }else if r["state"]!="done" && (web(r)||r["skill"]=="agent"){
+                        ui.weak("Před opakováním ověřte, zda se změny již provedly. OnZy je automaticky nezopakuje.");
+                    }
                     if ui.small_button("Exportovat výsledek").clicked()
                         && let Some(file) =
                             rfd::FileDialog::new().set_file_name("OnZy.md").save_file()
@@ -1344,6 +1445,9 @@ impl App {
                     ui.separator();
                 }
             });
+        if let Some((i, until)) = resume {
+            self.resume_run(ui.ctx(), i, until)
+        }
         if let Some(text) = finish {
             self.skill.clear();
             self.input = format!("Proveď toto potvrzené zadání.\n{text}");
@@ -1391,6 +1495,7 @@ impl eframe::App for App {
         self.poll();
         self.updates.tick(ctx);
         self.classic.checks.show(ctx);
+        self.feature_windows(ctx);
         let revision = usage_revision();
         if self.usage_revision != revision {
             self.usage_revision = revision;
@@ -1457,7 +1562,8 @@ impl eframe::App for App {
             }
         }
         self.receive_phone(ctx);
-        self.tools.show(ctx, &mut self.input, &self.db);
+        self.tools
+            .show(ctx, &mut self.input, &self.db, &self.thread, &self.folder);
         if std::mem::take(&mut self.tools.connectors.setup) {
             self.panels.setup = true;
         }
@@ -1623,6 +1729,8 @@ impl eframe::App for App {
             }) {
                 if path.is_dir() {
                     self.attach(path)
+                } else if documents::supported(&path) && self.features.docs.len() < 6 {
+                    self.features.docs.push(path);
                 } else if path.extension().is_some_and(|ext| {
                     matches!(
                         ext.to_string_lossy().to_lowercase().as_str(),

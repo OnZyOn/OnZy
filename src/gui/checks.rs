@@ -110,6 +110,8 @@ impl App {
         self.tools.browser.open = false;
         self.classic.prompts_tab = false;
         self.classic.model_filter = None;
+        self.features.report = None;
+        self.features.last_report.clear();
         self.classic.checks = Checks {
             running: true,
             ..Default::default()

@@ -75,6 +75,7 @@ pub struct Extension {
 }
 pub enum Action {
     Home(String, String, String),
+    TestHome(String, String),
     Github(Github, String),
     Discover,
     Ask(String, String),
@@ -407,6 +408,17 @@ pub fn execute(
         })
     };
     match action {
+        Action::TestHome(url, token) => {
+            confirm(
+                tx,
+                stop,
+                format!(
+                    "Ověřit čtení stavů na {url}? Token obdrží pouze tento server. HTTP není šifrované."
+                ),
+            )?;
+            home::read(&url, &token, "", stop)?;
+            Ok(Update::Answer("Home Assistant · připojení, přihlášení a čtení stavů ověřeno. Žádné zařízení se nezměnilo.".into()))
+        }
         Action::Home(url, token, filter) => {
             confirm(
                 tx,
@@ -589,6 +601,7 @@ pub fn execute(
 
 #[derive(Clone, Copy)]
 pub enum Github {
+    Test,
     Repositories,
     Issues,
     PullRequests,
@@ -596,6 +609,8 @@ pub enum Github {
 impl Github {
     fn args(self, repo: &str) -> Result<Vec<&str>> {
         let command = match self {
+            Self::Test if repo.is_empty() => return Ok(vec!["api", "user", "--jq", ".login"]),
+            Self::Test => "repo",
             Self::Repositories => {
                 return Ok(vec![
                     "repo",
@@ -614,6 +629,15 @@ impl Github {
             .is_some_and(|(owner, repo)| identifier(owner, false) && identifier(repo, false))
         {
             return Err("Zadejte repozitář ve tvaru vlastník/název.".into());
+        }
+        if matches!(self, Self::Test) {
+            return Ok(vec![
+                "repo",
+                "view",
+                repo,
+                "--json",
+                "nameWithOwner,viewerPermission",
+            ]);
         }
         Ok(vec![
             command,
@@ -644,7 +668,24 @@ impl Github {
             }
         }
         let tmp = tempfile::tempdir()?;
-        let data=provider::run(&mut cmd,tmp.path(),"",stop).map_err(|_|"GitHub CLI nevrátilo data. Zkontrolujte přihlášení pomocí gh auth status a oprávnění k repozitáři.")?;
+        let data = provider::run(&mut cmd, tmp.path(), "", stop)
+            .map_err(|e| super::github_error(&e.to_string()))?;
+        if matches!(self, Self::Test) {
+            if data.trim().is_empty() {
+                return Err("GitHub nevrátil účet.".into());
+            }
+            if repo.is_empty() {
+                return Ok(Update::Answer("GitHub · účet ověřen. Vyplňte vlastník/repozitář pro ověření konkrétního projektu.".into()));
+            }
+            let info: V = serde_json::from_str(&data)?;
+            if !s(&info["nameWithOwner"]).eq_ignore_ascii_case(repo) {
+                return Err("GitHub vrátil jiný repozitář.".into());
+            }
+            return Ok(Update::Answer(format!(
+                "GitHub · čtení repozitáře ověřeno. Oprávnění · {}",
+                info["viewerPermission"].as_str().unwrap_or("neuvedeno")
+            )));
+        }
         let rows = serde_json::from_str::<Vec<V>>(&data)?;
         let text = rows
             .iter()

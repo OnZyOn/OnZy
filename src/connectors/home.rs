@@ -124,9 +124,9 @@ pub(super) fn read(raw: &str, token: &str, filter: &str, stop: &AtomicBool) -> R
     let (body, code) = data.rsplit_once('\n').ok_or("Chybí stav HTTP.")?;
     match code {
         "200" => Ok(Update::Answer(states(body, filter)?)),
-        "401" | "403" => {
-            Err("Home Assistant přihlášení odmítl. Zkontrolujte token a oprávnění.".into())
-        }
+        "401" => Err("Home Assistant · 401 · obnovte token a přihlaste se znovu.".into()),
+        "403" => Err("Home Assistant · 403 · zkontrolujte oprávnění účtu a síťová omezení.".into()),
+        "404" => Err("Home Assistant · 404 · zkontrolujte základní adresu a port.".into()),
         _ => Err(format!("Home Assistant · HTTP {code}").into()),
     }
 }
@@ -155,8 +155,11 @@ mod tests {
 
 #[test]
 fn fetches_states_from_local_fixture_without_redirects() -> Result<()> {
+    exercise()
+}
+pub(crate) fn exercise() -> Result<()> {
     use std::io::Read;
-    for status in ["200 OK", "401 Unauthorized", "302 Found"] {
+    for status in ["200 OK", "401 Unauthorized", "403 Forbidden", "302 Found"] {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}", listener.local_addr()?);
         let remote = std::thread::spawn(move || {
@@ -195,7 +198,10 @@ fn fetches_states_from_local_fixture_without_redirects() -> Result<()> {
         if status == "200 OK" {
             assert!(matches!(result?, Update::Answer(s) if s.contains("light.kitchen")));
         } else {
-            assert!(result.is_err());
+            if !matches!(result,Err(ref err) if !err.to_string().contains("test.fixture") && err.to_string().contains(&status[..3]))
+            {
+                return Err("Chybí správná diagnostika HTTP.".into());
+            }
         }
     }
     Ok(())

@@ -1,10 +1,21 @@
-# OnZy 0.5.5 pro macOS a Windows
+# OnZy 0.6.0 pro macOS a Windows
 
-**OnZy 0.5.5 je multiplatformní aplikace v Rustu.**
+**OnZy 0.6.0 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
 
 ![Hlavní okno OnZy](docs/onzy.png)
+
+## Obnova úkolů a nové kontroly ve verzi 0.6.0
+
+- **Modely → Test** spustí sedm kontrol v oddělených dočasných profilech. Zkoušejí přerušení po čtyřech krocích, samotné zopakování závěrečné kontroly, chyby sítě a oprávnění na místním serveru, oba limity, izolaci paměti složek, nezávislé řešení, dokumenty a ukládání českého diktátu. Používají zkušební odpovědi a textové úseky, bez přístupu k mikrofonu nebo domácnosti. Následují skutečné dotazy na dostupné textové modely a kontrola instalace médií. Souhrn zůstane do dalšího testu nebo ukončení aplikace v nabídce **Výsledky posledního testu**. Do historie se nepřidá. Živé dotazy čerpají kvóty.
+- **Pokračovat od posledního hotového kroku** najdete u přerušeného textového úkolu v historii. OnZy obnoví místně uložený plán, výsledky a kontext. Pokud schází jen závěrečná kontrola, nabídne její zopakování. Použije pouze modely povolené původně i nyní. Změna pravidel nebo přesun úkolu vyžaduje nové zadání. Zápisy do projektu, ovládání počítače a webové akce se automaticky neopakují.
+- **Limity.** Při využití alespoň 80 % známé kvóty hlavního modelu OnZy upřednostní zapnuté pomocníky Free a Local pro přípravu. Z posledních 32 kontrol obdobných úloh odhaduje rozsah potřebných tokenů. Jde o odhad bez garance dostupnosti. Při známém čase obnovení limitu můžete pokračování odložit. Během čekání ponechte aplikaci spuštěnou.
+- **Paměť projektu** otevřete pravým tlačítkem na složce nebo u zadání ve složce. Pravidla se předávají zapojeným modelům včetně cloudových. Nezadávejte hesla ani tokeny. Volba **Vynechat jednou** je přeskočí pro jeden úkol. Smazáním textu a uložením pravidla odstraníte.
+- **Nezávislé řešení.** U velmi náročných textových úloh se dvěma či více modely může další model samostatně vyřešit původní zadání bez první odpovědi. Koordinátor obdrží oba výstupy a pokyn k ověření rozdílů. Shoda sama správnost nezaručuje. Další dotaz lze vypnout v **Nastavení → Modely a effort**.
+- **+ Dokument** přijímá PDF, DOCX, PPTX, TXT, CSV a MD. Přiložte nejvýše šest souborů po 64 MiB bez dalších nástrojů a fotografií. OnZy lokálně vybere až osm odpovídajících částí z každého dokumentu nebo po zaškrtnutí **Celý dokument** zpracuje všechny části. Při větším objemu přibudou dotazy na výtahy, celkem nejvýše 120 bloků. Odkazy označují stránky PDF, snímky prezentace nebo textové oddíly. Skeny a grafy vyžadují zvláštní kontrolu. Vybraný obsah dostanou zapnuté modely, pro místní zpracování zvolte pouze Local.
+- **Diktování.** Dokončené úseky se ukládají do posledního místního konceptu. Po přerušení se ve stejném vlákně nabízí **Obnovit diktát**. Před odesláním text upravte. V nabídce **Nastavení → Konektory a hlas** najdete vlastní slovník. Dostupnost řeči závisí na systému. Windows používá nastavený jazyk řeči, Mac vyžádá češtinu.
+- **Otestovat připojení** v konektorech samostatně ověří čtení Home Assistantu nebo přístup k vybranému repozitáři GitHubu. U MCP načtěte stav a nástroje příslušného profilu.
 
 ## Konektory, pluginy a dovednosti
 
@@ -42,7 +53,7 @@ Pokud systém hlásí škodlivý kód nebo poškozený soubor, zastavte instalac
 
 ## Windows 10 a 11
 
-Spusťte `OnZy-0.5.5-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
+Spusťte `OnZy-0.6.0-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
 
 Na Windows s Rustem a Microsoft C++ Build Tools sestavíte vývojovou verzi pomocí `cargo build --locked --release`. Pro média spusťte také `cargo build --manifest-path media/Cargo.toml --locked --release` a zkopírujte `media/target/release/onzy_media.dll` jako `target/release/onzy_media.pyd`. Testy spustíte přes `cargo test --locked --release`.
 
@@ -50,7 +61,7 @@ Pro vytvoření instalátoru a ZIPu na Macu potřebujete MinGW-w64, NSIS, Python
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.5.5.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.0.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -65,7 +76,7 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Verze 0.5.5 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.6.0 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
 ## Modely a stahování
 
@@ -79,7 +90,7 @@ V katalogu Free najdete i odkazy na webové služby. Ty se otevírají samostatn
 
 Při spuštění a poté každých 24 hodin zkontroluje OnZy nejnovější veřejné stabilní vydání na [GitHubu](https://github.com/OnZyOn/OnZy/releases). V **Nastavení → Obecné → Aktualizace** lze kontrolu spustit ručně. Tlačítko **Stáhnout a ověřit aktualizaci** uloží balíček pro váš systém do složky Updates v profilu OnZy. Aplikace zkontroluje velikost a SHA-256 podle údajů GitHubu. Pokud vydání neobsahuje vhodný balíček s kontrolním součtem, lze otevřít stránku vydání. Před instalací ukončete OnZy. U soukromého repozitáře nemá anonymní kontrola přístup k vydáním. Režim ONZY_OFFLINE automatickou i ruční kontrolu vypne.
 
-Pro vydání změňte verzi v Cargo.toml, aktualizujte Cargo.lock a sestavte aplikaci. V GitHub Releases publikujte stabilní vydání se stejnou verzí, například v0.5.5, a přiložte instalační ZIP. Samotné odeslání změn do repozitáře upozornění nevyvolá.
+Pro vydání změňte verzi v Cargo.toml, aktualizujte Cargo.lock a sestavte aplikaci. V GitHub Releases publikujte stabilní vydání se stejnou verzí, například v0.6.0, a přiložte instalační ZIP. Samotné odeslání změn do repozitáře upozornění nevyvolá.
 
 Kliknutím na podpis vpravo dole zobrazíte kontakt na autora. Adresu můžete zkopírovat nebo otevřít v poštovní aplikaci.
 
@@ -148,7 +159,7 @@ Běžný `scripts/build-app.sh` vytváří místní balíček s podpisem ad hoc.
 1. Na Macu s Apple Silicon připravte Xcode s nástroji `notarytool` a `stapler`, certifikát Developer ID Application s privátním klíčem v Klíčence a dokumentaci Rustu (`rustup component add rust-docs`).
 2. Profil pro notarizaci vytvořte interaktivně pomocí `xcrun notarytool store-credentials OnZy`. Do proměnné prostředí `ONZY_NOTARY_PROFILE` nastavte název profilu a do `ONZY_SIGN_ID` celý název identity včetně týmu podle `security find-identity -v -p codesigning`. Hesla ani privátní klíče do projektu neukládejte.
 3. Po kontrole verze v Cargo.toml spusťte `scripts/release.sh`. Skript spustí testy, podepíše modul a aplikaci, připojí potvrzení od Apple a zkontroluje rozbalený ZIP pomocí Gatekeeperu. Nový archiv s kontrolním součtem uloží do `dist/release/` až po úspěšném ověření.
-4. Vyzkoušejte instalaci ze staženého archivu na čistém Macu. Pro aktualizace použijte stabilní GitHub Release v repozitáři OnZyOn/OnZy se značkou odpovídající verzi, například `v0.5.5`. Přiložte ověřený ZIP a soubor SHA-256.
+4. Vyzkoušejte instalaci ze staženého archivu na čistém Macu. Pro aktualizace použijte stabilní GitHub Release v repozitáři OnZyOn/OnZy se značkou odpovídající verzi, například `v0.6.0`. Přiložte ověřený ZIP a soubor SHA-256.
 
 ## Autorská práva
 

@@ -21,9 +21,10 @@ fn action(ui: &mut Ui, label: &str) -> Response {
     ui.add(Button::new(label).min_size(vec2(224., 26.)))
 }
 fn toggle(ui: &mut Ui, settings: &mut V, key: &str, label: &str) {
-    let mut on = settings[key]
-        .as_bool()
-        .unwrap_or(matches!(key, "whip" | "spread" | "autoAgent"));
+    let mut on = settings[key].as_bool().unwrap_or(matches!(
+        key,
+        "whip" | "spread" | "autoAgent" | "independent"
+    ));
     if switch(ui, &mut on, label) {
         settings[key] = json!(on)
     }
@@ -207,6 +208,12 @@ impl App {
                         "multi",
                         "Zpracovat nezávislé kroky souběžně",
                     );
+                    toggle(
+                        ui,
+                        &mut self.settings,
+                        "independent",
+                        "Druhé řešení u velmi náročných dotazů",
+                    );
                 });
                 group(ui, "Volba modelů", |ui| {
                     ui.weak("Test zahrne všechny modely povolených služeb bez ohledu na Effort a výběr pro úlohy. Čerpá i placené kvóty. Místní modely se zkoušejí postupně.");
@@ -386,6 +393,7 @@ impl App {
                     }
                 });
                 group(ui, "Hlas", |ui| {
+                    self.tools.dictionary_ui(ui, &self.db);
                     ui.weak(if cfg!(windows){"Přepis používá nastavení řeči ve Windows. Zvuk může zpracovat Microsoft."}else{"Při nedostupnosti místního přepisu si OnZy vyžádá souhlas se zpracováním přes Apple."});
                     if ui
                         .add_enabled(

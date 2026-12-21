@@ -399,3 +399,30 @@ mod tests {
         Ok(())
     }
 }
+
+impl Server {
+    pub fn advice(&self) -> &'static str {
+        match self.status.as_str() {
+            "connected" if self.tools.is_empty() => "Ověřte rozsah oprávnění a obnovte nástroje.",
+            "connected" => "Nástroje načteny.",
+            "needs-auth" => "Přihlaste se znovu ve vybraném profilu.",
+            "disabled" => "Zapněte konektor v nativním klientovi.",
+            "pending" => "Počkejte na dokončení připojení.",
+            _ => "Ověřte adresu, síť a spuštění serveru.",
+        }
+    }
+}
+pub(crate) fn github_error(message: &str) -> &'static str {
+    let text = message.to_lowercase();
+    if text.contains("401") || text.contains("auth login") || text.contains("credentials") {
+        "GitHub · přihlaste se znovu pomocí gh auth login."
+    } else if text.contains("403") || text.contains("denied") {
+        "GitHub · zkontrolujte oprávnění účtu, pravidla organizace a limity API."
+    } else if text.contains("404") || text.contains("could not resolve to a repository") {
+        "GitHub · ověřte název repozitáře a přístup účtu."
+    } else if text.contains("zastaveno") {
+        "Zastaveno."
+    } else {
+        "GitHub · ověřte připojení k síti a stav gh auth status."
+    }
+}

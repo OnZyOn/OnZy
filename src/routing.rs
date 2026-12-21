@@ -281,6 +281,7 @@ impl Profile {
             || !job.skill.is_empty()
             || !job.photos.is_empty()
             || !job.context.is_empty()
+            || !crate::s(&job.settings["_rules"]).is_empty()
         {
             p.difficulty = p.difficulty.max(Difficulty::Complex);
         }
