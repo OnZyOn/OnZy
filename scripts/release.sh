@@ -14,9 +14,8 @@ xcrun --find stapler >/dev/null
 scripts/test.sh
 work=$(mktemp -d "${TMPDIR:-/private/tmp}/onzy-release.XXXXXXXX")
 ONZY_DISTRIBUTION=1 ONZY_OUTPUT="$work" scripts/build-app.sh
-apps=("$work"/OnZy\ *.app(N/))
-(( ${#apps} == 1 )) || { echo "Očekávám jeden balíček OnZy." >&2; exit 1; }
-app="$apps[1]"
+app="$work/OnZy.app"
+[[ -d "$app" && ! -L "$app" ]] || { echo "Chybí OnZy.app." >&2; exit 1; }
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
 sign=(codesign --force --options runtime --timestamp --sign "$ONZY_SIGN_ID")
 "${sign[@]}" "$app/Contents/MacOS/onzy_media.so"

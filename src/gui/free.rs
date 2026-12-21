@@ -47,6 +47,10 @@ fn update_selection(settings: &mut V, id: &str, connected: bool) {
 }
 
 impl Catalog {
+    pub(super) fn pending_change(&self) -> bool {
+        self.pending.is_some() || !self.secret.is_empty()
+    }
+
     fn start(
         &mut self,
         ctx: &Context,

@@ -1,3 +1,6 @@
+#[cfg_attr(windows, path = "updates/windows.rs")]
+#[cfg_attr(target_os = "macos", path = "updates/macos.rs")]
+mod install;
 use super::*;
 use onzy::lang::{tr, trf};
 use semver::Version;
@@ -31,7 +34,11 @@ fn newer(data: &V, current: &str) -> Check {
 }
 
 type Release = std::result::Result<(Option<String>, Option<transfer::Package>), &'static str>;
-type Download = std::result::Result<std::path::PathBuf, String>;
+enum Delivery {
+    Manual(PathBuf),
+    Restart(install::Prepared),
+}
+type Download = std::result::Result<Delivery, String>;
 fn check() -> Release {
     let output = onzy::system::curl_command()
         .args([
@@ -89,6 +96,9 @@ pub(super) struct Updates {
     transfer: Option<mpsc::Receiver<Download>>,
     stop: Arc<AtomicBool>,
     downloaded: Option<Download>,
+    auto_restart: bool,
+    shutdown: Option<mpsc::Sender<install::Prepared>>,
+    pub(super) restarting: bool,
     next: Option<Instant>,
     outcome: Option<Check>,
     offer: bool,
@@ -96,7 +106,82 @@ pub(super) struct Updates {
     mail_failed: bool,
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn migrate(db: &Store) {
+    if std::env::var_os("ONZY_SMOKE").is_none()
+        && std::env::var_os("ONZY_DATA").is_none()
+        && let Err(error) = install::migrate(db)
+    {
+        rfd::MessageDialog::new()
+            .set_title(tr("Starší verze OnZy"))
+            .set_description(error.to_string())
+            .set_level(rfd::MessageLevel::Warning)
+            .show();
+    }
+}
+
 impl Updates {
+    /// The receiver lives outside eframe so App and its resources have already
+    /// been dropped when we switch bundles or launch the Windows installer.
+    pub(super) fn after_exit(&mut self) -> impl FnOnce() + use<> {
+        let (tx, rx) = mpsc::channel::<install::Prepared>();
+        self.shutdown = Some(tx);
+        move || {
+            if let Ok(install) = rx.try_recv()
+                && let Err(error) = install.install()
+            {
+                rfd::MessageDialog::new()
+                    .set_title(tr("Aktualizace OnZy"))
+                    .set_description(format!(
+                        "{}\n{error}",
+                        tr("Aktualizaci se nepodařilo dokončit.")
+                    ))
+                    .set_level(rfd::MessageLevel::Error)
+                    .show();
+            }
+        }
+    }
+
+    fn download(&mut self, ctx: &Context, restart: bool) {
+        let Some(package) = self.package.clone() else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        self.auto_restart = restart;
+        self.downloaded = None;
+        self.transfer = Some(rx);
+        self.stop = Default::default();
+        self.progress = Default::default();
+        self.progress.stage(tr("Připravuji stahování"));
+        let stop = self.stop.clone();
+        let ctx = ctx.clone();
+        let progress = self.progress.clone();
+        std::thread::spawn(move || {
+            let result = if restart {
+                install::prepare(&package, &progress, &stop).map(Delivery::Restart)
+            } else {
+                package.download(&progress, &stop).map(Delivery::Manual)
+            };
+            let _ = tx.send(result.map_err(|e| e.to_string()));
+            ctx.request_repaint();
+        });
+    }
+
+    fn restart_if_ready(&mut self, ctx: &Context, busy: bool) {
+        if busy || !self.offer || self.stop.load(Ordering::Relaxed) {
+            self.auto_restart = false;
+        }
+        if self.auto_restart
+            && matches!(self.downloaded, Some(Ok(Delivery::Restart(_))))
+            && let Some(sender) = self.shutdown.take()
+            && let Some(Ok(Delivery::Restart(install))) = self.downloaded.take()
+            && sender.send(install).is_ok()
+        {
+            self.restarting = true;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
     fn start(&mut self, ctx: &Context) {
         if self.pending.is_some() || self.transfer.is_some() {
             return;
@@ -124,7 +209,14 @@ impl Updates {
                 Err(_) => Err(tr("Stahování bylo přerušeno.").into()),
             };
             self.transfer = None;
-            self.downloaded = Some(result);
+            if !self.offer || self.stop.load(Ordering::Relaxed) {
+                self.auto_restart = false;
+            }
+            self.downloaded = if self.stop.load(Ordering::Relaxed) {
+                None
+            } else {
+                Some(result)
+            };
             self.offer = true;
             return;
         }
@@ -167,7 +259,9 @@ impl Updates {
         if contact {
             self.contact = true;
         } else {
-            self.outcome = Some(Ok(Some("v0.5.0".into())));
+            let version = Version::parse(VERSION).unwrap();
+            let next = format!("v{}.{}.{}", version.major, version.minor, version.patch + 1);
+            self.outcome = Some(Ok(Some(next)));
             self.offer = true;
         }
     }
@@ -238,7 +332,7 @@ impl Updates {
             });
     }
 
-    pub fn dialogs(&mut self, ctx: &Context) {
+    pub fn dialogs(&mut self, ctx: &Context, busy: bool) {
         if self.contact {
             Window::new(tr("Kontakt na autora"))
                 .open(&mut self.contact)
@@ -265,6 +359,7 @@ impl Updates {
             && let Some(Ok(Some(tag))) = &self.outcome
         {
             let mut close = false;
+            let mut start = None;
             Window::new(tr("Aktualizace OnZy"))
                 .open(&mut self.offer)
                 .collapsible(false)
@@ -274,10 +369,12 @@ impl Updates {
                 .show(ctx, |ui| {
                     control_spacing(ui);
                     ui.heading(trf("Je dostupná verze {}", &[&(tag)]));
-                    ui.label(trf(
-                        "Používáte verzi {}. Před instalací aktualizace OnZy ukončete.",
-                        &[&(VERSION)],
-                    ));
+                    if self.package.is_some() || std::env::var_os("ONZY_SMOKE").is_some() {
+                        ui.label(trf(
+                            "Používáte verzi {}. Aktualizace nahradí tuto aplikaci a znovu ji spustí.",
+                            &[&VERSION],
+                        ));
+                    }
                     if self.transfer.is_some() {
                         ui.label(self.progress.text());
                         if ui.button(tr("Zastavit stahování")).clicked() {
@@ -285,7 +382,7 @@ impl Updates {
                         }
                         return;
                     }
-                    if let Some(Ok(path)) = &self.downloaded {
+                    if let Some(Ok(Delivery::Manual(path))) = &self.downloaded {
                         ui.label(tr("Balíček je stažený a SHA-256 souhlasí."));
                         ui.label(path.display().to_string());
                         if ui.button(tr("Otevřít složku s aktualizací")).clicked()
@@ -293,35 +390,41 @@ impl Updates {
                         {
                             platform::open(parent);
                         }
-                    } else if let Some(package) = &self.package {
+                    } else if self.package.is_some() || std::env::var_os("ONZY_SMOKE").is_some() {
                         if let Some(Err(message)) = &self.downloaded {
-                            ui.label(message);
+                            ui.label(tr(message));
                         }
-                        if ui
-                            .add_enabled(
-                                self.pending.is_none(),
-                                Button::new(tr("Stáhnout a ověřit aktualizaci")),
-                            )
-                            .clicked()
-                        {
-                            let (tx, rx) = mpsc::channel();
-                            self.transfer = Some(rx);
-                            self.stop = Default::default();
-                            self.progress = Default::default();
-                            self.progress.stage(tr("Připravuji stahování"));
-                            let stop = self.stop.clone();
-                            let ctx = ctx.clone();
-                            let progress = self.progress.clone();
-                            let package = package.clone();
-                            std::thread::spawn(move || {
-                                let _ = tx.send(
-                                    package
-                                        .download(&progress, &stop)
-                                        .map_err(|e| e.to_string()),
-                                );
-                                ctx.request_repaint();
-                            });
+                        if busy {
+                            ui.weak(tr(
+                                "Před restartem dokončete práci a uložte rozepsané změny.",
+                            ));
                         }
+                        let ready = matches!(self.downloaded, Some(Ok(Delivery::Restart(_))));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !busy && self.pending.is_none(),
+                                    Button::new(tr("Aktualizovat a restartovat")),
+                                )
+                                .clicked()
+                            {
+                                if ready {
+                                    self.auto_restart = true;
+                                } else {
+                                    start = Some(true);
+                                }
+                            }
+                            if !ready
+                                && ui
+                                    .add_enabled(
+                                        self.pending.is_none(),
+                                        Button::new(tr("Pouze stáhnout a ověřit")),
+                                    )
+                                    .clicked()
+                            {
+                                start = Some(false);
+                            }
+                        });
                     }
                     ui.horizontal_wrapped(|ui| {
                         if ui.button(tr("Později")).clicked() {
@@ -336,13 +439,46 @@ impl Updates {
             if close {
                 self.offer = false;
             }
+            if let Some(restart) = start {
+                self.download(ctx, restart);
+            }
         }
+        self.restart_if_ready(ctx, busy);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restart_deferred_on_draft_busy_close_or_cancel() -> onzy::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut app = App::new(Store::init(dir.path().into(), None)?)?;
+        assert!(!app.restart_blocked());
+        app.input = "rozepsáno".into();
+        assert!(app.restart_blocked());
+        app.input.clear();
+        let (_tx, rx) = mpsc::channel();
+        app.rx = Some(rx);
+        assert!(app.restart_blocked());
+        let ctx = Context::default();
+        for (busy, offer, stop) in [
+            (true, true, false),
+            (false, false, false),
+            (false, true, true),
+        ] {
+            let mut u = Updates {
+                auto_restart: true,
+                offer,
+                ..Default::default()
+            };
+            u.stop.store(stop, Ordering::Relaxed);
+            u.restart_if_ready(&ctx, busy);
+            assert!(!u.auto_restart && !u.restarting);
+        }
+        Ok(())
+    }
+
     #[test]
     fn release_with_package_digest() {
         let name = if cfg!(windows) {

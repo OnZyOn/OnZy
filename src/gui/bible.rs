@@ -29,6 +29,10 @@ fn points(text: &str) -> Vec<&str> {
 }
 
 impl Editor {
+    pub(super) fn has_draft(&self) -> bool {
+        !self.text.is_empty()
+    }
+
     fn updated(&self, before: &str, action: &Action) -> String {
         let mut items = points(before);
         match *action {

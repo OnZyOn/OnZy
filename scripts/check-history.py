@@ -7,7 +7,7 @@ from pathlib import Path
 
 PRIVATE = set("""
 runs review-costs.json dictation-draft.json dictionary.json routing-stats.json prompts.json usage.jsonl settings.json auth.json credentials.json
-bookmarks.json home-assistant.json phone-link.json setup.json slozky.json .imported-v03 onzy-accounts
+bookmarks.json home-assistant.json phone-link.json legacy-apps.json setup.json slozky.json .imported-v03 onzy-accounts
 snimky photos shots projekty grafy .onzy
 """.split())
 

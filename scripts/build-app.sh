@@ -16,8 +16,8 @@ if [[ -n "${ONZY_SANDBOX:-}" && -z "${ONZY_OUTPUT:-}" ]]; then
 fi
 out="${ONZY_OUTPUT:-$HOME/Library/Caches/onzy-05-build}"
 mkdir -p "$out"
-if [[ -e "$out/OnZy $version.app" ]]; then out=$(mktemp -d "$out/build-XXXXXX"); fi
-app="$out/OnZy $version.app"
+if [[ -e "$out/OnZy.app" ]]; then out=$(mktemp -d "$out/build-XXXXXX"); fi
+app="$out/OnZy.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -X "${CARGO_TARGET_DIR:-target}/release/onzy" "$app/Contents/MacOS/OnZy"
 cp -X "${CARGO_TARGET_DIR:-media/target}/release/libonzy_media.dylib" "$app/Contents/MacOS/onzy_media.so"
@@ -40,8 +40,8 @@ fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>OnZy $version</string>
-<key>CFBundleDisplayName</key><string>OnZy $version</string>
+<key>CFBundleName</key><string>OnZy</string>
+<key>CFBundleDisplayName</key><string>OnZy</string>
 <key>CFBundleIdentifier</key><string>local.onzy.app.v04</string>
 <key>CFBundleExecutable</key><string>OnZy</string>
 <key>CFBundleIconFile</key><string>OnZy.icns</string>

@@ -154,6 +154,7 @@ use std::{
 };
 pub fn launch(db: Store) -> onzy::Result<()> {
     let mut app = App::new(db)?;
+    let after_exit = app.updates.after_exit();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../Resources/OnZy-logo.png"))?;
     let logo =
         ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
@@ -226,7 +227,9 @@ pub fn launch(db: Store) -> onzy::Result<()> {
             Ok(Box::new(app))
         }),
     )
-    .map_err(|e| e.to_string().into())
+    .map_err(|e| e.to_string())?;
+    after_exit();
+    Ok(())
 }
 enum Event {
     Edited(V, String),
@@ -280,6 +283,19 @@ struct App {
     stop: Arc<AtomicBool>,
 }
 impl App {
+    fn restart_blocked(&self) -> bool {
+        self.rx.is_some()
+            || self.panels.busy()
+            || self.pending.is_some()
+            || self.tools.voice.is_some()
+            || self.tools.text.is_some()
+            || !self.input.is_empty()
+            || !self.photos.is_empty()
+            || !self.features.docs.is_empty()
+            || self.features.bibles.values().any(bible::Editor::has_draft)
+            || self.free_catalog.pending_change()
+    }
+
     fn new(db: Store) -> onzy::Result<Self> {
         let mut settings = db.load("settings.json", json!({}))?;
         let setup_done = db.load("setup.json", json!(false))? == true;
@@ -1531,6 +1547,10 @@ fn preview_snapshot(ctx: &Context) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        if self.updates.restarting {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
         let selected = self.preferred_language();
         if selected != onzy::lang::current() {
             onzy::lang::select(selected);
@@ -1542,6 +1562,8 @@ impl eframe::App for App {
         }
         if !self.phone_initialized {
             self.phone_initialized = true;
+            #[cfg(target_os = "macos")]
+            updates::migrate(&self.db);
             self.phone = phone::Phone::resume(ctx, &self.db);
         }
         self.poll();
@@ -1800,7 +1822,7 @@ impl eframe::App for App {
         self.options(ctx);
         self.layout(ctx, frame);
         if !self.panels.setup && self.pending.is_none() {
-            self.updates.dialogs(ctx);
+            self.updates.dialogs(ctx, self.restart_blocked());
         }
     }
 }

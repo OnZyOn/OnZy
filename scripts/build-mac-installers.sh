@@ -5,7 +5,7 @@ cd "${0:A:h}/.."
 version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
 [[ "$version" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]]
 base="OnZy-$version"
-app="OnZy $version.app"
+app="OnZy.app"
 work=$(mktemp -d "${TMPDIR:-/private/tmp}/onzy-pkg.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{payload,image,resources}
@@ -22,6 +22,7 @@ min=$(plutil -extract LSMinimumSystemVersion raw "$plist")
 lipo -verify_arch arm64 "$bundle/Contents/MacOS/OnZy"
 pkgbuild --analyze --root payload components.plist
 plutil -replace 0.BundleIsRelocatable -bool NO components.plist
+plutil -replace 0.BundleOverwriteAction -string upgrade components.plist
 pkgbuild --root payload --component-plist components.plist --install-location /Applications \
     --identifier local.onzy.pkg --version "$version" --ownership recommended OnZy.pkg
 mkdir resources/{en,cs}.lproj
@@ -36,7 +37,7 @@ HTML
 cat > resources/en.lproj/finish.html <<HTML
 <html lang="en"><head><meta charset="utf-8"></head><body style="font:14px Helvetica">
 <h2>Open OnZy</h2>
-<p>Go to <b>Finder → Applications → OnZy $version</b>. Change the language anytime under <b>Settings → General → App language</b>.</p>
+<p>Go to <b>Finder → Applications → OnZy</b>. Change the language anytime under <b>Settings → General → App language</b>.</p>
 <p>If Apple cannot verify OnZy and you trust its source, click <b>Done</b>. In <b>System Settings → Privacy &amp; Security</b>, scroll down to OnZy, click <b>Open Anyway</b> and confirm with <b>Open</b>.</p>
 <p>Stop if macOS reports malware or a damaged file.</p></body></html>
 HTML
@@ -51,7 +52,7 @@ HTML
 cat > resources/cs.lproj/finish.html <<HTML
 <html lang="cs"><head><meta charset="utf-8"></head><body style="font:14px Helvetica">
 <h2>První spuštění</h2>
-<p>Ve Finderu otevřete <b>Aplikace → OnZy $version</b>. Jazyk lze změnit v <b>Nastavení → Obecné → Jazyk aplikace</b>.</p>
+<p>Ve Finderu otevřete <b>Aplikace → OnZy</b>. Jazyk lze změnit v <b>Nastavení → Obecné → Jazyk aplikace</b>.</p>
 <p>Pokud Apple nemůže ověřit aplikaci a důvěřujete jejímu zdroji, klikněte na <b>Hotovo</b>. V <b>Nastavení systému → Soukromí a zabezpečení</b> sjeďte dolů a u OnZy zvolte <b>Přesto otevřít</b>. Potvrďte tlačítkem <b>Otevřít</b>.</p>
 <p>Pokud Mac hlásí škodlivý kód nebo poškození souboru, dál nepokračujte.</p></body></html>
 HTML

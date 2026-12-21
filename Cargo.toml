@@ -1,6 +1,6 @@
 [package]
 name = "onzy"
-version = "0.6.6"
+version = "0.6.7"
 edition = "2024"
 
 [dependencies]
@@ -27,7 +27,7 @@ libc = "0.2"
 security-framework = "3"
 objc2 = "0.6"
 objc2-foundation = "0.3"
-objc2-app-kit = {version = "0.3",default-features=false,features=["std","NSWindow","NSView","NSResponder","NSApplication","NSPasteboard","NSGraphics","NSTextView","NSText","NSImage","NSFontDescriptor","objc2-core-foundation","NSBitmapImageRep","NSImageRep"]}
+objc2-app-kit = {version = "0.3",default-features=false,features=["std","NSWindow","NSView","NSResponder","NSApplication","NSRunningApplication","NSPasteboard","NSGraphics","NSTextView","NSText","NSImage","NSFontDescriptor","objc2-core-foundation","NSBitmapImageRep","NSImageRep"]}
 objc2-web-kit = {version="0.3",default-features=false,features=["std","objc2-app-kit","WKWebView","WKFindConfiguration","WKFindResult","WKWebViewConfiguration","WKWebsiteDataStore","WKNavigation","WKFrameInfo","WKContentWorld","objc2-core-foundation","block2"]}
 objc2-vision = {version="0.3", default-features=false,features=["std","VNClassifyImageRequest","VNDetectBarcodesRequest","VNRecognizeTextRequest","VNRequest","VNRequestHandler","VNObservation","VNTypes"]}
 block2 = "0.6"

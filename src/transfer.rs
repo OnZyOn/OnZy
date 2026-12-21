@@ -276,7 +276,11 @@ impl Package {
             sha: sha.into(),
         })
     }
-    fn verify(&self, path: &Path, stop: &AtomicBool) -> Result<()> {
+    pub fn version(&self) -> &str {
+        self.tag.trim_start_matches(['v', 'V'])
+    }
+
+    pub fn verify(&self, path: &Path, stop: &AtomicBool) -> Result<()> {
         let meta = fs::symlink_metadata(path)?;
         if !meta.is_file()
             || meta.len() != self.bytes
@@ -298,22 +302,27 @@ impl Package {
         }
         let dir = tempfile::tempdir_in(&root)?;
         let tmp = dir.path().join("package.part");
+        self.fetch_verified(&tmp, p, stop)?;
+        self.publish(&tmp, &dest, stop)?;
+        Ok(dest)
+    }
+
+    pub fn fetch_verified(&self, tmp: &Path, p: &Progress, stop: &AtomicBool) -> Result<()> {
         p.stage("Aktualizace OnZy");
         fetch(
             &format!("{RELEASE_BASE}/{}/{}", self.tag, self.name),
-            &tmp,
+            tmp,
             self.bytes,
             Some(self.bytes),
             stop,
             p,
         )?;
         p.stage("Ověřuji SHA-256");
-        self.verify(&tmp, stop)?;
+        self.verify(tmp, stop)?;
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("Zastaveno".into());
         }
-        self.publish(&tmp, &dest, stop)?;
-        Ok(dest)
+        Ok(())
     }
 
     fn destination(
