@@ -137,7 +137,7 @@ fn demo_replay_timeline_pause_and_stop() -> onzy::Result<()> {
     let ctx = Context::default();
     ctx.set_fonts(czech_fonts());
     click(&mut app, &ctx, "Přehrát ukázku");
-    assert!(app.classic.flow.demo);
+    assert!(app.classic.flow.demo.is_some());
     assert_eq!(app.classic.flow.selected, Some(1));
     click(&mut app, &ctx, "Pauza");
     assert!(app.classic.flow.advance.is_none());
@@ -148,7 +148,7 @@ fn demo_replay_timeline_pause_and_stop() -> onzy::Result<()> {
     click(&mut app, &ctx, "Přehrát");
     assert!(app.classic.flow.advance.is_some());
     click(&mut app, &ctx, "Zavřít");
-    assert!(!app.classic.flow.demo);
+    assert!(app.classic.flow.demo.is_none());
     assert!(app.rx.is_none());
     assert!(app.db.runs()?.is_empty());
     assert!(app.db.totals().is_empty());
@@ -512,4 +512,53 @@ fn soak_model_changes() {
             report = elapsed + 600;
         }
     }
+}
+
+#[test]
+fn preview_scenarios_are_isolated_and_return_to_recording() -> onzy::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(tmp.path().to_owned(), None)?)?;
+    let ctx = Context::default();
+    ctx.set_fonts(czech_fonts());
+    let saved = app.classic.flow.start();
+    saved
+        .begin(Phase::Tool("Původní záznam"), &V::Null)
+        .finish(true);
+    saved.finish(Status::Done);
+    click(&mut app, &ctx, "Ukázka");
+    assert_eq!(app.classic.flow.demo, Some(Scene::Split));
+    for scene in Scene::ALL {
+        let old = app.classic.flow.demo.unwrap();
+        if old != scene {
+            click(&mut app, &ctx, old.label());
+            click(&mut app, &ctx, scene.label());
+        }
+        assert_eq!(app.classic.flow.demo, Some(scene));
+        let v = app.classic.flow.preview.clone().unwrap();
+        let times = v.steps.iter().map(|s| s.start).collect::<HashSet<_>>();
+        let mut visited = HashSet::new();
+        while let Some(id) = app.classic.flow.selected {
+            let at = v.steps.iter().find(|e| e.id == id).unwrap().start;
+            assert!(visited.insert(at));
+            let running = active(&v, Some(id));
+            assert!(running.len() <= 3);
+            assert!(
+                running
+                    .iter()
+                    .filter(|s| s.model.as_ref().is_some_and(|m| m.provider == "local"))
+                    .count()
+                    <= 1
+            );
+            app.classic.flow.advance = Some(0.);
+            frame(&mut app, &ctx, vec![]);
+        }
+        assert_eq!(times, visited);
+    }
+    click(&mut app, &ctx, "Zavřít");
+    assert!(app.classic.flow.demo.is_none() && app.classic.flow.preview.is_none());
+    let actual = app.classic.flow.trace.snapshot().unwrap();
+    assert_eq!(actual.born, saved.snapshot().unwrap().born);
+    assert_eq!(actual.steps.len(), 1);
+    assert!(app.rx.is_none() && app.db.runs()?.is_empty() && app.db.totals().is_empty());
+    Ok(())
 }

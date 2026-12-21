@@ -45,6 +45,12 @@ impl Node<'_> {
     fn number(&self) -> Option<usize> {
         self.step.and_then(|s| s.phase.number())
     }
+    fn checking(&self) -> bool {
+        self.kind == Kind::Verify
+            || self
+                .step
+                .is_some_and(|s| matches!(s.phase, Phase::Work(_, "Kontrola")))
+    }
 }
 struct Map<'a> {
     nodes: Vec<Node<'a>>,
@@ -86,14 +92,12 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
         if matches!(e.phase, Phase::Plan | Phase::Review) {
             continue;
         }
-        if let Phase::Work(n, _) = e.phase {
-            if let Some(slot) = ordered.iter_mut().find(|old| old.phase.number() == Some(n)) {
-                if status(e) != Status::Pending {
-                    *slot = e;
-                }
-                continue;
+        if let Phase::Work(n, _) = e.phase
+            && let Some(slot) = ordered.iter_mut().find(|old| old.phase.number() == Some(n))
+        {
+            if status(e) != Status::Pending {
+                *slot = e;
             }
-        } else if seek.is_some_and(|s| e.start > s.start) {
             continue;
         }
         ordered.push(e);
@@ -230,7 +234,7 @@ impl Animation {
         let dark = ui.visuals().dark_mode;
         let mut graph = layout(view, selected, dark);
         let count = graph.rows;
-        let min_height = if count > 5 { 94. } else { 103. };
+        let min_height = if count >= 5 { 94. } else { 103. };
         let height = ui.available_height().max(min_height * count as f32);
         let now = ui.input(|i| i.time);
         let lapse = now - self.last_time.replace(now).unwrap_or(now);
@@ -407,7 +411,7 @@ impl Canvas<'_> {
         let active = to.status == Status::Running;
         let returning = to.kind == Kind::Output;
         let tool = to.kind == Kind::Tool;
-        let verify = to.kind == Kind::Verify;
+        let verify = to.checking();
         let span = (end.y - start.y).max(0.);
         let skipped = to.row > from.row + 1;
         let margin = 5. + rail.min(4) as f32 * 8.;
@@ -592,11 +596,7 @@ impl Canvas<'_> {
         if power > 0.01 {
             // Two travelling arcs, with counter-rotation during verification.
             for j in 0..2 {
-                let dir = if j == 1 && n.kind == Kind::Verify {
-                    -1.
-                } else {
-                    1.
-                };
+                let dir = if j == 1 && n.checking() { -1. } else { 1. };
                 let point = |u: f32| {
                     let a = angle * dir + j as f32 * PI - u * 2.58 * dir;
                     let ripple = 0.11 * (a * 3. + angle + j as f32).sin()
@@ -701,11 +701,18 @@ impl Canvas<'_> {
             bold(title),
             if pending { muted } else { fg }.gamma_multiply(0.4 + fade * 0.6),
         );
+        let counterpart;
         let detail = if n.caption == n.detail
             || pending && n.kind != Kind::Output
             || matches!(n.status, Status::Failed | Status::Stopped)
         {
             status_name(n.status)
+        } else if n.checking()
+            && let Some(s) = n.step
+            && let [other] = s.after.as_slice()
+        {
+            counterpart = format!("Kontrola #{other}");
+            &counterpart
         } else {
             n.detail
         };
@@ -778,4 +785,27 @@ mod tests {
         assert_eq!(g.nodes[2].caption, "Graphify");
         assert_eq!(g.nodes[3].parents, [2]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn pair_checks_other_answer_and_retry_keeps_same_position() {
+    let pair = Scene::Pair.snapshot();
+    let graph = layout(&pair, Some(4), true);
+    assert_eq!(graph.nodes[3].parents, [2]);
+    assert_eq!(graph.nodes[4].parents, [1]);
+    assert_eq!(graph.nodes[3].caption, graph.nodes[1].caption);
+    assert_eq!(graph.nodes[4].caption, graph.nodes[2].caption);
+    assert!(
+        graph.nodes[3..5]
+            .iter()
+            .all(|n| n.checking() && n.status == Status::Running)
+    );
+    assert_eq!(graph.nodes.last().unwrap().parents, [3, 4]);
+    let retry = Scene::Retry.snapshot();
+    let before = layout(&retry, Some(2), true);
+    let after = layout(&retry, Some(3), true);
+    assert_eq!(before.nodes.len(), after.nodes.len());
+    assert_eq!(before.nodes[1].row, after.nodes[1].row);
+    assert_ne!(before.nodes[1].tint, after.nodes[1].tint);
 }

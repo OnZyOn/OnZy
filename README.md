@@ -17,7 +17,9 @@ V pravém panelu vedle **Průběhu** otevřete **Bibli**. Nahoře vidíte název
 
 ## Průběh úlohy v OnZy 0.6.2
 
-V pravém panelu zvolte **Průběh → Mapa**. Prázdný panel nabízí **Přehrát ukázku** se zkušebními daty. Když odešlete vlastní úkol, ukázku nahradí skutečné události.
+V pravém panelu zvolte **Průběh → Mapa**. V prázdném panelu klikněte na **Přehrát ukázku**, po dokončení úlohy na **Ukázka**. V horní nabídce si vyberte rozdělení práce, vzájemnou kontrolu dvou modelů, použití nástrojů, druhý názor nebo převzetí úkolu náhradním modelem. [Prohlédněte si všech pět ukázek ve videu](https://github.com/OnZyOn/OnZy/releases/download/v0.6.2/OnZy-0.6.2-ukazky.mp4).
+
+Ukázky přehrávají připravené události a nemění výběr modelů ani nastavení. **Zavřít** vás vrátí k vlastnímu záznamu. Když odešlete nový úkol, ukázku nahradí skutečné události. Počet modelů a postup při práci určuje plán úlohy a dostupné služby.
 
 - Nahoře je řídicí model s hvězdou. Světelné impulzy postupují dolů k modelům, které právě pracují. Modrá označuje ChatGPT, oranžová až červená Claude, zelená Free a odstíny šedé Local. Souběžné kroky se otáčejí vedle sebe. Místní modely se střídají.
 - Při předání práce se kruh předchozího modelu zklidní a po příchodu impulzu se roztočí další. Pokud krok převezme jiný model, kruh plynule změní barvu. V záložce **Modely** se zvýrazní řádky právě pracujících modelů.

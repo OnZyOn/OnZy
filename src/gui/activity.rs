@@ -4,6 +4,8 @@ use super::*;
 use onzy::flow::{Model, Phase, Snapshot, Status, Step, Trace};
 use std::time::{Duration, Instant};
 mod beams;
+mod demo;
+use demo::Scene;
 mod overview;
 use beams::Mode;
 
@@ -12,7 +14,7 @@ pub(super) struct Panel {
     pub trace: Trace,
     animation: beams::Animation,
     details: bool,
-    demo: bool,
+    demo: Option<Scene>,
     chosen: Option<Instant>,
     viewed: Option<Instant>,
     selected: Option<u64>,
@@ -155,7 +157,7 @@ impl Panel {
         self.selected = None;
         self.advance = None;
         self.preview = None;
-        self.demo = false;
+        self.demo = None;
         self.trace.clone()
     }
     pub fn show(
@@ -188,36 +190,18 @@ impl Panel {
                 ui.weak("Po odeslání zadání tu uvidíte, jak si modely rozdělí práci.");
                 ui.add_space(10.);
                 if ui.button("Přehrát ukázku").clicked() {
-                    self.preview("demo");
-                    self.viewed = self.preview.as_ref().map(|view| view.born);
-                    self.demo = true;
-                    self.details = false;
-                    self.selected = Some(1);
-                    self.advance = Some(ui.input(|i| i.time) + 1.55);
+                    self.play_demo(Scene::Split, ui.input(|i| i.time));
                     ui.ctx().request_repaint();
                 }
                 ui.small("Bez volání modelů a spotřeby tokenů.");
             });
             return;
         }
-        if self.demo {
-            let close = ui
-                .horizontal(|ui| {
-                    ui.strong("Ukázka · zkušební data");
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.small_button("Zavřít").clicked()
-                    })
-                    .inner
-                })
-                .inner;
-            if close || views.len() > 1 {
-                self.demo = false;
-                self.preview = None;
-                self.advance = None;
-                self.selected = None;
-                ui.ctx().request_repaint();
+        if let Some(scene) = self.demo {
+            if self.picker(ui, scene, views.iter().any(|(_, v)| v.end.is_none())) {
                 return;
             }
+            views.retain(|(source, _)| *source == "Úloha");
         }
         if views.len() > 1 {
             ui.horizontal(|ui| {
@@ -243,7 +227,7 @@ impl Panel {
             .iter()
             .find(|(_, s)| self.chosen == Some(s.born))
             .unwrap_or(&views[0]);
-        if self.chosen.is_some_and(|id| id != view.born) {
+        if self.demo.is_none() && self.chosen.is_some_and(|id| id != view.born) {
             self.chosen = None;
         }
         // Step numbers start at one in every trace. An automatic source
@@ -282,6 +266,18 @@ impl Panel {
         let muted = color(dark, 0x575958, 0xbdbdb7);
         let title = if stopping {
             "Zastavuji…"
+        } else if self.demo == Some(Scene::Pair) && stage == Mode::Branch {
+            "Vzájemná kontrola"
+        } else if running.iter().any(|e| {
+            e.phase.number().is_some()
+                && view.steps.iter().any(|prev| {
+                    prev.phase.number() == e.phase.number()
+                        && prev.status == Status::Failed
+                        && prev.start < e.start
+                        && prev.model != e.model
+                })
+        }) {
+            "Převzetí úkolu"
         } else {
             heading(stage, &running)
         };
@@ -382,13 +378,24 @@ impl Panel {
                         } else if ui.small_button("Dál").clicked() {
                             self.advance = Some(time);
                         }
-                    } else if ui
-                        .small_button("Přehrát")
-                        .on_hover_text("Pouze přehraje kroky bez volání modelů.")
-                        .clicked()
-                    {
-                        self.selected = rows.iter().find(|e| replayable(e)).map(|s| s.id);
-                        self.advance = Some(time + 1.55);
+                    } else {
+                        if ui
+                            .small_button("Přehrát")
+                            .on_hover_text("Pouze přehraje kroky bez volání modelů.")
+                            .clicked()
+                        {
+                            self.selected = rows.iter().find(|e| replayable(e)).map(|s| s.id);
+                            self.advance = Some(time + 1.55);
+                        }
+                        if self.demo.is_none()
+                            && views.iter().all(|(_, v)| v.end.is_some())
+                            && ui.small_button("Ukázka")
+                                .on_hover_text("Pět ukázek bez volání modelů. Vlastní záznam zůstane zachovaný.")
+                                .clicked()
+                        {
+                            self.play_demo(Scene::Split, time);
+                            ui.ctx().request_repaint();
+                        }
                     }
                 } else if view.end.is_none()
                     && is_main
@@ -401,7 +408,7 @@ impl Panel {
             });
         });
         overview::draw(ui, &rows, seek);
-        if self.selected.is_some() && !self.demo {
+        if self.selected.is_some() && self.demo.is_none() {
             ui.small("Záznam · bez nových dotazů");
         }
         if !self.details {
@@ -591,6 +598,10 @@ fn row(
 impl Panel {
     // Self-contained example for the empty state and offline screenshot tests.
     pub fn preview(&mut self, mode: &str) {
+        if mode == "demo" {
+            self.preview = Some(Scene::Split.snapshot());
+            return;
+        }
         if mode == "idle" {
             return;
         }
@@ -632,7 +643,7 @@ impl Panel {
             .into_iter()
             .enumerate()
             {
-                let kind = if matches!(mode, "branch" | "demo") {
+                let kind = if mode == "branch" {
                     ["Programování", "Analýza", "Psaní"][i]
                 } else {
                     "Analýza"
@@ -649,14 +660,13 @@ impl Panel {
                     },
                 );
             }
-            if matches!(mode, "branch" | "demo") {
-                let demo = mode == "demo";
+            if mode == "branch" {
                 add(
                     Phase::Work(4, "Kontrola"),
                     Some(m("local", "ministral-3:3b")),
-                    if demo { 11 } else { 4 },
-                    demo.then_some(13),
-                    if demo { Status::Done } else { Status::Pending },
+                    4,
+                    None,
+                    Status::Pending,
                 );
             }
             if matches!(mode, "verify" | "review" | "done" | "error") {
@@ -672,7 +682,7 @@ impl Panel {
                     },
                 );
             }
-            if matches!(mode, "review" | "done" | "error" | "demo") {
+            if matches!(mode, "review" | "done" | "error") {
                 let end = mode != "review";
                 view.status = if mode == "error" {
                     Status::Failed
@@ -709,7 +719,7 @@ impl Panel {
                 );
             }
         }
-        if matches!(mode, "branch" | "demo") {
+        if mode == "branch" {
             steps[4].after = vec![1, 2];
             steps[4].batch = 2;
         }
