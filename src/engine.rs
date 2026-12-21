@@ -635,6 +635,22 @@ fn localized_exact_math_still_requires_an_unambiguous_request() {
     }
 }
 impl Job {
+    fn finish_answer(&self, run: &mut V, answer: String) {
+        run.as_object_mut().unwrap().remove("recovery");
+        run["result"] = json!(answer);
+        if !self.whole_mac
+            && matches!(self.skill.as_str(), "" | "agent")
+            && list(&run["proposals"]).is_empty()
+            && routing::creates_project(&self.task)
+        {
+            run["state"] = json!("failed");
+            run["error"] =
+                json!("Projekt nevznikl. Model nevrátil žádné změny souborů ke schválení.");
+        } else {
+            run["state"] = json!("done");
+        }
+    }
+
     pub fn execute(
         &self,
         db: &Store,
@@ -750,9 +766,7 @@ impl Job {
                 {
                     ds.retain_mut(|d| split_project(d, roots.len()));
                 }
-                r.as_object_mut().unwrap().remove("recovery");
-                r["result"] = json!(answer);
-                r["state"] = json!("done")
+                self.finish_answer(&mut r, answer);
             }
             Err(err) => {
                 r["error"] = json!(err.to_string());
@@ -1853,13 +1867,24 @@ impl Job {
                     match self
                         .trace
                         .measure(Phase::Tool("Projektový agent"), &model, || {
-                            ask(&model, level, &request, Some(work.path()), &[], stop)
+                            if let Some(f) = fixture {
+                                f(&model, &request)
+                            } else {
+                                ask(&model, level, &request, Some(work.path()), &[], stop)
+                            }
                         }) {
                         Ok(reply) => {
                             model.as_object_mut().unwrap().remove("endpoint");
                             db.record(&model, &reply.usage)?;
                             if staged {
                                 r["proposals"] = json!(work.proposals(stop)?);
+                            } else {
+                                // The reviewer may summarize the draft and omit file blocks.
+                                // Keep the agent's validated files available for approval.
+                                let changes = drafts::proposals(root, &reply.text);
+                                if !changes.is_empty() {
+                                    r["proposals"] = json!(changes);
+                                }
                             }
                             r["steps"].as_array_mut().ok_or("Chybí kroky")?.push(json!({"id":id(),"role":"coding","title":"Agent","state":"done","usage":reply.usage,"model":model,"output":reply.text,"notes":errors,"instructions":self.task,"dependsOn":[]}));
                             return Ok(reply.text);
@@ -2871,4 +2896,50 @@ fn quota_message_only_refers_to_selected_compatible_models() {
     assert!(no_model_message(&cfg, false).contains("opus"));
     assert!(no_model_message(&cfg, true).contains("gpt-6.2-sol"));
     assert!(!no_model_message(&json!({"effort":"Custom"}), false).contains("kvótu"));
+}
+
+#[test]
+fn custom_agent_keeps_file_proposals_when_review_only_summarizes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Store::init(dir.path().join("db"), None)?;
+    let folder = dir.path().join("workspace");
+    std::fs::create_dir(&folder)?;
+    let stop = AtomicBool::new(false);
+    let job = Job {
+        folder: Some(folder.clone()),
+        task: "Založ nový projekt".into(),
+        skill: "agent".into(),
+        settings: json!({"effort":"Custom", "effortModels":{"Custom":{"claude":{"sonnet":true}}}}),
+        ..Default::default()
+    };
+    let mut run = json!({"id":id(),"steps":[],"folder":Url::from_directory_path(&folder).unwrap().to_string()});
+    let fixture = |model: &V, question: &str| -> Result<Reply> {
+        assert_eq!(model["model"], "sonnet");
+        let text = if question.contains("Pro každou změnu vypiš") {
+            "<<<SOUBOR src/main.rs>>>\nfn main() {}\n<<<KONEC>>>"
+        } else {
+            "Připraveno ke schválení."
+        };
+        Ok(Reply {
+            text: text.into(),
+            usage: json!({"input":12,"output":6}),
+        })
+    };
+    let answer = job.work_using(&db, &stop, &|_| {}, &mut run, Some(&fixture))?;
+    job.finish_answer(&mut run, answer);
+    assert_eq!(run["result"], "Připraveno ke schválení.");
+    assert_eq!(run["state"], "done");
+    assert_eq!(run["proposals"][0]["path"], "src/main.rs");
+    assert!(!folder.join("src/main.rs").exists());
+    assert_eq!(backup::edit(&db, &mut run, &stop, None, false)?, 1);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("src/main.rs"))?,
+        "fn main() {}\n"
+    );
+    let mut empty = json!({"proposals":[]});
+    job.finish_answer(&mut empty, "Pouze popis".into());
+    assert_eq!(empty["state"], "failed");
+    assert_eq!(empty["result"], "Pouze popis");
+    assert!(empty["error"].is_string());
+    Ok(())
 }

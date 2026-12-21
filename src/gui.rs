@@ -279,6 +279,8 @@ struct App {
     prefs: bool,
     library: bool,
     info: String,
+    outgoing: Option<String>,
+    align_turn: bool,
     rx: Option<mpsc::Receiver<Event>>,
     stop: Arc<AtomicBool>,
 }
@@ -374,6 +376,8 @@ impl App {
             prefs: false,
             library: true,
             info: String::new(),
+            outgoing: None,
+            align_turn: false,
             rx: None,
             stop: Arc::default(),
         })
@@ -417,6 +421,33 @@ impl App {
             && self.photos.is_empty()
             && self.skill.is_empty()
     }
+    fn needs_destination(&self) -> bool {
+        self.project.is_none()
+            && matches!(self.skill.as_str(), "" | "agent")
+            && !(self.skill == "agent" && self.whole_mac)
+            && routing::creates_project(&self.input)
+    }
+
+    fn automatic_agent(&self, paid_only: bool, parallel: bool) -> bool {
+        if !self.skill.is_empty()
+            || parallel
+            || !paid_only
+            || !self.photos.is_empty()
+            || !self.features.docs.is_empty()
+            || self.settings["autoAgent"] == false
+            || self.settings["propose"] == true
+        {
+            return false;
+        }
+        // A project pool contains only enabled project-capable providers.
+        // Parallel planning can still hand off to a single workspace agent.
+        if self.project.is_some() && routing::creates_project(&self.input) {
+            return true;
+        }
+        matches!(s(&self.settings["effort"]), "Medium" | "High")
+            && self.settings["multi"] != true
+            && (self.project.is_some() || routing::Profile::classify(&self.input).project_action)
+    }
     fn new_chat(&mut self) {
         let folder = self.folder.clone();
         self.select(String::new());
@@ -439,6 +470,7 @@ impl App {
             self.folder = s(&r["originFolder"]).to_owned();
         }
         self.thread = t;
+        self.align_turn = !self.thread.is_empty();
         self.project = None;
         self.more.clear();
         self.classic.history.clear();
@@ -545,6 +577,12 @@ impl App {
             return;
         }
         let parallel = !has_docs && self.classic.parallel && self.can_parallel();
+        if self.needs_destination() {
+            self.info =
+                tr("Pro vytvoření projektu připojte cílovou složku a odešlete zadání znovu.")
+                    .into();
+            return;
+        }
         if engine::uses_graph(&self.skill) && self.project.is_none() {
             self.info = tr("Pro Graphify vyberte složku projektu.").into();
             return;
@@ -591,16 +629,16 @@ impl App {
             self.panels.setup = true;
             return;
         }
-        let automatic = !has_docs
-            && (self.project.is_some() || onzy::routing::Profile::classify(input).project_action)
-            && !parallel
-            && self.skill.is_empty()
-            && paid_only
-            && matches!(s(&self.settings["effort"]), "Medium" | "High")
-            && self.photos.is_empty()
-            && self.settings["autoAgent"] != false
-            && self.settings["multi"] != true
-            && self.settings["propose"] != true;
+        let automatic = self.automatic_agent(paid_only, parallel);
+        if self.skill.is_empty()
+            && !automatic
+            && self.settings["propose"] != true
+            && routing::creates_project(input)
+        {
+            self.info =
+                tr("Pro vytvoření souborů zvolte Agent · pracovní kopie bez příloh.").into();
+            return;
+        }
         if (automatic || self.skill == "agent") && self.project.is_none() {
             let name = list(&self.folders)
                 .iter()
@@ -672,7 +710,10 @@ impl App {
         self.classic.parallel = false;
         self.features.skip_rules = false;
         self.tools.sent_dictation(&self.db);
-        self.info = job.task.clone();
+        self.outgoing = Some(job.task.clone());
+        self.align_turn = true;
+        self.info = tr("Zpracovávám požadavek…").into();
+        ctx.request_repaint();
         #[cfg(windows)]
         if self.settings["whip"] != false {
             crate::win::sound();
@@ -819,6 +860,8 @@ impl App {
         while let Some(rx) = &self.rx {
             match rx.try_recv() {
                 Ok(Event::Deferred(task, photos, mut docs, all)) => {
+                    self.outgoing = None;
+                    self.align_turn = false;
                     self.classic.flow.trace.finish(flow::Status::Stopped);
                     if !docs.is_empty() {
                         docs.append(&mut self.features.docs);
@@ -873,6 +916,9 @@ impl App {
                         }
                         Ok(r) => {
                             if !remote {
+                                if self.outgoing.take().is_some() && self.thread != thread(&r) {
+                                    self.align_turn = true;
+                                }
                                 if self.project.is_none() && r["skill"] == "agent" {
                                     self.project = local_path(&r["folder"]);
                                 }
@@ -896,10 +942,14 @@ impl App {
                                 self.assign();
                             }
                         }
-                        Err(e) => self.info = tr(&e).to_owned(),
+                        Err(e) => {
+                            self.restore_outgoing();
+                            self.info = tr(&e).to_owned();
+                        }
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    self.restore_outgoing();
                     self.classic.flow.trace.finish(flow::Status::Failed);
                     self.classic.checks.finish(std::time::Instant::now());
                     self.rx = None;
@@ -910,6 +960,17 @@ impl App {
             }
         }
     }
+    fn restore_outgoing(&mut self) {
+        if let Some(task) = self.outgoing.take() {
+            self.input = if self.input.is_empty() {
+                task
+            } else {
+                format!("{task}\n\n{}", self.input)
+            };
+            self.align_turn = false;
+        }
+    }
+
     fn side(&mut self, ui: &mut Ui) {
         self.history_header(ui);
         let mut selected = None;
@@ -1220,38 +1281,43 @@ impl App {
         });
     }
     fn conversation(&mut self, ui: &mut Ui) {
+        let mut retry_project = None;
         let mut action = None;
         let mut restore = None;
         let mut batch = None;
 
         let mut finish = None;
         let mut resume = None;
+        let height = ui.available_height();
+        let align_turn = std::mem::take(&mut self.align_turn);
         ScrollArea::vertical()
             .id_salt(("chat", &self.thread))
-            .stick_to_bottom(true)
+            .animated(false)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if self.thread.is_empty() {
+                if self.thread.is_empty() && self.outgoing.is_none() {
                     self.welcome(ui);
                     return;
                 }
+                let mut last_turn = None;
                 for (i, r) in self
                     .runs
                     .iter()
                     .enumerate()
                     .filter(|(_, r)| thread(r) == self.thread)
                 {
-                    ui.add_space(14.);
-                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        Frame::new()
-                            .fill(raised(ui))
-                            .corner_radius(18)
-                            .inner_margin(Margin::symmetric(16, 11))
-                            .show(ui, |ui| {
-                                ui.set_max_width((ui.available_width() - 65.).max(120.));
-                                ui.label(RichText::new(s(&r["task"])).size(14.));
-                            });
-                    });
+                    last_turn = Some(chat_task(ui, s(&r["task"])));
+                    if r["folder"].is_null() && s(&r["skill"]).is_empty()
+                        && routing::creates_project(s(&r["task"]))
+                    {
+                        ui.weak(tr("Bez připojené složky se soubory nevytvořily."));
+                        if self.input.is_empty() && self.project.is_none() && self.skill.is_empty()
+                            && self.photos.is_empty() && self.features.docs.is_empty()
+                            && ui.add_enabled(self.rx.is_none(), Button::new(tr("Připojit složku a načíst zadání"))).clicked()
+                        {
+                            retry_project = Some(i);
+                        }
+                    }
                     if let Some(p) = r["folder"].as_str() {
                         ui.small(p);
                     }
@@ -1298,30 +1364,8 @@ impl App {
                             }
                         }
                     }
-                    if let Some(b)=r["budget"].as_str(){ui.weak(b);}
                     if !list(&r["sources"]).is_empty(){
                         ui.push_id(i,|ui|ui.collapsing(tr("Zdroje v přílohách"),|ui|{for source in list(&r["sources"]){ui.label(s(source));}}));
-                    }
-                    if let Some(note)=r["verification"].as_str(){ui.weak(tr(note));}
-                    for step in list(&r["steps"]) {
-                        ui.push_id(s(&step["id"]), |ui| {
-                            ui.collapsing(
-                                format!("{} · {}", s(&step["model"]["model"]), tr(s(&step["title"]))),
-                                |ui| {
-                                    for note in list(&step["notes"]) {
-                                        ui.weak(tr(s(note)));
-                                    }
-                                    ui.small(s(&step["instructions"]));
-                                    let tokens =
-                                        step["usage"]["input"].as_u64().unwrap_or_default()
-                                            + step["usage"]["output"].as_u64().unwrap_or_default();
-                                    if tokens > 0 {
-                                        ui.small(trf("{} tokenů", &[&onzy::lang::integer(tokens)]));
-                                    }
-                                    answer(ui, s(&step["output"]));
-                                },
-                            );
-                        });
                     }
                     if let Some(refs) = r["stack"].as_str() {
                         ui.collapsing(tr("Zdroje · Stack Overflow"), |ui| {
@@ -1336,6 +1380,9 @@ impl App {
                     }
                     let answer_text = s(&r["result"]);
                     answer(ui, answer_text.trim_end().trim_end_matches("<<<HOTOVO>>>"));
+                    if let Some(note) = r["verification"].as_str() {
+                        ui.weak(tr(note));
+                    }
                     if r["skill"] == "grilling"
                         && answer_text.trim_end().ends_with("<<<HOTOVO>>>")
                         && ui.button(tr("Potvrdit zadání a pokračovat")).clicked()
@@ -1413,9 +1460,8 @@ impl App {
                                 }
                             };
                             ui.push_id((i, j), |ui| {
-                                ui.collapsing(
-                                    trf("Návrh · {}", &[&(dir.join(s(&draft["path"])).display())]),
-                                    |ui| {
+                                let title = trf("Návrh · {}", &[&(dir.join(s(&draft["path"])).display())]);
+                                chat_header(ui, &title).id_salt(("proposal", s(&r["id"]), j)).show(ui, |ui| {
                                         ui.strong(tr("Původní obsah"));
                                         ui.code(
                                             draft["before"].as_str().unwrap_or(tr("(nový soubor)")),
@@ -1432,8 +1478,7 @@ impl App {
                                         {
                                             action = Some((i, j, dir.clone()));
                                         }
-                                    },
-                                );
+                                }).header_response.on_hover_text(&title);
                             });
                         }
                     }
@@ -1455,19 +1500,31 @@ impl App {
                     }else if r["state"]!="done" && (web(r)||r["skill"]=="agent"){
                         ui.weak(tr("Před opakováním ověřte, zda se změny již provedly. OnZy je automaticky nezopakuje."));
                     }
-                    if ui.small_button(tr("Exportovat výsledek")).clicked()
-                        && let Some(file) =
-                            rfd::FileDialog::new().set_file_name("OnZy.md").save_file()
-                        && let Err(e) = std::fs::write(file, s(&r["result"]))
-                    {
-                        self.info = e.to_string();
+                }
+                if let Some(task) = &self.outgoing {
+                    last_turn = Some(chat_task(ui, task));
+                    ui.spinner();
+                }
+                if let Some(top) = last_turn {
+                    // Keep enough space beneath a short turn for its prompt to
+                    // reach the top. Only jump once; respect scrolling later.
+                    ui.expand_to_include_rect(Rect::from_min_size(top, vec2(0., height)));
+                    if align_turn {
+                        ui.scroll_to_rect(Rect::from_min_size(top, Vec2::ZERO), Some(Align::Min));
+                        ui.ctx().request_discard("Align the latest chat turn");
                     }
-                    if ui.small_button(tr("Kopírovat")).clicked() {
-                        ui.ctx().copy_text(s(&r["result"]).to_owned())
-                    }
-                    ui.separator();
                 }
             });
+        if let Some(i) = retry_project
+            && let Some(path) = rfd::FileDialog::new().pick_folder()
+        {
+            self.attach(path);
+            self.input = s(&self.runs[i]["task"]).to_owned();
+            self.classic.focus = true;
+            self.classic.auto_apply = false;
+            self.classic.parallel = false;
+            self.info.clear();
+        }
         if let Some((i, until)) = resume {
             self.resume_run(ui.ctx(), i, until)
         }
@@ -1513,6 +1570,39 @@ impl App {
         }
     }
 }
+fn chat_task(ui: &mut Ui, task: &str) -> Pos2 {
+    let top = ui.next_widget_position();
+    ui.add_space(14.);
+    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+        Frame::new()
+            .fill(raised(ui))
+            .corner_radius(18)
+            .inner_margin(Margin::symmetric(16, 11))
+            .show(ui, |ui| {
+                ui.set_max_width((ui.available_width() - 65.).max(120.));
+                ui.add(
+                    Label::new(RichText::new(task).size(14.))
+                        .wrap()
+                        .halign(Align::Min),
+                );
+            });
+    });
+    top
+}
+
+// egui's CollapsingHeader normally lays out its text with Extend, even inside
+// a vertical ScrollArea. One long file path then widens the entire chat.
+fn chat_header(ui: &Ui, title: &str) -> CollapsingHeader {
+    let width = ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x;
+    let text = WidgetText::from(title).into_galley(
+        ui,
+        Some(TextWrapMode::Truncate),
+        width.max(1.),
+        TextStyle::Button,
+    );
+    CollapsingHeader::new(text)
+}
+
 fn preview_snapshot(ctx: &Context) {
     if std::env::var_os("ONZY_SMOKE").is_none() {
         return;
@@ -1882,5 +1972,123 @@ fn diagnostics_keep_current_thread() -> onzy::Result<()> {
     assert!(app.runs.is_empty());
     assert_eq!(app.thread, "current");
     assert_eq!(app.info, "Souhrn");
+    Ok(())
+}
+
+#[test]
+fn project_creation_waits_for_a_folder_and_respects_custom_selection() -> onzy::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(dir.path().join("db"), None)?)?;
+    app.settings = json!({"effort":"Custom","multi":true});
+    let task = "Založ v připojené složce nový projekt.";
+    app.input = task.into();
+    app.send(&Context::default());
+    assert_eq!(app.input, task);
+    assert!(!app.info.is_empty() && app.rx.is_none() && app.db.runs()?.is_empty());
+    assert!(app.project.is_none());
+    app.attach(dir.path().to_owned());
+    assert!(!app.needs_destination());
+    assert!(!app.automatic_agent(false, false));
+    assert!(app.automatic_agent(true, false));
+    app.settings["autoAgent"] = json!(false);
+    assert!(!app.automatic_agent(true, false));
+    app.input = "Jak založit projekt?".into();
+    app.settings["autoAgent"] = json!(true);
+    assert!(!app.automatic_agent(true, false));
+    Ok(())
+}
+
+#[test]
+fn chat_anchors_pending_and_completed_turns_without_internal_details() -> onzy::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(dir.path().to_owned(), None)?)?;
+    let ctx = Context::default();
+    let frame = |app: &mut App, width, bottom| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 420.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    if bottom {
+                        let id = ui.make_persistent_id(Id::new(("chat", &app.thread)));
+                        let mut scroll = scroll_area::State::load(ctx, id).unwrap();
+                        scroll.offset.y = 100_000.;
+                        scroll.store(ctx, id);
+                    }
+                    app.conversation(ui);
+                });
+            },
+        )
+    };
+    let task = "Začátek zadání s českými znaky. ".repeat(5);
+    let response = "Výsledek bez zkrácení. ".repeat(4);
+    for width in [395., 720.] {
+        for follow_up in [false, true] {
+            app.runs.clear();
+            app.thread = if follow_up {
+                "existing".into()
+            } else {
+                String::new()
+            };
+            if follow_up {
+                app.runs.push(
+                    json!({"id":"existing","task":"Starší zpráva","result":"text\n".repeat(90)}),
+                );
+            }
+            app.align_turn = true;
+            app.outgoing = Some(task.clone());
+            app.info = "INTERNAL_PROGRESS".into();
+            let (tx, rx) = mpsc::channel();
+            app.rx = Some(rx);
+            for finished in [false, true] {
+                if finished {
+                    let result = format!(
+                        "{response}\n{}\n{}Konec odpovědi",
+                        "a".repeat(250),
+                        "další řádek\n".repeat(70)
+                    );
+                    let thread = if follow_up { "existing" } else { "new" };
+                    tx.send(Event::Done(Ok(json!({"id":"new","thread":thread,"state":"done","task":task,"result":result,"budget":"INTERNAL_BUDGET","steps":[{"id":"s","title":"INTERNAL_STEP".repeat(75)}]}))))?;
+                    app.poll();
+                    assert!(app.outgoing.is_none());
+                }
+                let _ = frame(&mut app, width, false);
+                let out = frame(&mut app, width, false);
+                let mut prompts = 0;
+                let mut replies = 0;
+                for item in out.shapes {
+                    let Shape::Text(t) = item.shape else { continue };
+                    let text = t.galley.text();
+                    assert!(!text.contains("INTERNAL_"));
+                    assert!(text != tr("Exportovat výsledek") && text != tr("Kopírovat"));
+                    if text == task {
+                        prompts += 1;
+                        assert!((0.0..65.).contains(&t.pos.y), "prompt at {:?}", t.pos);
+                    }
+                    if text == response {
+                        replies += 1;
+                        assert!(t.pos.y > 0. && t.pos.y < 380.);
+                    }
+                    assert!(
+                        t.pos.x >= 0. && t.pos.x + t.galley.size().x <= width + 1.,
+                        "text outside {width} at {:?}",
+                        t.pos
+                    );
+                }
+                assert_eq!((prompts, replies), (1, usize::from(finished)));
+            }
+            let _ = frame(&mut app, width, true);
+            let bottom = frame(&mut app, width, false);
+            assert!(
+                bottom
+                    .shapes
+                    .iter()
+                    .any(|item| matches!(&item.shape, Shape::Text(t)
+                if t.galley.text() == "Konec odpovědi" && (360.0..420.).contains(&t.pos.y)))
+            );
+        }
+    }
     Ok(())
 }

@@ -263,10 +263,13 @@ pub(super) fn answer(ui: &mut Ui, text: &str) {
             code.push_str(line);
             code.push('\n');
         } else if line.starts_with('#') {
-            ui.label(
-                RichText::new(line.trim_start_matches('#').trim())
-                    .size(18.)
-                    .strong(),
+            ui.add(
+                Label::new(
+                    RichText::new(line.trim_start_matches('#').trim())
+                        .size(18.)
+                        .strong(),
+                )
+                .wrap(),
             );
         } else if line.is_empty() {
             ui.add_space(4.);
@@ -291,7 +294,7 @@ pub(super) fn answer(ui: &mut Ui, text: &str) {
                     },
                 )
             }
-            ui.label(job);
+            ui.add(Label::new(job).wrap());
         }
     }
     if let Some(code) = block {
@@ -307,7 +310,7 @@ fn code_block(ui: &mut Ui, code: String) {
             if ui.small_button(tr("Kopírovat kód")).clicked() {
                 ui.ctx().copy_text(code.clone())
             }
-            ui.monospace(code.trim_end());
+            ui.add(Label::new(RichText::new(code.trim_end()).monospace()).wrap());
         });
 }
 fn quota_row(ui: &mut Ui, label: &str, used: f64, reset: i64, now: i64) {
@@ -1215,10 +1218,18 @@ impl App {
             ui.label(&self.tools.note);
         }
 
-        if !self.info.is_empty() {
+        if self.outgoing.is_none() && !self.info.is_empty() {
             ui.horizontal(|ui| {
                 if self.rx.is_some() {
                     ui.spinner();
+                }
+                if self.rx.is_none()
+                    && self.needs_destination()
+                    && ui.button(tr("Přidat složky")).clicked()
+                    && let Some(path) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.attach(path);
+                    self.info.clear();
                 }
                 ui.add(Label::new(&self.info).truncate())
                     .on_hover_text(&self.info);

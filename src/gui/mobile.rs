@@ -268,6 +268,12 @@ impl App {
         if data.get("effort").is_some() && data["effort"] != cfg["effort"] {
             return error(409, "Výběr se změnil na počítači. Zkuste to znovu.");
         }
+        if routing::creates_project(text) {
+            return error(
+                409,
+                "Pro vytvoření projektu připojte cílovou složku na počítači.",
+            );
+        }
         if !self
             .mobile_models(&cfg)
             .iter()

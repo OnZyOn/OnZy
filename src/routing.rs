@@ -21,6 +21,90 @@ fn contains(text: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| text.contains(needle))
 }
 
+/// A direct creation command needs a destination and actual file changes.
+/// Keep this narrower than project_action, which also includes code discussions.
+pub fn creates_project(task: &str) -> bool {
+    let start = task
+        .trim()
+        .chars()
+        .take(180)
+        .collect::<String>()
+        .to_lowercase();
+    let mut words = start
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty());
+    let verb = words.find(|w| !matches!(*w, "prosím" | "prosim" | "please" | "bitte"));
+    if !matches!(
+        verb,
+        Some(
+            "založ"
+                | "zaloz"
+                | "vytvoř"
+                | "vytvor"
+                | "create"
+                | "scaffold"
+                | "erstelle"
+                | "crea"
+                | "crée"
+        )
+    ) {
+        return false;
+    }
+    for word in words.by_ref().take(9) {
+        match word {
+            "project" => {
+                return !matches!(
+                    words.next(),
+                    Some(
+                        "plan"
+                            | "proposal"
+                            | "brief"
+                            | "outline"
+                            | "description"
+                            | "summary"
+                            | "name"
+                            | "logo"
+                            | "report"
+                            | "idea"
+                    )
+                );
+            }
+            "projekt" | "proyecto" | "projet" => return true,
+            "návrh" | "plán" | "návod" | "popis" | "ukázku" | "prompt" | "plan" | "guide"
+            | "example" | "outline" | "description" | "proposal" | "specification" | "logo"
+            | "name" | "text" | "summary" | "report" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+#[test]
+fn project_creation_requires_a_direct_instruction() {
+    for task in [
+        "Založ v připojené složce nový projekt.",
+        "Prosím, vytvoř projekt v Rustu.",
+        "Create a Rust project in the attached folder.",
+        "Erstelle ein neues Projekt",
+        "Crea un proyecto",
+        "Crée un projet",
+    ] {
+        assert!(creates_project(task), "{task}");
+        assert!(Profile::classify(task).project_action);
+    }
+    for task in [
+        "Jak založit projekt?",
+        "Vytvoř návrh pro projekt",
+        "Přelož: založ projekt",
+        "Create a plan for the project",
+        "Create a project plan",
+        "Create a logo for my project",
+        "Vytvoř text o přírodě",
+    ] {
+        assert!(!creates_project(task), "{task}");
+    }
+}
+
 #[test]
 fn common_tasks_are_routed_by_request_language_not_ui_language() {
     for (writing, reasoning, hard, code, sequence, json) in [
@@ -242,25 +326,26 @@ impl Profile {
             "traceback",
             "pull request",
         ]);
-        let project_action = has(&[
-            "v projektu",
-            "v repozitáři",
-            "v souboru",
-            "do souboru",
-            "soubory",
-            "vytvoř aplikaci",
-            "vytvoř projekt",
-            "oprav aplikaci",
-            "implementuj",
-            "refaktor",
-            "spusť test",
-            "přidej do aplikace",
-            "uprav aplikaci",
-            "in the repo",
-            "in the project",
-            "edit the file",
-            "run tests",
-        ]);
+        let project_action = creates_project(text)
+            || has(&[
+                "v projektu",
+                "v repozitáři",
+                "v souboru",
+                "do souboru",
+                "soubory",
+                "vytvoř aplikaci",
+                "vytvoř projekt",
+                "oprav aplikaci",
+                "implementuj",
+                "refaktor",
+                "spusť test",
+                "přidej do aplikace",
+                "uprav aplikaci",
+                "in the repo",
+                "in the project",
+                "edit the file",
+                "run tests",
+            ]);
         let writing = has(&[
             "přelož",
             "vytvoř text",

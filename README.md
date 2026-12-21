@@ -27,6 +27,12 @@ Kliknutím na náhled stáhnete celé video ve formátu MP4. První dvě ukázky
 
 V prostředním videu začíná každých deset sekund další scénář. V čase **0:10** si dva modely kontrolují odpovědi, v **0:20** se zapojí Playwright a Graphify, v **0:30** přichází nezávislý druhý názor a v **0:40** přebírá úkol náhradní model.
 
+## Chat a vytváření projektů
+
+Odeslané zadání se hned zobrazí nahoře v chatu. Dlouhé zprávy se zalamují podle šířky okna. Práci jednotlivých modelů můžete sledovat v záložce **Průběh**.
+
+Při zakládání projektu připojte na počítači cílovou složku a v panelu **Modely** zapněte dostupný model Claude nebo ChatGPT. V režimu **Custom** může OnZy spustit agenta v pracovní kopii. Po kontrole změn klikněte na **Uložit všechny návrhy**. U staršího zadání bez připojené složky použijte **Připojit složku a načíst zadání**, zkontrolujte text a odešlete jej znovu.
+
 ## Bible projektu
 
 V pravém panelu vedle **Průběhu** otevřete **Bibli**. Nahoře vidíte název složky OnZy. Každý požadavek napište na samostatný řádek a zvolte **Přidat** nebo stiskněte Enter. Shift + Enter vloží nový řádek. Najednou můžete vložit několik bodů. Celkový limit je 4 096 znaků.
