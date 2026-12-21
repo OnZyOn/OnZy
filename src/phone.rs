@@ -92,9 +92,11 @@ fn phone_page_translates_every_ui_key_without_exposing_other_strings() {
             .split_once("const dictionaries=")
             .unwrap()
             .1
-            .split_once(";\n")
+            .lines()
+            .next()
             .unwrap()
-            .0;
+            .strip_suffix(';')
+            .unwrap();
         let translations: serde_json::Value = serde_json::from_str(json).unwrap();
         let keys: std::collections::BTreeSet<_> = page
             .split("uiText('")
