@@ -1,4 +1,5 @@
 use super::*;
+use onzy::lang::{tr, trf};
 use onzy::reliability;
 #[derive(Default)]
 pub(super) struct Features {
@@ -14,7 +15,7 @@ impl App {
     pub(super) fn feature_windows(&mut self, ctx: &Context) {
         if let Some(id) = self.features.editing.clone() {
             let mut open = true;
-            Window::new("Bible projektu")
+            Window::new(tr("Bible projektu"))
                 .collapsible(false)
                 .open(&mut open)
                 .default_width(345.)
@@ -28,7 +29,7 @@ impl App {
         }
         if let Some(text) = &self.features.report {
             let mut open = true;
-            Window::new("Test modelů a funkcí")
+            Window::new(tr("Test modelů a funkcí"))
                 .open(&mut open)
                 .default_width(510.)
                 .collapsible(false)
@@ -53,23 +54,23 @@ impl App {
         let stop = self.stop.clone();
         let ctx = ctx.clone();
         let trace = self.classic.flow.start();
-        self.info = "Obnovuji dokončené kroky…".into();
+        self.info = tr("Obnovuji dokončené kroky…").into();
         std::thread::spawn(move || {
             let wait = (chrono::Utc::now().timestamp() < until)
                 .then(|| trace.begin(flow::Phase::Delay, &V::Null));
             let mut last = -1;
             while chrono::Utc::now().timestamp() < until {
                 if stop.load(Ordering::Relaxed) {
-                    let _ = tx.send(Event::Done(Err("Čekání zrušeno.".into())));
+                    let _ = tx.send(Event::Done(Err(tr("Čekání zrušeno.").into())));
                     ctx.request_repaint();
                     return;
                 }
                 let now = chrono::Utc::now().timestamp();
                 if now != last {
                     last = now;
-                    let _ = tx.send(Event::Progress(format!(
+                    let _ = tx.send(Event::Progress(trf(
                         "Obnova limitu · {}",
-                        accounts::countdown(until, now)
+                        &[&(accounts::countdown(until, now))],
                     )));
                     ctx.request_repaint();
                 }

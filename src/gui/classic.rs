@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(unix)]
 use eframe::egui::emath::GuiRounding;
+use onzy::lang::{tr, trf};
 use std::time::{Duration, Instant};
 #[derive(Default, Copy, Clone, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -303,13 +304,14 @@ fn code_block(ui: &mut Ui, code: String) {
         .corner_radius(10)
         .inner_margin(10)
         .show(ui, |ui| {
-            if ui.small_button("Kopírovat kód").clicked() {
+            if ui.small_button(tr("Kopírovat kód")).clicked() {
                 ui.ctx().copy_text(code.clone())
             }
             ui.monospace(code.trim_end());
         });
 }
 fn quota_row(ui: &mut Ui, label: &str, used: f64, reset: i64, now: i64) {
+    let label = tr(label);
     let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 17.), Sense::hover());
     let fg = ui.visuals().text_color();
     let accent = if used >= 90. {
@@ -318,14 +320,18 @@ fn quota_row(ui: &mut Ui, label: &str, used: f64, reset: i64, now: i64) {
         ui.visuals().hyperlink_color
     };
     let p = ui.painter();
-    p.text(
+    let label_rect = p.text(
         r.left_center(),
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(11.),
         fg,
     );
-    let track = Rect::from_center_size(r.left_center() + vec2(65., 0.), vec2(46., 4.));
+    let track_left = (label_rect.right() + 5.).max(r.left() + 42.);
+    let track = Rect::from_min_max(
+        pos2(track_left, r.center().y - 2.),
+        pos2(r.left() + 88., r.center().y + 2.),
+    );
     p.rect_filled(track, 2, color(ui.visuals().dark_mode, 0xdededa, 0x444442));
     if used > 0. {
         p.rect_filled(
@@ -352,18 +358,22 @@ fn quota_row(ui: &mut Ui, label: &str, used: f64, reset: i64, now: i64) {
         fg,
     );
     if let Some(time) = chrono::DateTime::from_timestamp(reset, 0) {
-        response.on_hover_text(format!(
+        response.on_hover_text(trf(
             "Vyčerpáno {} · obnova {}",
-            accounts::percent(used),
-            time.with_timezone(&chrono::Local).format("%d. %m. %H:%M")
+            &[
+                &(accounts::percent(used)),
+                &(time
+                    .with_timezone(&chrono::Local)
+                    .format(onzy::lang::current().date_time())),
+            ],
         ));
     }
 }
 
 pub(super) fn token_count(saved: u64, live: Option<u64>) -> String {
     match live {
-        Some(n) => format!("≈{}", saved + n),
-        None => saved.to_string(),
+        Some(n) => format!("≈{}", onzy::lang::integer(saved.saturating_add(n))),
+        None => onzy::lang::integer(saved),
     }
 }
 
@@ -396,11 +406,23 @@ impl App {
                 ui.image((logo.id(), Vec2::splat(56.)));
                 ui.add_space(5.);
             }
-            ui.label(RichText::new("Co dnes uděláme?").font(bold(30.)).strong());
+            ui.label(
+                RichText::new(tr("Co dnes uděláme?"))
+                    .font(bold(30.))
+                    .strong(),
+            );
             ui.add_space(11.);
             for (i, (name, title, col)) in [
-                ("folder.badge.gearshape", "Zkontrolovat projekt", 0x198bff),
-                ("bubble.left.and.bubble.right", "Upřesnit zadání", 0xb54bd9),
+                (
+                    "folder.badge.gearshape",
+                    tr("Zkontrolovat projekt"),
+                    0x198bff,
+                ),
+                (
+                    "bubble.left.and.bubble.right",
+                    tr("Upřesnit zadání"),
+                    0xb54bd9,
+                ),
             ]
             .into_iter()
             .enumerate()
@@ -444,7 +466,8 @@ impl App {
                         0 => {
                             self.choose();
                             if self.project.is_some() {
-                                self.input = "Projdi projekt a doporuč konkrétní zlepšení.".into();
+                                self.input =
+                                    tr("Projdi projekt a doporuč konkrétní zlepšení.").into();
                             }
                         }
                         _ => self.skill = "grilling".into(),
@@ -457,7 +480,7 @@ impl App {
     pub(super) fn history_header(&mut self, ui: &mut Ui) {
         ui.add(
             TextEdit::singleline(&mut self.filter)
-                .hint_text("Hledat v historii")
+                .hint_text(tr("Hledat v historii"))
                 .margin(Margin::symmetric(8, 5))
                 .desired_width(f32::INFINITY),
         );
@@ -477,22 +500,22 @@ impl App {
             ui.painter().text(
                 r.left_center() + vec2(35., 0.),
                 Align2::LEFT_CENTER,
-                "Nový úkol",
+                tr("Nový úkol"),
                 FontId::proportional(14.),
                 ui.visuals().text_color(),
             );
             if res.clicked() {
                 self.new_chat()
             }
-            if icon(ui, "folder.badge.plus", "Nová složka", false) {
+            if icon(ui, "folder.badge.plus", tr("Nová složka"), false) {
                 self.classic.naming = Some(String::new());
                 self.new_folder.clear()
             }
         });
-        ui.weak("Složky");
+        ui.weak(tr("Složky"));
         if list(&self.folders).is_empty()
             && ui
-                .add(Button::new("+   Vytvořit první složku").frame(false))
+                .add(Button::new(tr("+   Vytvořit první složku")).frame(false))
                 .clicked()
         {
             self.classic.naming = Some(String::new());
@@ -500,8 +523,8 @@ impl App {
         }
         if let Some(uid) = self.classic.naming.clone() {
             ui.horizontal(|ui|{
- let resp=ui.add(TextEdit::singleline(&mut self.new_folder).hint_text("Název složky").desired_width(ui.available_width()-78.));
- if (ui.small_button("Uložit").clicked()||resp.lost_focus()&&ui.input(|i|i.key_pressed(Key::Enter)))&&!self.new_folder.trim().is_empty(){
+ let resp=ui.add(TextEdit::singleline(&mut self.new_folder).hint_text(tr("Název složky")).desired_width(ui.available_width()-78.));
+ if (ui.small_button(tr("Uložit")).clicked()||resp.lost_focus()&&ui.input(|i|i.key_pressed(Key::Enter)))&&!self.new_folder.trim().is_empty(){
  let name=self.new_folder.trim().to_owned();
  if uid.is_empty(){let uid=id();if let Some(a)=self.folders.as_array_mut(){a.push(json!({"id":uid,"name":name,"workspace":uid,"threads":[],"collapsed":false}));}
  self.select(String::new());self.folder=uid;
@@ -520,10 +543,10 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 3.;
                 let w = (ui.available_width() - 39.) / 4.;
                 for (tab, label) in [
-                    (Tab::Models, "Modely"),
-                    (Tab::Prompts, "Prompty"),
-                    (Tab::Flow, "Průběh"),
-                    (Tab::Bible, "Bible"),
+                    (Tab::Models, tr("Modely")),
+                    (Tab::Prompts, tr("Prompty")),
+                    (Tab::Flow, tr("Průběh")),
+                    (Tab::Bible, tr("Bible")),
                 ] {
                     let (r, response) = ui.allocate_exact_size(vec2(w, 32.), Sense::click());
                     if response.clicked() {
@@ -557,7 +580,7 @@ impl App {
                     });
                     response.on_hover_cursor(CursorIcon::PointingHand);
                 }
-                if icon(ui, "xmark", "Skrýt postranní panel", false) {
+                if icon(ui, "xmark", tr("Skrýt postranní panel"), false) {
                     self.library = false
                 }
             },
@@ -585,36 +608,53 @@ impl App {
         let height = 26.;
         let gap = 6.;
         let test_width = 46.;
-        let period_width = 78.;
         let width = ui.available_width();
-        let service_width = width - test_width - period_width - 2. * gap;
+        // ComboBox::width is a minimum. A translated test button or date
+        // can grow, so reserve the measured date and give services the rest.
+        let period_width = [tr("Dnes"), tr("Měsíc")]
+            .into_iter()
+            .map(|text| {
+                let style = TextStyle::Button.resolve(ui.style());
+                let size = ui
+                    .painter()
+                    .layout_no_wrap(text.into(), style, ui.visuals().text_color())
+                    .size();
+                size.x.ceil()
+                    + ui.spacing().button_padding.x * 2.
+                    + ui.spacing().icon_width
+                    + ui.spacing().icon_spacing
+                    + 1.
+            })
+            .fold(78., f32::max);
         ui.allocate_ui_with_layout(vec2(width,height),Layout::left_to_right(Align::Center),|ui|{
             ui.spacing_mut().item_spacing.x=gap;
             ui.spacing_mut().interact_size.y=height;
-            let test=Button::new(RichText::new("Test").strong()).min_size(vec2(test_width,height));
+            let test=Button::new(RichText::new(tr("Test")).strong()).min_size(vec2(test_width,height));
             start=ui.add_enabled(self.rx.is_none() && !self.panels.busy(),test)
-                .on_hover_text("Ověří i funkce aplikace včetně průběhu úloh na zkušebních datech. Otestuje všechny modely povolených služeb bez ohledu na Effort. Čerpá i placené kvóty. U médií ověří instalaci.")
+                .on_hover_text(tr("Ověří i funkce aplikace včetně průběhu úloh na zkušebních datech. Otestuje všechny modely povolených služeb bez ohledu na Effort. Čerpá i placené kvóty. U médií ověří instalaci."))
                 .clicked();
+            let service_width = (ui.available_width() - period_width - gap).max(1.);
             ComboBox::from_id_salt("model_filter")
                 .width(service_width)
-                .selected_text(filter.map_or("Všechny služby", |i| SERVICES[i]))
+                .truncate()
+                .selected_text(filter.map_or(tr("Všechny služby"), |i| SERVICES[i]))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(filter, None, "Všechny služby");
+                    ui.selectable_value(filter, None, tr("Všechny služby"));
                     for (i, name) in SERVICES.iter().enumerate() {
                         ui.selectable_value(filter, Some(i), *name);
                     }
                 });
             ComboBox::from_id_salt("period")
                 .width(period_width)
-                .selected_text(if self.classic.monthly {"Měsíc"} else {"Dnes"})
+                .selected_text(if self.classic.monthly {tr("Měsíc")} else {tr("Dnes")})
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.classic.monthly, false, "Dnes");
-                    ui.selectable_value(&mut self.classic.monthly, true, "Tento měsíc");
+                    ui.selectable_value(&mut self.classic.monthly, false, tr("Dnes"));
+                    ui.selectable_value(&mut self.classic.monthly, true, tr("Tento měsíc"));
                 });
         });
         ui.add_space(5.);
         if !self.features.last_report.is_empty()
-            && ui.small_button("Výsledky posledního testu").clicked()
+            && ui.small_button(tr("Výsledky posledního testu")).clicked()
         {
             self.features.report = Some(self.features.last_report.clone());
         }
@@ -626,12 +666,12 @@ impl App {
                 (
                     "graphify",
                     "Graphify",
-                    "Vyžaduje složku projektu. Vytvoří mapu kódu.",
+                    tr("Vyžaduje složku projektu. Vytvoří mapu kódu."),
                 ),
                 (
                     "playwright",
                     "Playwright",
-                    "Vyžaduje schválenou doménu. S Graphify lze připojit projekt.",
+                    tr("Vyžaduje schválenou doménu. S Graphify lze připojit projekt."),
                 ),
             ] {
                 let mut checked = if key == "graphify" {
@@ -731,14 +771,14 @@ impl App {
         let heading = if self.panels.busy() && rows.iter().all(Vec::is_empty) {
             self.panels.notice.clone()
         } else if candidates.is_empty() {
-            format!("{mode} · Vyberte model")
+            trf("{} · Vyberte model", &[&(mode)])
         } else {
-            format!(
-                "{mode} · Zapnuto {}  ·  ★ Plán a kontrola",
-                candidates.len()
+            trf(
+                "{} · Zapnuto {}  ·  ★ Plán a kontrola",
+                &[&(mode), &(candidates.len())],
             )
         };
-        ui.add(Label::new(RichText::new(heading).size(12.).strong()).truncate()).on_hover_text("Kliknutím na název změníte výběr pro tento režim. Hvězdu má první zapnutý model vybrané služby Claude nebo ChatGPT. Pokud žádný není zapnutý, rozhoduje pořadí nabídky a u místních modelů vhodnost pro kontrolu. Filtr služeb nemění pořadí.");
+        ui.add(Label::new(RichText::new(heading).size(12.).strong()).truncate()).on_hover_text(tr("Kliknutím na název změníte výběr pro tento režim. Hvězdu má první zapnutý model vybrané služby Claude nebo ChatGPT. Pokud žádný není zapnutý, rozhoduje pořadí nabídky a u místních modelů vhodnost pro kontrolu. Filtr služeb nemění pořadí."));
         let mut open_local = None;
         ScrollArea::vertical()
             .id_salt(("models", filter))
@@ -762,20 +802,20 @@ impl App {
                                 _ => self.panels.accounts = true,
                             }
                         }
-                        if i==2 && ui.small_button("Katalog").clicked(){self.free_catalog.open=true;}
-                        if i == 3 && ui.small_button("Katalog").clicked() {
+                        if i==2 && ui.small_button(tr("Katalog")).clicked(){self.free_catalog.open=true;}
+                        if i == 3 && ui.small_button(tr("Katalog")).clicked() {
                             open_local = Some(true)
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let total=historical[i]+rows[i].iter().map(|(key,n)| n+live.get(*key).copied().unwrap_or_default()).sum::<u64>();
                             let response=counter::draw(ui,("service",period,i),total,bold(12.), self.settings["reduceMotion"]==true);
                             if rows[i].iter().any(|(key,_)|live.contains_key(*key)){
-                                response.on_hover_text("Spotřeba zahrnuje průběžný odhad.");
+                                response.on_hover_text(tr("Spotřeba zahrnuje průběžný odhad."));
                             }
                         });
                     });
                     if historical[i]>0{
-                        ui.weak(format!("Dřívější modely · {} tokenů",historical[i])).on_hover_text("Spotřeba modelů mimo aktuální nabídku je započtená v součtu služby.");
+                        ui.weak(trf("Dřívější modely · {} tokenů", &[&onzy::lang::integer(historical[i])])).on_hover_text(tr("Spotřeba modelů mimo aktuální nabídku je započtená v součtu služby."));
                     }
                     if i < 2 {
                         let profiles = || {
@@ -786,9 +826,9 @@ impl App {
                         };
                         let count = profiles().count();
                         for (_, index, st) in profiles() {
-                            let plan = st.plan.as_deref().unwrap_or("Tarif neuveden");
+                            let plan = st.plan.as_deref().unwrap_or(tr("Tarif neuveden"));
                             let prefix = if count > 1 {
-                                format!("Účet {} · ", index + 1)
+                                trf("Účet {} · ", &[&(index + 1)])
                             } else {
                                 String::new()
                             };
@@ -800,7 +840,7 @@ impl App {
                                 {
                                     quota_row(ui, label, *used, *reset, now);
                                 } else {
-                                    ui.small(format!("{label} · limit neuveden"));
+                                    ui.small(trf("{} · limit neuveden", &[&tr(label)]));
                                 }
                             }
                         }
@@ -811,7 +851,7 @@ impl App {
                                 self.panels.profiles.iter().find(|(k, _, _)| *k == key)
                             {
                                 if st.limits.is_empty() {
-                                    ui.small(format!("{label} · kvóta nedostupná"));
+                                    ui.small(trf("{} · kvóta nedostupná", &[&(label)]));
                                 } else {
                                     ui.small(label);
                                     for (title, p, reset, _) in &st.limits {
@@ -822,7 +862,7 @@ impl App {
                         }
                     }
                     if i == 3 && rows[i].is_empty() {
-                        ui.weak("Žádné stažené modely");
+                        ui.weak(tr("Žádné stažené modely"));
                     }
                     for (model, n) in &rows[i] {
                         ui.horizontal(|ui| {
@@ -861,7 +901,7 @@ impl App {
                                     self.classic.checks.mark(ui,model,label);
                                     let text=RichText::new(label).size(12.);
                                     let text=if enabled || running{text.strong().color(ui.visuals().strong_text_color())}else{text.weak()};
-                                    let mut tip=if !text_model{"Mediální model se používá v nástroji Local."}else if !engine::permitted(&self.settings,service){"Kliknutím povolíte službu a vyberete model."}else if !selected && self.settings["effort"]=="Free" && matches!(service,"claude"|"chatgpt"|"copilot"){"Zapnutí může čerpat předplatné."}else if selected&&!enabled{"Zapnuto, ale model nepodporuje aktuální typ úlohy. Kliknutím vypnete."}else if review{"Plánování a závěrečná kontrola · kliknutím vypnete"}else if enabled{"Kliknutím vypnete model"}else{"Kliknutím zapnete model"};
+                                    let mut tip=if !text_model{tr("Mediální model se používá v nástroji Local.")}else if !engine::permitted(&self.settings,service){tr("Kliknutím povolíte službu a vyberete model.")}else if !selected && self.settings["effort"]=="Free" && matches!(service,"claude"|"chatgpt"|"copilot"){tr("Zapnutí může čerpat předplatné.")}else if selected&&!enabled{tr("Zapnuto, ale model nepodporuje aktuální typ úlohy. Kliknutím vypnete.")}else if review{tr("Plánování a závěrečná kontrola · kliknutím vypnete")}else if enabled{tr("Kliknutím vypnete model")}else{tr("Kliknutím zapnete model")};
                                     let pause=if i==2 {availability::paused(model)} else {None};
                                     if let Some(reason)=pause.as_deref(){tip=reason;}
                                     let response=ui.add(Label::new(text).truncate().sense(if can_toggle{Sense::click()}else{Sense::hover()})).on_hover_text(format!("{model}\n{tip}"));
@@ -881,7 +921,7 @@ impl App {
                                     }, self.settings["reduceMotion"]==true,
                                 );
                                 if extra.is_some(){
-                                    response.on_hover_text("Průběžný odhad spotřeby. Po dokončení se zobrazí údaj služby.");
+                                    response.on_hover_text(tr("Průběžný odhad spotřeby. Po dokončení se zobrazí údaj služby."));
                                 }
                             });
                         });
@@ -915,19 +955,37 @@ impl App {
             }
         }
         if let Some((service, model, mode)) = self.classic.confirm_model.clone() {
-            let result=Modal::new(Id::new("enable_effort_model")).show(ui.ctx(),|ui|{
+            let result = Modal::new(Id::new("enable_effort_model")).show(ui.ctx(), |ui| {
                 ui.set_width(330.);
-                if modal_heading(ui,&format!("Zapnout {model} v režimu {mode}?")){ui.close();return;}
-                if !engine::permitted(&self.settings,service){ui.label(format!("Tím také povolíte službu {service} v nastavení aplikace pro všechny režimy."));}
-                if matches!(service,"claude"|"chatgpt"|"copilot"){ui.label("Úlohy i testy mohou čerpat předplatné nebo placenou kvótu.");}
-                ui.horizontal(|ui|{
-                    if ui.button("Zapnout").clicked() && self.settings["effort"]==mode {
-                        if let Some(off)=self.settings["off"].as_array_mut(){off.retain(|v|v!=service);}
-                        if !engine::selected(&self.settings,service,&model){engine::toggle_model(&mut self.settings,service,&model);}
+                if modal_heading(ui, &trf("Zapnout {} v režimu {}?", &[&(model), &(mode)])) {
+                    ui.close();
+                    return;
+                }
+                if !engine::permitted(&self.settings, service) {
+                    ui.label(trf(
+                        "Tím také povolíte službu {} v nastavení aplikace pro všechny režimy.",
+                        &[&(service)],
+                    ));
+                }
+                if matches!(service, "claude" | "chatgpt" | "copilot") {
+                    ui.label(tr(
+                        "Úlohy i testy mohou čerpat předplatné nebo placenou kvótu.",
+                    ));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Zapnout")).clicked() && self.settings["effort"] == mode {
+                        if let Some(off) = self.settings["off"].as_array_mut() {
+                            off.retain(|v| v != service);
+                        }
+                        if !engine::selected(&self.settings, service, &model) {
+                            engine::toggle_model(&mut self.settings, service, &model);
+                        }
                         self.save("settings.json");
-                        self.classic.confirm_model=None;
+                        self.classic.confirm_model = None;
                     }
-                    if ui.button("Zrušit").clicked(){self.classic.confirm_model=None;}
+                    if ui.button(tr("Zrušit")).clicked() {
+                        self.classic.confirm_model = None;
+                    }
                 });
             });
             if result.should_close() {
@@ -971,32 +1029,32 @@ impl App {
                 if toolbar_icon(
                     ui,
                     "sidebar.right",
-                    "Modely, prompty, průběh a Bible",
+                    tr("Modely, prompty, průběh a Bible"),
                     self.library,
                 ) {
                     self.library = !self.library;
                     self.tools.browser.open = false
                 }
-                if toolbar_icon(ui, "globe", "Prohlížeč", self.tools.browser.open) {
+                if toolbar_icon(ui, "globe", tr("Prohlížeč"), self.tools.browser.open) {
                     self.tools.browser.open = !self.tools.browser.open;
                     self.library = false;
                 }
                 if toolbar_icon(
                     ui,
                     "puzzlepiece.extension",
-                    "Konektory, diktování a Stack Overflow",
+                    tr("Konektory, diktování a Stack Overflow"),
                     self.tools.open,
                 ) {
                     self.tools.open = !self.tools.open
                 }
-                if toolbar_icon(ui, "iphone", "Telefon", self.phone.is_some()) {
+                if toolbar_icon(ui, "iphone", tr("Telefon"), self.phone.is_some()) {
                     self.classic.section = 5;
                     self.prefs = true
                 }
                 if toolbar_icon(
                     ui,
                     "cup.and.saucer",
-                    "Neuspávat počítač",
+                    tr("Neuspávat počítač"),
                     self.wake.is_some(),
                 ) && self.wake.take().is_none()
                 {
@@ -1015,17 +1073,21 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.;
-                section_label(ui, "Dovednosti");
+                section_label(ui, tr("Dovednosti"));
                 for ((key, label), (image, hint)) in SKILLS.iter().skip(1).zip([
-                    ("person.crop.circle", "Úpravy projektu v pracovní kopii"),
-                    ("questionmark.bubble", "Otázky, dokud záměr není jasný"),
-                    ("character.book.closed", "Slovník pojmů a rozhodnutí"),
+                    ("person.crop.circle", tr("Úpravy projektu v pracovní kopii")),
+                    ("questionmark.bubble", tr("Otázky, dokud záměr není jasný")),
+                    ("character.book.closed", tr("Slovník pojmů a rozhodnutí")),
                 ]) {
                     let selected = self.skill == *key;
                     if row(
                         ui,
                         if selected { "checkmark" } else { image },
-                        if *key == "agent" { "Agent" } else { label },
+                        if *key == "agent" {
+                            tr("Agent")
+                        } else {
+                            tr(label)
+                        },
                         hint,
                         selected,
                     )
@@ -1042,7 +1104,7 @@ impl App {
                 let mut remove = None;
                 let mut insert = None;
                 if !list(&self.prompts).is_empty() {
-                    section_label(ui, "Moje");
+                    section_label(ui, tr("Moje"));
                     for (i, p) in list(&self.prompts).iter().enumerate() {
                         let text = s(&p["text"]);
                         let response = row(ui, "bookmark", text, "", false).on_hover_text(text);
@@ -1050,7 +1112,7 @@ impl App {
                             insert = Some(text.to_owned())
                         }
                         response.context_menu(|ui| {
-                            if ui.button("Odebrat").clicked() {
+                            if ui.button(tr("Odebrat")).clicked() {
                                 remove = Some(i);
                                 ui.close()
                             }
@@ -1071,20 +1133,26 @@ impl App {
                     serde_json::from_str(include_str!("../templates.json")).expect("šablony")
                 });
                 for group in ["Psaní", "Kód", "Rozhodování"] {
-                    section_label(ui, group);
+                    section_label(ui, tr(group));
                     for p in list(&templates[group]) {
-                        if row(ui, s(&p["icon"]), s(&p["title"]), s(&p["hint"]), false)
-                            .on_hover_text(s(&p["text"]))
-                            .clicked()
+                        if row(
+                            ui,
+                            s(&p["icon"]),
+                            tr(s(&p["title"])),
+                            tr(s(&p["hint"])),
+                            false,
+                        )
+                        .on_hover_text(tr(s(&p["text"])))
+                        .clicked()
                         {
-                            self.insert(s(&p["text"]))
+                            self.insert(tr(s(&p["text"])))
                         }
                     }
                 }
             });
         ui.separator();
         ui.add_enabled_ui(!self.input.trim().is_empty(), |ui| {
-            if row(ui, "bookmark", "Uložit zadání jako prompt", "", false).clicked()
+            if row(ui, "bookmark", tr("Uložit zadání jako prompt"), "", false).clicked()
                 && let Some(a) = self.prompts.as_array_mut()
             {
                 a.push(json!({"id":id(),"text":self.input}));
@@ -1108,13 +1176,13 @@ impl App {
         {
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(self.input.is_empty(), Button::new("Obnovit diktát"))
+                    .add_enabled(self.input.is_empty(), Button::new(tr("Obnovit diktát")))
                     .clicked()
                 {
                     self.input = s(&self.tools.draft["input"]).to_owned();
                     self.tools.editing_draft = true;
                 }
-                if ui.small_button("Zahodit diktát").clicked() {
+                if ui.small_button(tr("Zahodit diktát")).clicked() {
                     self.tools.editing_draft = true;
                     self.tools.sent_dictation(&self.db);
                 }
@@ -1128,18 +1196,18 @@ impl App {
                 if ui
                     .small_button(if online {
                         if cfg!(windows) {
-                            "Povolit přepis přes Windows"
+                            tr("Povolit přepis přes Windows")
                         } else {
-                            "Povolit přepis přes Apple"
+                            tr("Povolit přepis přes Apple")
                         }
                     } else {
-                        "Dokončit"
+                        tr("Dokončit")
                     })
                     .clicked()
                 {
                     self.tools.confirm_dictation()
                 }
-                if ui.small_button("Zrušit").clicked() {
+                if ui.small_button(tr("Zrušit")).clicked() {
                     self.tools.voice = None;
                 }
             });
@@ -1157,7 +1225,7 @@ impl App {
             });
         }
         if self.runs.iter().any(|r| thread(r) == self.thread && web(r)) {
-            ui.label("Historie z prohlížeče je pouze pro čtení.");
+            ui.label(tr("Historie z prohlížeče je pouze pro čtení."));
             return;
         }
         if !self.folder.is_empty()
@@ -1167,13 +1235,13 @@ impl App {
                 .cloned()
         {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Složka · {}", s(&f["name"])));
-                if ui.small_button("Bible").clicked() {
+                ui.label(trf("Složka · {}", &[&(s(&f["name"]))]));
+                if ui.small_button(tr("Bible")).clicked() {
                     self.library = true;
                     self.classic.tab = Tab::Bible;
                 }
                 if !s(&f["rules"]).is_empty() {
-                    ui.checkbox(&mut self.features.skip_rules, "Vynechat jednou")
+                    ui.checkbox(&mut self.features.skip_rules, tr("Vynechat jednou"))
                         .on_hover_text(s(&f["rules"]));
                 }
                 if ui.small_button("×").clicked() {
@@ -1185,9 +1253,9 @@ impl App {
         }
         if self.whole_mac {
             ui.horizontal(|ui| {
-                ui.colored_label(Color32::ORANGE, "Ruční Agent · celý počítač");
+                ui.colored_label(Color32::ORANGE, tr("Ruční Agent · celý počítač"));
                 if ui
-                    .add_enabled(self.rx.is_none(), Button::new("Vypnout"))
+                    .add_enabled(self.rx.is_none(), Button::new(tr("Vypnout")))
                     .clicked()
                 {
                     self.whole_mac = false
@@ -1197,7 +1265,7 @@ impl App {
         if self.skill == "agent" && self.rx.is_none() {
             ui.checkbox(
                 &mut self.classic.auto_apply,
-                "Automaticky uložit změny tohoto úkolu do projektu",
+                tr("Automaticky uložit změny tohoto úkolu do projektu"),
             );
         }
         let old = (
@@ -1251,28 +1319,28 @@ impl App {
                             ComboBox::from_id_salt("delay")
                                 .width(100.)
                                 .selected_text(match self.delay {
-                                    0 => "Hned".into(),
-                                    13 => "Oba < 10 %".into(),
-                                    14 => "5 h < 10 %".into(),
-                                    t => format!("Za {t} h"),
+                                    0 => tr("Hned").into(),
+                                    13 => tr("Oba < 10 %").into(),
+                                    14 => tr("5 h < 10 %").into(),
+                                    t => trf("Za {} h", &[&t]),
                                 })
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.delay, 0, "Hned");
+                                    ui.selectable_value(&mut self.delay, 0, tr("Hned"));
                                     ui.selectable_value(
                                         &mut self.delay,
                                         13,
-                                        "Až oba limity klesnou pod 10 %",
+                                        tr("Až oba limity klesnou pod 10 %"),
                                     );
                                     ui.selectable_value(
                                         &mut self.delay,
                                         14,
-                                        "Až jeden 5h limit klesne pod 10 %",
+                                        tr("Až jeden 5h limit klesne pod 10 %"),
                                     );
                                     for i in 1..=12 {
                                         ui.selectable_value(
                                             &mut self.delay,
                                             i,
-                                            format!("Za {i} h"),
+                                            trf("Za {} h", &[&i]),
                                         );
                                     }
                                 });
@@ -1304,7 +1372,7 @@ impl App {
                 if self.skill == engine::GRAPH_WEB
                     && ui
                         .small_button("Graphify + Playwright ×")
-                        .on_hover_text("Vypnout oba nástroje")
+                        .on_hover_text(tr("Vypnout oba nástroje"))
                         .clicked()
                 {
                     self.skill.clear();
@@ -1312,7 +1380,7 @@ impl App {
                 ui.add(
                     TextEdit::singleline(&mut self.site)
                         .desired_width(ui.available_width())
-                        .hint_text("Povolit web · example.org"),
+                        .hint_text(tr("Povolit web · example.org")),
                 );
             });
         }
@@ -1324,22 +1392,22 @@ impl App {
             {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
-                    "Free · Výběr zahrnuje i služby s předplatným.",
+                    tr("Free · Výběr zahrnuje i služby s předplatným."),
                 );
             } else {
-                ui.small("Free · Pouze bezplatné modely a Local.");
+                ui.small(tr("Free · Pouze bezplatné modely a Local."));
             }
         }
         if !self.features.docs.is_empty() {
             ui.horizontal_wrapped(|ui|{
-                self.features.docs.retain(|p| !ui.small_button(format!("{} ×",p.file_name().unwrap_or_default().to_string_lossy())).on_hover_text("Odebrat dokument").clicked());
-                ui.checkbox(&mut self.features.all_pages,"Celý dokument").on_hover_text("Jinak použiji až osm nejrelevantnějších částí. Celá kontrola může vyžadovat více dotazů.");
+                self.features.docs.retain(|p| !ui.small_button(format!("{} ×",p.file_name().unwrap_or_default().to_string_lossy())).on_hover_text(tr("Odebrat dokument")).clicked());
+                ui.checkbox(&mut self.features.all_pages,tr("Celý dokument")).on_hover_text(tr("Jinak použiji až osm nejrelevantnějších částí. Celá kontrola může vyžadovat více dotazů."));
             });
         }
         if !self.photos.is_empty() {
             ui.checkbox(
                 &mut self.classic.vision,
-                "Modelu předat jen rozpoznaný text, kódy a popis z počítače",
+                tr("Modelu předat jen rozpoznaný text, kódy a popis z počítače"),
             );
             ui.horizontal_wrapped(|ui| {
                 self.classic.thumbs.retain(|p, _| self.photos.contains(p));
@@ -1366,7 +1434,7 @@ impl App {
                         ui.small(p.file_name().unwrap_or_default().to_string_lossy());
                     }
                     !ui.small_button("×")
-                        .on_hover_text("Odebrat fotku")
+                        .on_hover_text(tr("Odebrat fotku"))
                         .clicked()
                 });
             });
@@ -1375,17 +1443,17 @@ impl App {
             self.classic.parallel = false;
         }
         if self.classic.parallel {
-            ui.small("Souběžně · Jen tato zpráva bez historie");
+            ui.small(tr("Souběžně · Jen tato zpráva bez historie"));
         }
         let id = Id::new("compose");
         let enter = ui.memory(|m| m.has_focus(id))
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         let hint = if self.skill == "grilling" {
-            "Jaký nápad chcete upřesnit?"
+            tr("Jaký nápad chcete upřesnit?")
         } else if self.thread.is_empty() {
-            "Napište, co potřebujete"
+            tr("Napište, co potřebujete")
         } else {
-            "Navažte další zprávou"
+            tr("Navažte další zprávou")
         };
         ScrollArea::vertical()
             .id_salt("draft")
@@ -1421,20 +1489,20 @@ impl App {
                 }
             });
         ui.allocate_ui_with_layout(vec2(ui.available_width(),32.),Layout::left_to_right(Align::Center),|ui| {
-            if ui.small_button("+ Dokument").on_hover_text("PDF, DOCX, PPTX, TXT, CSV, MD").clicked()
-                && let Some(files)=rfd::FileDialog::new().add_filter("Dokumenty",&["pdf","docx","pptx","txt","csv","md"]).pick_files(){
+            if ui.small_button(tr("+ Dokument")).on_hover_text("PDF, DOCX, PPTX, TXT, CSV, MD").clicked()
+                && let Some(files)=rfd::FileDialog::new().add_filter(tr("Dokumenty"),&["pdf","docx","pptx","txt","csv","md"]).pick_files(){
                     self.features.docs.extend(files);self.features.docs.truncate(6);
                 }
-            if icon(ui, "photo", "Fotografie pro ChatGPT", false)
+            if icon(ui, "photo", tr("Fotografie pro ChatGPT"), false)
                 && let Some(files) = rfd::FileDialog::new()
-                    .add_filter("Fotky", &["jpg", "jpeg", "png", "heic"])
+                    .add_filter(tr("Fotky"), &["jpg", "jpeg", "png", "heic"])
                     .pick_files()
             {
                 self.photos.extend(files);
                 self.photos.truncate(6)
             }
             {
-                if icon(ui, "folder", "Přidat složky", false) {
+                if icon(ui, "folder", tr("Přidat složky"), false) {
                     self.choose()
                 }
                 let (r, res) = ui.allocate_exact_size(vec2(26., 26.), Sense::click());
@@ -1448,25 +1516,25 @@ impl App {
                 Popup::menu(&res).show(|ui| {
                     for (key, label) in SKILLS {
                         if ui
-                            .selectable_value(&mut self.skill, key.into(), label)
+                            .selectable_value(&mut self.skill, key.into(), tr(label))
                             .clicked()
                         {
                             ui.close()
                         }
                     }
                 });
-                res.on_hover_text("Dovednosti");
+                res.on_hover_text(tr("Dovednosti"));
                 if icon(
                     ui,
                     "globe",
-                    "Playwright pro schválený web",
+                    tr("Playwright pro schválený web"),
                     engine::uses_web(&self.skill),
                 ) {
                     let enabled=!engine::uses_web(&self.skill);
                     engine::set_tool(&mut self.skill,"playwright",enabled);
                 }
-                if self.can_parallel() && self.rx.is_none() && ui.selectable_label(self.classic.parallel,"Souběžně")
-                    .on_hover_text("Rozdělí zadání mezi dostupné modely podle režimu. Pro rychlé zpracování napište samostatné body na řádky s odrážkou (Shift+Enter).").clicked(){
+                if self.can_parallel() && self.rx.is_none() && ui.selectable_label(self.classic.parallel,tr("Souběžně"))
+                    .on_hover_text(tr("Rozdělí zadání mezi dostupné modely podle režimu. Pro rychlé zpracování napište samostatné body na řádky s odrážkou (Shift+Enter).")).clicked(){
                     self.classic.parallel = !self.classic.parallel;
                     self.classic.focus=true;
                 }
@@ -1483,7 +1551,7 @@ impl App {
                             .take(16)
                             .collect()
                     } else {
-                        format!("Složky · {}", 1 + self.more.len())
+                        trf("Složky · {}", &[&(1 + self.more.len())])
                     };
                     let mut remove = None;
                     ui.menu_button(label, |ui| {
@@ -1509,7 +1577,7 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.rx.is_some() {
-                    if ui.button("Zastavit").clicked() {
+                    if ui.button(tr("Zastavit")).clicked() {
                         self.stop.store(true, Ordering::Relaxed)
                     }
                 } else {
@@ -1522,13 +1590,13 @@ impl App {
                         if enabled { c } else { c.gamma_multiply(0.24) },
                     );
                     symbol(ui, "arrow.up", r.center(), 16., ui.visuals().panel_fill);
-                    if enabled && (res.on_hover_text("Odeslat").clicked() || enter) {
+                    if enabled && (res.on_hover_text(tr("Odeslat")).clicked() || enter) {
                         self.send(ui.ctx())
                     }
                     if icon(
                         ui,
                         "mic",
-                        "Diktovat bez odeslání",
+                        tr("Diktovat bez odeslání"),
                         self.tools.voice.is_some(),
                     ) {
                         self.tools.dictate()
@@ -1620,7 +1688,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui|{
-                    ui.add(Label::new(RichText::new("Aplikace i modely mohou dělat chyby. Důležité informace si ověřte.").size(11.5).weak()).wrap().halign(Align::Center));
+                    ui.add(Label::new(RichText::new(tr("Aplikace i modely mohou dělat chyby. Důležité informace si ověřte.")).size(11.5).weak()).wrap().halign(Align::Center));
                 });
                 let w = ui.available_width().min(752.);
                 ui.vertical_centered(|ui| {
@@ -1673,46 +1741,54 @@ const SKILLS: [(&str, &str); 4] = [
 fn effort_and_limit_text_stays_aligned_at_desktop_scales() {
     let ctx = Context::default();
     ctx.set_fonts(czech_fonts());
-    for scale in [1., 1.25, 1.5, 2.] {
-        ctx.set_pixels_per_point(scale);
-        for dark in [true, false] {
-            ctx.set_visuals(if dark {
-                Visuals::dark()
-            } else {
-                Visuals::light()
-            });
-            let out = ctx.run(RawInput::default(), |ctx| {
-                CentralPanel::default().show(ctx, |ui| {
-                    ui.set_width(280.);
-                    segment(
-                        ui,
-                        &mut json!("Medium"),
-                        &[
-                            ("Free", "Free"),
-                            ("Medium", "Medium"),
-                            ("High", "High"),
-                            ("Custom", "Custom"),
-                        ],
-                    );
-                    quota_row(ui, "Týden", 99.5, 598800, 0);
-                });
-            });
-            let boxes = out
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    Shape::Text(t) => Some(Rect::from_min_size(t.pos, t.galley.size())),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(boxes.len(), 7);
-            for row in [&boxes[..4], &boxes[4..]] {
-                for pair in row.windows(2) {
-                    assert!((pair[0].center().y - pair[1].center().y).abs() <= 1.);
-                    assert!(pair[0].max.x < pair[1].min.x);
+    for &language in onzy::lang::LANGUAGES {
+        language.scoped(|| {
+            for scale in [1., 1.25, 1.5, 2.] {
+                ctx.set_pixels_per_point(scale);
+                for dark in [true, false] {
+                    ctx.set_visuals(if dark {
+                        Visuals::dark()
+                    } else {
+                        Visuals::light()
+                    });
+                    let out = ctx.run(RawInput::default(), |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            ui.set_width(280.);
+                            segment(
+                                ui,
+                                &mut json!("Medium"),
+                                &[
+                                    ("Free", "Free"),
+                                    ("Medium", "Medium"),
+                                    ("High", "High"),
+                                    ("Custom", "Custom"),
+                                ],
+                            );
+                            ui.set_width(250.);
+                            quota_row(ui, "Týden", 99.5, 604740, 0);
+                        });
+                    });
+                    let boxes = out
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            Shape::Text(t) => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(boxes.len(), 7);
+                    for row in [&boxes[..4], &boxes[4..]] {
+                        for pair in row.windows(2) {
+                            assert!((pair[0].center().y - pair[1].center().y).abs() <= 1.);
+                            assert!(
+                                pair[0].max.x < pair[1].min.x,
+                                "{language:?} {scale} {pair:?}"
+                            );
+                        }
+                    }
                 }
             }
-        }
+        });
     }
 }
 
@@ -1775,7 +1851,7 @@ fn exercise_button(profile: TestProfile) -> onzy::Result<()> {
         .iter()
         .find_map(|s| {
             if let Shape::Text(t) = &s.shape
-                && t.galley.text() == "Test"
+                && t.galley.text() == tr("Test")
             {
                 Some(t.pos + t.galley.size() / 2.)
             } else {
@@ -1835,7 +1911,10 @@ fn exercise_button(profile: TestProfile) -> onzy::Result<()> {
     if live {
         eprintln!("{report}")
     }
-    assert!(report.contains("Funkce 8/8"), "{report}");
+    assert!(
+        report.contains(&format!("{} 8/8", tr("Funkce"))),
+        "{report}"
+    );
     let trace = app
         .classic
         .flow
@@ -1874,7 +1953,10 @@ fn exercise_button(profile: TestProfile) -> onzy::Result<()> {
 }
 #[test]
 fn test_button_checks_features_without_profiles() -> onzy::Result<()> {
-    exercise_button(TestProfile::Offline)
+    for &language in onzy::lang::LANGUAGES {
+        language.scoped(|| exercise_button(TestProfile::Offline))?;
+    }
+    Ok(())
 }
 #[test]
 #[ignore = "Uses signed-in accounts and live model quotas"]

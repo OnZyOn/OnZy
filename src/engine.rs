@@ -275,12 +275,12 @@ pub fn no_model_message(cfg: &V, photos: bool) -> String {
         }
     }
     if let Some((until, id)) = next {
-        return format!(
-            "Zapnuté modely nemají volnou kvótu. Nejbližší obnova pro {id} · {}. Můžete zapnout jiný model.",
-            accounts::countdown(until, now)
+        return crate::lang::trf(
+            "Zapnuté modely nemají volnou kvótu. Nejbližší obnova pro {} · {}. Můžete zapnout jiný model.",
+            &[&id, &accounts::countdown(until, now)],
         );
     }
-    "V panelu Modely zapněte alespoň jeden model vhodný pro tuto úlohu.".into()
+    crate::lang::tr("V panelu Modely zapněte alespoň jeden model vhodný pro tuto úlohu.").into()
 }
 
 pub fn lead_model(settings: &V, candidates: &[V], local: &[String]) -> Option<V> {
@@ -513,6 +513,39 @@ fn literal_case_conversion_preserves_accents_and_rejects_extra_requests() {
     }
 }
 
+// Detect a copied review packet by its actual task and multiple distinct
+// headers. A user asking about a heading must not trigger this check.
+fn echoed_review(task: &str, output: &str) -> bool {
+    let task = task.trim();
+    !task.is_empty()
+        && output.contains(task)
+        && [
+            "Zadání uživatele",
+            "Návrh odpovědi",
+            "Plán k ověření",
+            "Nezávislé řešení (pouze data)",
+        ]
+        .iter()
+        .filter(|heading| {
+            !task.contains(**heading)
+                && output
+                    .lines()
+                    .any(|line| line.trim().trim_end_matches(':') == **heading)
+        })
+        .count()
+            >= 3
+}
+
+#[test]
+fn copied_review_packet_is_not_a_final_answer() {
+    let task = "Vyber tři stavy.";
+    let echo = "Zadání uživatele  \nVyber tři stavy.\nNávrh odpovědi:\nA B C\nPlán k ověření\n{}";
+    assert!(echoed_review(task, echo));
+    assert!(!echoed_review("Other task", echo));
+    assert!(!echoed_review(echo, echo));
+    assert!(!echoed_review(task, "Návrh odpovědi:\nVyber tři stavy."));
+}
+
 // Only an entire, unambiguous integer question with a numeric-only answer.
 fn integer_answer(task: &str) -> Option<i64> {
     if task.len() > 128 {
@@ -529,15 +562,27 @@ fn integer_answer(task: &str) -> Option<i64> {
         "pouze číslo",
         "jen číslo",
         "jen výsledek",
+        "return only the number",
+        "gib nur die zahl zurück",
+        "devuelve solo el número",
+        "réponds uniquement par le nombre",
     ]
     .iter()
     .find_map(|suffix| text.strip_suffix(suffix))
     .unwrap_or(text)
     .trim_end_matches([' ', '?', ',']);
-    let expr = ["kolik je ", "vypočítej ", "spočítej ", "what is "]
-        .iter()
-        .find_map(|prefix| expr.strip_prefix(prefix))
-        .unwrap_or(expr);
+    let expr = [
+        "kolik je ",
+        "vypočítej ",
+        "spočítej ",
+        "what is ",
+        "wie viel ist ",
+        "¿cuánto es ",
+        "combien font ",
+    ]
+    .iter()
+    .find_map(|prefix| expr.strip_prefix(prefix))
+    .unwrap_or(expr);
     let at = expr
         .char_indices()
         .skip(1)
@@ -558,11 +603,36 @@ fn integer_answer(task: &str) -> Option<i64> {
 
 pub(crate) fn equation(task: &str) -> Option<(i64, i64)> {
     let (left, right) = task.trim().trim_end_matches(['?', '.']).split_once('=')?;
-    let left = left
-        .trim()
-        .trim_start_matches("Platí ")
-        .trim_start_matches("Je ");
+    let left = left.trim();
+    let left = ["Platí ", "Je ", "Is ", "Ist ", "¿Es ", "Est-ce que "]
+        .iter()
+        .find_map(|prefix| left.strip_prefix(prefix))
+        .unwrap_or(left);
     Some((integer_answer(left)?, right.trim().parse().ok()?))
+}
+
+#[test]
+fn localized_exact_math_still_requires_an_unambiguous_request() {
+    for (question, claim) in [
+        ("Kolik je 7 × 6? Vrať pouze číslo.", "Je 7 × 6 = 41?"),
+        ("What is 7 × 6? Return only the number.", "Is 7 × 6 = 41?"),
+        (
+            "Wie viel ist 7 × 6? Gib nur die Zahl zurück.",
+            "Ist 7 × 6 = 41?",
+        ),
+        (
+            "¿Cuánto es 7 × 6? Devuelve solo el número.",
+            "¿Es 7 × 6 = 41?",
+        ),
+        (
+            "Combien font 7 × 6 ? Réponds uniquement par le nombre.",
+            "Est-ce que 7 × 6 = 41 ?",
+        ),
+    ] {
+        assert_eq!(integer_answer(question), Some(42));
+        assert_eq!(equation(claim), Some((42, 41)));
+        assert_eq!(integer_answer(&format!("{question} Explain.")), None);
+    }
 }
 impl Job {
     pub fn execute(
@@ -701,7 +771,7 @@ impl Job {
             && self.settings["applyAgentChanges"] == true
             && !stop.load(Ordering::Relaxed)
         {
-            progress("Ukládám změny projektu".into());
+            progress(crate::lang::tr("Ukládám změny projektu").into());
             if let Err(e) = self.trace.tool("Úpravy projektu", || {
                 backup::edit(db, &mut r, stop, None, false)
             }) {
@@ -752,10 +822,18 @@ impl Job {
         }
         let task = self.task.trim().to_lowercase();
         !task.contains('\n')
-            && task.starts_with("přelož ")
-            && ["vrať jen překlad", "vrať pouze překlad"]
-                .iter()
-                .any(|end| task.trim_end_matches('.').ends_with(end))
+            && [
+                ("přelož ", "vrať jen překlad"),
+                ("přelož ", "vrať pouze překlad"),
+                ("translate ", "return only the translation"),
+                ("übersetze ", "gib nur die übersetzung zurück"),
+                ("traduce ", "devuelve solo la traducción"),
+                ("traduis ", "renvoie uniquement la traduction"),
+            ]
+            .iter()
+            .any(|(start, end)| {
+                task.starts_with(start) && task.trim_end_matches('.').ends_with(end)
+            })
     }
 
     fn text_models(&self) -> Vec<String> {
@@ -866,7 +944,7 @@ impl Job {
             "claude" | "chatgpt" => 2,
             _ => 1,
         });
-        progress("Vytvářím místní rejstřík dokumentů".into());
+        progress(crate::lang::tr("Vytvářím místní rejstřík dokumentů").into());
         let mut n = 0;
         let excerpt = self.trace.tool("Rejstřík dokumentů", || documents::prepare(self, db, r, stop, |block| {
             n += 1;
@@ -880,7 +958,7 @@ impl Job {
                 if stop.load(Ordering::Relaxed) {
                     return Err("Zastaveno".into());
                 }
-                progress(format!("Dokument · část {n} · {}", s(&choice["model"])));
+                progress(crate::lang::trf("Dokument · část {} · {}", &[&n,&s(&choice["model"])]));
                 match self.trace.measure(Phase::Tool("Čtení dokumentu"),choice,|| if let Some(f) = fixture {
                     f(choice, &prompt)
                 } else {
@@ -956,8 +1034,8 @@ impl Job {
         r["routing"] = route.summary(&model, &workers);
         progress(format!(
             "{} · {} · {}",
-            profile.label(),
-            routing::specialty(&model),
+            crate::lang::tr(profile.label()),
+            crate::lang::tr(routing::specialty(&model)),
             s(&model["model"])
         ));
         if self.whole_mac && self.skill == "agent" {
@@ -972,9 +1050,9 @@ impl Job {
                 .begin(Phase::Tool("Přesný výsledek v Rustu"), &V::Null)
                 .finish(true);
             return Ok(if computed == claimed {
-                format!("Ano, výsledek je {computed}.")
+                crate::lang::trf("Ano, výsledek je {}.", &[&computed])
             } else {
-                format!("Ne. Správný výsledek je {computed}.")
+                crate::lang::trf("Ne. Správný výsledek je {}.", &[&computed])
             });
         }
         if route.direct
@@ -991,7 +1069,7 @@ impl Job {
                 .begin(Phase::Tool("Přesný výsledek v Rustu"), &V::Null)
                 .finish(true);
             r["verification"] = json!("Ověřeno v Rustu · přesný výsledek");
-            progress("Přesný výsledek · OnZy".into());
+            progress(crate::lang::tr("Přesný výsledek · OnZy").into());
             return Ok(answer);
         }
         self.trace.leader(&model);
@@ -1046,7 +1124,10 @@ impl Job {
             reliability::save(db, r)?;
         }
         let name = s(&model["model"]);
-        progress(format!("Závěrečná kontrola · {name}"));
+        progress(format!(
+            "{} · {name}",
+            crate::lang::tr("Závěrečná kontrola")
+        ));
         let images = if photos {
             list(&r["photos"])
                 .iter()
@@ -1109,6 +1190,8 @@ impl Job {
             }
         }
         let json_only = self.skill.is_empty() && !project && profile.json;
+        let language = crate::lang::Language::from_code(s(&self.settings["language"]))
+            .unwrap_or_else(crate::lang::current);
         let mut request_model = model.clone();
         if json_only {
             if model["provider"] == "local" {
@@ -1123,7 +1206,15 @@ impl Job {
                 question.push('\n');
                 question.push_str(&crate::structured::hints(&self.task));
             }
-            question.push_str("\nZkontroluj výpočty a zachovej správné hodnoty. Použij přesně názvy klíčů ze zadání, bez překladu a skloňování. Pokud má pole obsahovat hodnoty, vlož přímo hodnoty, nikoli objekty s podrobnostmi. Vrať pouze platný JSON bez komentářů a Markdownu.");
+            question.push('\n');
+            question.push_str(language.translate("Zkontroluj výpočty a zachovej správné hodnoty. Použij přesně názvy klíčů ze zadání, bez překladu a skloňování. Pokud má pole obsahovat hodnoty, vlož přímo hodnoty, nikoli objekty s podrobnostmi. Vrať pouze platný JSON bez komentářů a Markdownu."));
+        } else {
+            question.push_str("\n\n");
+            question.push_str(language.translate("Vrať pouze výslednou odpověď v požadovaném jazyce a formátu. Jinak použij jazyk dotazu. Neopisuj zadání, plán ani podklady pro kontrolu."));
+            if self.task.chars().any(|c| c.is_ascii_digit()) && self.plain_text() {
+                question.push('\n');
+                question.push_str(language.translate("Pokud uživatel požaduje pouze číslo, zapiš ho číslicemi s požadovanými oddělovači, bez dalších slov."));
+            }
         }
         let mut record = json!({"id":id(),"role":"review","title":"Závěrečná kontrola","model":model,"instructions":self.task,"dependsOn":[],"notes":[]});
         let review_copy = self.agent_read_copy(stop)?;
@@ -1149,7 +1240,14 @@ impl Job {
                 } else {
                     Some(reply.text.as_str())
                 };
-                if let Some(text) = output {
+                if !json_only && echoed_review(&self.task, &reply.text) {
+                    let error = crate::lang::tr(
+                        "Model zopakoval podklady místo závěrečné odpovědi. Zkuste zopakovat jen závěrečnou kontrolu.",
+                    );
+                    record["state"] = json!("failed");
+                    record["output"] = json!(error);
+                    Err(error.into())
+                } else if let Some(text) = output {
                     let text = if json_only {
                         routing::json_keys(&self.task, text).unwrap_or_else(|| text.to_owned())
                     } else {
@@ -1163,7 +1261,9 @@ impl Job {
                         record["modelOutput"] = json!(text);
                         record["notes"] =
                             json!(["OnZy opravilo výsledek nezávislým přepočtem ze zadání."]);
-                        progress("OnZy · Opraveno podle kontrolního přepočtu".into());
+                        progress(
+                            crate::lang::tr("OnZy · Opraveno podle kontrolního přepočtu").into(),
+                        );
                         verified.to_string()
                     } else {
                         text
@@ -1174,13 +1274,16 @@ impl Job {
                 } else {
                     record["state"] = json!("failed");
                     record["output"] = json!(reply.text);
-                    Err(format!("{name} nevrátil platný JSON. Zkuste jiný model.").into())
+                    Err(
+                        crate::lang::trf("{} nevrátil platný JSON. Zkuste jiný model.", &[&name])
+                            .into(),
+                    )
                 }
             }
             Err(err) => {
                 record["state"] = json!("failed");
                 record["output"] = json!(err.to_string());
-                Err(format!("Závěrečná kontrola · {name} · {err}").into())
+                Err(format!("{} · {name} · {err}", crate::lang::tr("Závěrečná kontrola")).into())
             }
         };
         if result.is_ok() || !stop.load(Ordering::Relaxed) {
@@ -1221,7 +1324,7 @@ impl Job {
         if stop.load(Ordering::Relaxed) {
             return Err("Zastaveno".into());
         }
-        progress("Mapuji projekt".into());
+        progress(crate::lang::tr("Mapuji projekt").into());
         let dir = db.0.join("grafy").join(s(&r["id"]));
         let report = self.trace.tool("Graphify", || {
             graph(self.folder.as_deref().ok_or("Vyberte projekt")?, &dir, stop)
@@ -1277,7 +1380,7 @@ impl Job {
             "domainModeling" => prompt.push_str(include_str!("domainText.txt")),
             "playwright" | "graphify" | GRAPH_WEB => {
                 if uses_web(&self.skill) && self.approval.is_none() {
-                    progress("Čtu schválený web".into());
+                    progress(crate::lang::tr("Čtu schválený web").into());
                     prompt.push_str(&self.trace.tool("Playwright · stránka", || {
                         web::snapshot(&self.task, s(&self.settings["allowedSite"]), stop)
                     })?);
@@ -1386,7 +1489,12 @@ impl Job {
                     continue;
                 }
                 let name = s(&model["model"]);
-                progress(format!("{instructions} · {name}"));
+                let caption = if matches!(phase, Phase::Work(..)) {
+                    instructions
+                } else {
+                    crate::lang::tr(instructions)
+                };
+                progress(format!("{caption} · {name}"));
                 let mut planner;
                 let request = if model["provider"] == "local"
                     && (role == "planning"
@@ -1457,8 +1565,11 @@ impl Job {
         let mut delegated = String::new();
         if route.direct {
             let question = format!(
-                "{}\nPřed odesláním zkontroluj přesnost i požadovaný formát. Nepřidávej úvod, zvýraznění ani komentář navíc.",
-                self.task
+                "{}\n{}",
+                self.task,
+                crate::lang::tr(
+                    "Před odesláním zkontroluj přesnost i požadovaný formát. Odpověz jazykem dotazu, pokud není požadován jiný. Nepřidávej úvod, zvýraznění ani komentář navíc."
+                )
             );
             let candidates = std::iter::once(leader).chain(workers.iter()).collect();
             let reply = step(
@@ -1761,7 +1872,11 @@ impl Job {
                         }
                     }
                 }
-                return Err(format!("Agent nemá dostupný účet. {}", errors.join(" · ")).into());
+                return Err(crate::lang::trf(
+                    "Agent nemá dostupný účet. {}",
+                    &[&errors.join(" · ")],
+                )
+                .into());
             }
             _ => {}
         }
@@ -1806,8 +1921,11 @@ impl Job {
         }
         let item = if self.direct_translation(leader, workers) {
             let question = format!(
-                "{}\nZkontroluj věrnost překladu před odesláním. Vrať jen překlad bez komentáře a bez přidaného formátování.",
-                self.task
+                "{}\n{}",
+                self.task,
+                crate::lang::tr(
+                    "Zkontroluj věrnost překladu před odesláním. Vrať jen překlad bez komentáře a bez přidaného formátování."
+                )
             );
             step(
                 Phase::Answer,
@@ -2016,7 +2134,7 @@ fn diagnostic(message: &str) -> String {
     } else {
         "Chyba modelu"
     };
-    format!("{kind}\n{message}")
+    format!("{}\n{message}", crate::lang::tr(kind))
 }
 
 pub fn check_with_results(
@@ -2036,6 +2154,7 @@ pub fn check_traced(
     result: impl Fn(&str, bool, String),
     trace: &Trace,
 ) -> Result<V> {
+    use crate::lang::{tr, trf};
     let diagnostics = trace.begin(Phase::Tool("Test funkcí"), &V::Null);
     let checks = diagnostics::run(stop, &progress);
     let passed = checks.iter().filter(|v| v["ok"] == true).count();
@@ -2071,24 +2190,25 @@ pub fn check_traced(
             media_failed += 1;
         }
         let message = if ready {
-            "Soubory a prostředí jsou připravené. Generování médií vyžaduje vlastní vstup."
+            tr("Soubory a prostředí jsou připravené. Generování médií vyžaduje vlastní vstup.")
         } else {
-            "Chybí spouštěcí prostředí nebo adaptér modelu."
+            tr("Chybí spouštěcí prostředí nebo adaptér modelu.")
         };
         result(s(&m["source"]), ready, message.into());
         report.push_str(&format!("{} · {message}\n", s(&m["name"])));
     }
     for (key, name, _) in SERVICES {
         if list(&settings["off"]).contains(&json!(key)) {
-            report.push_str(&format!("{name} · přeskočeno, služba vypnutá\n"));
+            report.push_str(&format!("{name} · {}\n", tr("přeskočeno, služba vypnutá")));
         }
     }
     if local_enabled && local.is_empty() {
         report.push_str(if setup::ollama_running() {
-            "Local · žádné stažené textové modely\n"
+            tr("Local · žádné stažené textové modely")
         } else {
-            "Local · Ollama neběží. Spusťte ji v nastavení služeb.\n"
+            tr("Local · Ollama neběží. Spusťte ji v nastavení služeb.")
         });
+        report.push('\n');
     }
     for (index, (model, level)) in models.into_iter().enumerate() {
         let label = if let Some(entry) = online::lookup(s(&model["model"])) {
@@ -2099,7 +2219,7 @@ pub fn check_traced(
             s(&model["model"])
         };
         if stop.load(Ordering::Relaxed) {
-            report.push_str(&format!("{label} · přeskočeno po zastavení\n"));
+            report.push_str(&format!("{label} · {}\n", tr("přeskočeno po zastavení")));
             continue;
         }
         let review = index + 1 == count;
@@ -2113,13 +2233,21 @@ pub fn check_traced(
         } else {
             "Zkouška spojení"
         };
-        progress(format!("{title} · {label} · {} z {count}", index + 1));
+        progress(format!(
+            "{} · {label} · {}",
+            tr(title),
+            trf("{} z {}", &[&(index + 1), &count])
+        ));
         let mut item = json!({"id":id(),"model":model,"title":title,"role":if review{"review"}else{"quick"},"dependsOn":[],"notes":[],"instructions":prompt,"usage":{"input":0,"output":0,"cached":0}});
         let test = trace.begin(if review { Phase::Review } else { Phase::Test }, &model);
+        let mut issue_label = None;
         match check_model(&model, level, &prompt, None, &[], stop) {
             Ok(reply) => {
                 if let Err(e) = db.record(&model, &reply.usage) {
-                    report.push_str(&format!("{label} · spotřebu nelze uložit ({e})\n"));
+                    report.push_str(&format!(
+                        "{label} · {} ({e})\n",
+                        tr("spotřebu nelze uložit")
+                    ));
                 }
                 item["usage"] = reply.usage;
                 let passed = if review {
@@ -2131,16 +2259,21 @@ pub fn check_traced(
                 item["output"] = json!(reply.text);
                 if !passed {
                     item["reason"] = json!(if review {
-                        "Závěrečná kontrola nepotvrdila výsledky předchozích testů."
+                        tr("Závěrečná kontrola nepotvrdila výsledky předchozích testů.")
                     } else {
-                        "Chybná odpověď. Očekáváno číslo 13."
+                        tr("Chybná odpověď. Očekáváno číslo 13.")
                     });
                 }
             }
             Err(err) => {
                 item["state"] = json!("failed");
                 item["output"] = json!(err.to_string());
-                item["reason"] = json!(diagnostic(s(&item["output"])));
+                if let Some(issue) = err.downcast_ref::<availability::AccountIssue>() {
+                    issue_label = Some(issue.title());
+                    item["reason"] = json!(format!("{}\n{issue}", issue.title()));
+                } else {
+                    item["reason"] = json!(diagnostic(s(&item["output"])));
+                }
             }
         }
         if stop.load(Ordering::Relaxed) {
@@ -2152,31 +2285,36 @@ pub fn check_traced(
             s(&model["model"]),
             passed,
             if passed {
-                "Test proběhl v pořádku.".into()
+                tr("Test proběhl v pořádku.").into()
             } else {
                 s(&item["reason"]).to_owned()
             },
         );
         let verdict = if passed {
             "OK"
+        } else if let Some(label) = issue_label {
+            label
         } else if s(&item["output"]).contains("vyčerpaný limit") {
-            "Limit"
+            tr("Limit")
         } else if s(&item["output"]).contains("přístup zamítnut") {
-            "Omezení účtu"
+            tr("Omezení účtu")
         } else {
-            "Chyba"
+            tr("Chyba")
         };
         if review {
             let summary = if item["state"] == "done" {
                 if steps.iter().all(|v: &V| v["state"] == "done") {
-                    "Všechny textové modely prošly.".to_owned()
+                    tr("Všechny textové modely prošly.").to_owned()
                 } else {
-                    "Model potvrdil výše uvedené chyby.".to_owned()
+                    tr("Model potvrdil výše uvedené chyby.").to_owned()
                 }
             } else {
-                format!("Výsledky nejsou potvrzené. {}", s(&item["output"]))
+                trf("Výsledky nejsou potvrzené. {}", &[&s(&item["output"])])
             };
-            report.push_str(&format!("Závěrečná kontrola · {label} · {summary}\n"));
+            report.push_str(&format!(
+                "{} · {label} · {summary}\n",
+                tr("Závěrečná kontrola")
+            ));
         } else {
             report.push_str(&format!("{label} · {verdict} · {}\n", s(&item["output"])));
         }
@@ -2200,22 +2338,27 @@ pub fn check_traced(
         .map(|v| {
             format!(
                 "{} · {} {}",
-                if v["ok"] == true { "OK" } else { "Chyba" },
-                s(&v["title"]),
-                s(&v["reason"])
+                if v["ok"] == true { "OK" } else { tr("Chyba") },
+                tr(s(&v["title"])),
+                tr(s(&v["reason"]))
             )
         })
         .collect::<Vec<_>>()
         .join("\n");
     let status = if state == "cancelled" {
-        "Zastaveno · "
+        tr("Zastaveno · ")
     } else {
         ""
     };
     report = format!(
-        "{status}Funkce {passed}/{} · textové modely {done}/{count} · média {}/{media_count}\n\nTest funkcí · izolovaná data, simulované modely a služby\n{features}\n\nŽivé dotazy na modely a kontrola instalace médií\n{report}",
+        "{status}{} {passed}/{} · {} {done}/{count} · {} {}/{media_count}\n\n{}\n{features}\n\n{}\n{report}",
+        tr("Funkce"),
         diagnostics::COUNT,
-        media_count - media_failed
+        tr("textové modely"),
+        tr("média"),
+        media_count - media_failed,
+        tr("Test funkcí · izolovaná data, simulované modely a služby"),
+        tr("Živé dotazy na modely a kontrola instalace médií")
     );
     let run = json!({"id":uid,"createdAt":now(),"modelCheck":true,"featureChecks":checks,"task":"Zkouška všech modelů","state":state,"steps":steps,"result":report,"reviewNotes":""});
     // Diagnostics are transient. Usage was recorded separately above.

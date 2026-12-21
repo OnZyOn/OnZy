@@ -1,0 +1,6 @@
+"NSAppleEventsUsageDescription" = "Po schválení načte OnZy údaje z vybrané aplikace.";
+"NSCalendarsFullAccessUsageDescription" = "Zobrazí události na příštích sedm dní.";
+"NSRemindersFullAccessUsageDescription" = "Zobrazí nesplněné připomínky.";
+"NSMicrophoneUsageDescription" = "OnZy poslouchá, jen když klepnete na mikrofon nebo kolo, a řeč přepíše na text.";
+"NSSpeechRecognitionUsageDescription" = "OnZy přepisuje vaše zadání z řeči na text. Když místní rozpoznávání řeči není dostupná, OnZy si vyžádá souhlas s přepisem přes Apple.";
+"NSLocalNetworkUsageDescription" = "Po zapnutí ovládání z telefonu umožní spojení ve vaší místní síti.";

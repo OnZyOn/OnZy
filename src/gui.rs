@@ -1,4 +1,5 @@
 use super::*;
+use onzy::lang::{tr, trf};
 mod activity;
 mod bible;
 mod checks;
@@ -6,10 +7,11 @@ pub(crate) mod classic;
 mod counter;
 mod features;
 mod free;
+mod language;
 mod orbit;
 mod preferences;
 mod updates;
-const CZECH: &str = "ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž„“–…";
+const UI_GLYPHS: &str = "ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž„“–…ÄÖÜäöüßÑñ¡¿ÀÂÇÈÊËÎÏÔÙÛàâçèêëîïôùûœ’";
 fn czech_fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     let proportional = fonts.families[&FontFamily::Proportional].clone();
@@ -46,7 +48,7 @@ fn czech_fonts() -> FontDefinitions {
                 face.names().into_iter().any(|n| {
                     n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME
                         && n.to_string().as_deref() == Some(name)
-                }) && CZECH.chars().all(|c| face.glyph_index(c).is_some())
+                }) && UI_GLYPHS.chars().all(|c| face.glyph_index(c).is_some())
             })
         });
         let data = if let Some(index) = index {
@@ -93,7 +95,7 @@ fn czech_in_every_text_style() {
     ] {
         let data = &fonts.font_data[&fonts.families[&family][0]];
         let face = ttf_parser::Face::parse(&data.font, data.index).unwrap();
-        for ch in CZECH.chars() {
+        for ch in UI_GLYPHS.chars() {
             assert!(face.glyph_index(ch).is_some(), "Chybí {ch} v {family:?}");
         }
     }
@@ -118,7 +120,7 @@ pub(crate) fn modal_heading(ui: &mut Ui, title: &str) -> bool {
             [30., 30.],
             Button::new(RichText::new("×").size(22.)).frame(false),
         )
-        .on_hover_text("Zavřít (Esc)")
+        .on_hover_text(tr("Zavřít (Esc)"))
         .clicked()
     })
     .inner
@@ -230,6 +232,7 @@ enum Event {
     Done(std::result::Result<V, String>),
 }
 struct App {
+    first_language: bool,
     features: features::Features,
     pasted: Vec<tempfile::NamedTempFile>,
     whole_mac: bool,
@@ -271,6 +274,14 @@ struct App {
 impl App {
     fn new(db: Store) -> onzy::Result<Self> {
         let mut settings = db.load("settings.json", json!({}))?;
+        let setup_done = db.load("setup.json", json!(false))? == true;
+        let (locale, mut first_language) = language::initial(&db, &settings, setup_done);
+        if std::env::var_os("ONZY_SMOKE").is_some() {
+            first_language = std::env::var_os("ONZY_LANGUAGE_TEST").is_some();
+        }
+        if !settings["language"].is_string() {
+            settings["language"] = json!(locale.code());
+        }
         if !settings["effort"].is_string() {
             settings["effort"] = json!(match s(&settings["profile"]) {
                 "Kvalita" => "High",
@@ -289,7 +300,7 @@ impl App {
         panels.setup = if std::env::var_os("ONZY_SMOKE").is_some() {
             std::env::var_os("ONZY_SETUP_TEST").is_some()
         } else {
-            db.load("setup.json", json!(false))? != true
+            !setup_done
         };
         let mut tools = platform::Tools::default();
         tools.draft = db
@@ -298,6 +309,7 @@ impl App {
         tools.dictionary =
             s(&db.load("dictionary.json", json!({})).unwrap_or_default()["rules"]).to_owned();
         Ok(Self {
+            first_language,
             updates: Default::default(),
             features: Default::default(),
             free_catalog: Default::default(),
@@ -457,7 +469,7 @@ impl App {
             return;
         }
         if self.panels.busy() && self.panels.accounts {
-            self.info = "Počkejte na dokončení změny účtu.".into();
+            self.info = tr("Počkejte na dokončení změny účtu.").into();
             return;
         }
         if self.input.trim().is_empty() && self.photos.is_empty() || self.rx.is_some() {
@@ -469,7 +481,7 @@ impl App {
                 || !self.more.is_empty()
                 || !self.photos.is_empty()
             {
-                self.info="Playwright vyžaduje úlohu bez fotek. Jednu složku lze připojit společně s Graphify.".into();
+                self.info=tr("Playwright vyžaduje úlohu bez fotek. Jednu složku lze připojit společně s Graphify.").into();
                 return;
             }
             if self.site.trim().is_empty()
@@ -478,7 +490,7 @@ impl App {
                     .any(|word| word.starts_with("https://") || word.starts_with("http://"))
             {
                 self.info =
-                    "Vyplňte povolenou doménu a vložte do zadání úplnou adresu webu.".into();
+                    tr("Vyplňte povolenou doménu a vložte do zadání úplnou adresu webu.").into();
                 return;
             }
         }
@@ -493,20 +505,21 @@ impl App {
             return;
         }
         if self.skill == "agent" && !self.photos.is_empty() {
-            self.info = "Pro odeslání fotek nejprve vypněte agenta.".into();
+            self.info = tr("Pro odeslání fotek nejprve vypněte agenta.").into();
             return;
         }
         let has_docs = !self.features.docs.is_empty();
         if has_docs && (!self.skill.is_empty() || self.project.is_some() || !self.photos.is_empty())
         {
-            self.info =
-                "Dokumenty přiložte k textovému dotazu bez fotek, nástrojů a propojeného adresáře."
-                    .into();
+            self.info = tr(
+                "Dokumenty přiložte k textovému dotazu bez fotek, nástrojů a propojeného adresáře.",
+            )
+            .into();
             return;
         }
         let parallel = !has_docs && self.classic.parallel && self.can_parallel();
         if engine::uses_graph(&self.skill) && self.project.is_none() {
-            self.info = "Pro Graphify vyberte složku projektu.".into();
+            self.info = tr("Pro Graphify vyberte složku projektu.").into();
             return;
         }
         let candidates = self.candidates();
@@ -524,7 +537,7 @@ impl App {
             {
                 self.panels.setup = true;
                 self.panels.notice =
-                    "Vyberte službu, přihlaste účet nebo stáhněte model z katalogu.".into();
+                    tr("Vyberte službu, přihlaste účet nebo stáhněte model z katalogu.").into();
                 return;
             }
             self.library = true;
@@ -547,7 +560,7 @@ impl App {
                 })
         }) {
             self.panels.notice =
-                "Nainstalujte službu pro vybrané modely nebo změňte výběr vpravo.".into();
+                tr("Nainstalujte službu pro vybrané modely nebo změňte výběr vpravo.").into();
             self.panels.setup = true;
             return;
         }
@@ -663,9 +676,9 @@ impl App {
             if delay >= 13 {
                 let _ = tx.send(Event::Progress(
                     if delay == 13 {
-                        "Čekám na pokles obou limitů pod 10 %"
+                        tr("Čekám na pokles obou limitů pod 10 %")
                     } else {
-                        "Čekám na pětihodinový limit pod 10 %"
+                        tr("Čekám na pětihodinový limit pod 10 %")
                     }
                     .into(),
                 ));
@@ -690,9 +703,9 @@ impl App {
                 }
             } else if delay > 0 {
                 let until = chrono::Local::now() + chrono::Duration::hours(delay as i64);
-                let _ = tx.send(Event::Progress(format!(
+                let _ = tx.send(Event::Progress(trf(
                     "Odloženo do {}",
-                    until.format("%d.%m. %H:%M")
+                    &[&(until.format(onzy::lang::current().date_time()))],
                 )));
                 ctx.request_repaint();
                 let mut last = -1;
@@ -700,11 +713,13 @@ impl App {
                     let remaining = (until - chrono::Local::now()).num_seconds();
                     if last != remaining {
                         last = remaining;
-                        let _ = tx.send(Event::Progress(format!(
-                            "Odloženo · {:02}:{:02}:{:02}",
-                            remaining / 3600,
-                            remaining / 60 % 60,
-                            remaining % 60
+                        let _ = tx.send(Event::Progress(trf(
+                            "Odloženo · {}:{}:{}",
+                            &[
+                                &(format_args!("{:02}", remaining / 3600)),
+                                &(format_args!("{:02}", remaining / 60 % 60)),
+                                &(format_args!("{:02}", remaining % 60)),
+                            ],
                         )));
                         ctx.request_repaint();
                     }
@@ -748,13 +763,14 @@ impl App {
                 }
             }
             if !job.photos.is_empty() {
-                let _ = tx.send(Event::Progress("Čtu fotky v počítači…".into()));
+                let _ = tx.send(Event::Progress(tr("Čtu fotky v počítači…").into()));
                 ctx.request_repaint();
                 for (i, p) in job.photos.iter().enumerate() {
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    if let Ok(data) = job.trace.tool("Čtení fotky", || platform::recognize(p)) {
+                    if let Ok(data) = job.trace.tool(tr("Čtení fotky"), || platform::recognize(p))
+                    {
                         job.context.push_str(&format!(
                             "\n<fotka_{}>{}</fotka_{}>",
                             i + 1,
@@ -808,7 +824,7 @@ impl App {
                 {
                     let _ = msg.reply.send((
                         409,
-                        json!({"error":"Vyberte jiný režim nebo zapněte model v OnZy na počítači."}),
+                        json!({"error":tr("Vyberte jiný režim nebo zapněte model v OnZy na počítači.")}),
                     ));
                     return;
                 }
@@ -841,7 +857,7 @@ impl App {
                 });
                 (200, json!({"thread":thread_id}))
             }
-            _ => (409, json!({"error":"Úloha není dostupná."})),
+            _ => (409, json!({"error":tr("Úloha není dostupná.")})),
         };
         let _ = msg.reply.send(reply);
     }
@@ -926,7 +942,7 @@ impl App {
                                 self.assign();
                             }
                         }
-                        Err(e) => self.info = e,
+                        Err(e) => self.info = tr(&e).to_owned(),
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -934,7 +950,7 @@ impl App {
                     self.classic.checks.finish(std::time::Instant::now());
                     self.rx = None;
                     self.remote = None;
-                    self.info = "Úloha byla přerušena".into()
+                    self.info = tr("Úloha byla přerušena").into()
                 }
                 Err(_) => break,
             }
@@ -951,13 +967,13 @@ impl App {
             .collect::<HashSet<_>>();
         let mut restore = None;
         if !archived.is_empty() {
-            ui.menu_button(format!("Archiv · {}", archived.len()), |ui| {
+            ui.menu_button(trf("Archiv · {}", &[&(archived.len())]), |ui| {
                 for t in &archived {
                     if let Some(run) = self.runs.iter().rev().find(|r| thread(r) == *t)
                         && ui
-                            .button(format!(
+                            .button(trf(
                                 "Obnovit · {}",
-                                s(&run["task"]).chars().take(35).collect::<String>()
+                                &[&(s(&run["task"]).chars().take(35).collect::<String>())],
                             ))
                             .clicked()
                     {
@@ -1005,7 +1021,7 @@ impl App {
                     let closed = f["collapsed"] == true && needle.is_empty();
                     if !folder.is_empty() || !list(&self.folders).is_empty() {
                         let title = if folder.is_empty() {
-                            "Mimo složky".to_owned()
+                            tr("Mimo složky").to_owned()
                         } else {
                             format!(
                                 "     {}  ·  {}",
@@ -1032,7 +1048,7 @@ impl App {
                                     toggle = Some(folder.to_owned())
                                 }
                                 h.context_menu(|ui| {
-                                    if ui.button("Bible projektu").clicked() {
+                                    if ui.button(tr("Bible projektu")).clicked() {
                                         if folder == self.folder {
                                             self.library = true;
                                             self.classic.tab = Tab::Bible;
@@ -1041,12 +1057,13 @@ impl App {
                                         }
                                         ui.close()
                                     }
-                                    if ui.button("Přejmenovat složku").clicked() {
+                                    if ui.button(tr("Přejmenovat složku")).clicked() {
                                         self.classic.naming = Some(folder.to_owned());
                                         self.new_folder = s(&f["name"]).to_owned();
                                         ui.close()
                                     }
-                                    if ui.button("Zrušit složku a ponechat úkoly").clicked() {
+                                    if ui.button(tr("Zrušit složku a ponechat úkoly")).clicked()
+                                    {
                                         remove_folder = Some(folder.to_owned());
                                         ui.close()
                                     }
@@ -1054,7 +1071,7 @@ impl App {
                             }
                             if ui
                                 .small_button("+")
-                                .on_hover_text("Nový úkol ve složce")
+                                .on_hover_text(tr("Nový úkol ve složce"))
                                 .clicked()
                             {
                                 selected = Some((String::new(), folder.to_owned()))
@@ -1081,9 +1098,9 @@ impl App {
                             })
                             .unwrap_or(2);
                             let heading = match age {
-                                0 => "Dnes",
-                                1 => "Včera",
-                                _ => "Starší",
+                                0 => tr("Dnes"),
+                                1 => tr("Včera"),
+                                _ => tr("Starší"),
                             };
                             if previous != heading {
                                 ui.weak(heading);
@@ -1095,7 +1112,7 @@ impl App {
                             .add(
                                 Button::selectable(
                                     t == self.thread,
-                                    s(&r["task"]).lines().next().unwrap_or("Úkol"),
+                                    s(&r["task"]).lines().next().unwrap_or(tr("Úkol")),
                                 )
                                 .sense(Sense::click_and_drag())
                                 .truncate(),
@@ -1103,14 +1120,16 @@ impl App {
                             .on_hover_text(s(&r["task"]));
                         row.dnd_set_drag_payload(t.to_owned());
                         row.context_menu(|ui| {
-                            ui.menu_button("Přesunout do složky", |ui| {
+                            ui.menu_button(tr("Přesunout do složky"), |ui| {
                                 for target in
                                     list(&self.folders).iter().chain(std::iter::once(&V::Null))
                                 {
                                     if target["id"] != f["id"]
                                         && ui
                                             .button(
-                                                target["name"].as_str().unwrap_or("Mimo složky"),
+                                                target["name"]
+                                                    .as_str()
+                                                    .unwrap_or(tr("Mimo složky")),
                                             )
                                             .clicked()
                                     {
@@ -1119,11 +1138,11 @@ impl App {
                                     }
                                 }
                             });
-                            if ui.button("Přesunout do koše").clicked() {
+                            if ui.button(tr("Přesunout do koše")).clicked() {
                                 trash = Some(t.to_owned());
                                 ui.close();
                             }
-                            if ui.button("Archivovat konverzaci").clicked() {
+                            if ui.button(tr("Archivovat konverzaci")).clicked() {
                                 archive = Some(t.to_owned());
                                 ui.close();
                             }
@@ -1236,11 +1255,11 @@ impl App {
         ui.separator();
         control_spacing(ui);
         ui.horizontal(|ui| {
-            if ui.button("Nastavení").clicked() {
+            if ui.button(tr("Nastavení")).clicked() {
                 self.prefs = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Účty").clicked() {
+                if ui.button(tr("Účty")).clicked() {
                     self.panels.accounts = true;
                 }
             });
@@ -1314,7 +1333,7 @@ impl App {
                                         .corner_radius(10)
                                         .sense(Sense::click()),
                                 )
-                                .on_hover_text("Otevřít fotku")
+                                .on_hover_text(tr("Otevřít fotku"))
                                 .clicked()
                             } else {
                                 ui.link(file.file_name().unwrap_or_default().to_string_lossy())
@@ -1327,23 +1346,23 @@ impl App {
                     }
                     if let Some(b)=r["budget"].as_str(){ui.weak(b);}
                     if !list(&r["sources"]).is_empty(){
-                        ui.push_id(i,|ui|ui.collapsing("Zdroje v přílohách",|ui|{for source in list(&r["sources"]){ui.label(s(source));}}));
+                        ui.push_id(i,|ui|ui.collapsing(tr("Zdroje v přílohách"),|ui|{for source in list(&r["sources"]){ui.label(s(source));}}));
                     }
-                    if let Some(note)=r["verification"].as_str(){ui.weak(note);}
+                    if let Some(note)=r["verification"].as_str(){ui.weak(tr(note));}
                     for step in list(&r["steps"]) {
                         ui.push_id(s(&step["id"]), |ui| {
                             ui.collapsing(
-                                format!("{} · {}", s(&step["model"]["model"]), s(&step["title"])),
+                                format!("{} · {}", s(&step["model"]["model"]), tr(s(&step["title"]))),
                                 |ui| {
                                     for note in list(&step["notes"]) {
-                                        ui.weak(s(note));
+                                        ui.weak(tr(s(note)));
                                     }
                                     ui.small(s(&step["instructions"]));
                                     let tokens =
                                         step["usage"]["input"].as_u64().unwrap_or_default()
                                             + step["usage"]["output"].as_u64().unwrap_or_default();
                                     if tokens > 0 {
-                                        ui.small(format!("{tokens} tokenů"));
+                                        ui.small(trf("{} tokenů", &[&onzy::lang::integer(tokens)]));
                                     }
                                     answer(ui, s(&step["output"]));
                                 },
@@ -1351,7 +1370,7 @@ impl App {
                         });
                     }
                     if let Some(refs) = r["stack"].as_str() {
-                        ui.collapsing("Zdroje · Stack Overflow", |ui| {
+                        ui.collapsing(tr("Zdroje · Stack Overflow"), |ui| {
                             for line in refs.lines() {
                                 if line.starts_with("https://stackoverflow.com/a/") {
                                     ui.hyperlink(line);
@@ -1365,7 +1384,7 @@ impl App {
                     answer(ui, answer_text.trim_end().trim_end_matches("<<<HOTOVO>>>"));
                     if r["skill"] == "grilling"
                         && answer_text.trim_end().ends_with("<<<HOTOVO>>>")
-                        && ui.button("Potvrdit zadání a pokračovat").clicked()
+                        && ui.button(tr("Potvrdit zadání a pokračovat")).clicked()
                     {
                         finish = Some(
                             answer_text
@@ -1380,7 +1399,7 @@ impl App {
                         && let Ok(path) = url.to_file_path()
                         && path.starts_with(self.db.0.join("grafy"))
                         && path.is_file()
-                        && ui.link("Mapa projektu").clicked()
+                        && ui.link(tr("Mapa projektu")).clicked()
                     {
                         let _ = platform::open(path);
                     }
@@ -1389,10 +1408,7 @@ impl App {
                         && let Ok(dir) = url.to_file_path()
                     {
                         if r["snapshot"].is_string() {
-                            CollapsingHeader::new(format!(
-                                "Záloha · {} změn",
-                                list(&r["changes"]).len()
-                            ))
+                            CollapsingHeader::new(trf("Záloha · {} změn", &[&(list(&r["changes"]).len())]))
                             .id_salt(("snapshot", s(&r["id"])))
                             .show(ui, |ui| {
                                 for item in list(&r["changes"]) {
@@ -1401,7 +1417,7 @@ impl App {
                                 if ui
                                     .add_enabled(
                                         self.rx.is_none(),
-                                        Button::new("Obnovit ze zálohy"),
+                                        Button::new(tr("Obnovit ze zálohy")),
                                     )
                                     .clicked()
                                 {
@@ -1414,16 +1430,16 @@ impl App {
                             ui.add_enabled_ui(self.rx.is_none(), |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     if ds.iter().any(|d| d["applied"] != true)
-                                        && ui.button("Uložit všechny návrhy").clicked()
+                                        && ui.button(tr("Uložit všechny návrhy")).clicked()
                                     {
                                         batch = Some((i, false))
                                     }
                                     if ds.iter().any(|d| d["applied"] == true)
-                                        && ui.button("Vrátit změny úkolu").clicked()
+                                        && ui.button(tr("Vrátit změny úkolu")).clicked()
                                     {
                                         batch = Some((i, true))
                                     }
-                                    if ui.button("Ukázat projekt").clicked() {
+                                    if ui.button(tr("Ukázat projekt")).clicked() {
                                         let _ = platform::open(&dir);
                                     }
                                 });
@@ -1444,19 +1460,19 @@ impl App {
                             };
                             ui.push_id((i, j), |ui| {
                                 ui.collapsing(
-                                    format!("Návrh · {}", dir.join(s(&draft["path"])).display()),
+                                    trf("Návrh · {}", &[&(dir.join(s(&draft["path"])).display())]),
                                     |ui| {
-                                        ui.strong("Původní obsah");
+                                        ui.strong(tr("Původní obsah"));
                                         ui.code(
-                                            draft["before"].as_str().unwrap_or("(nový soubor)"),
+                                            draft["before"].as_str().unwrap_or(tr("(nový soubor)")),
                                         );
-                                        ui.strong("Nový obsah");
+                                        ui.strong(tr("Nový obsah"));
                                         ui.code(s(&draft["text"]));
                                         if ui
                                             .button(if draft["applied"] == true {
-                                                "Vrátit změnu"
+                                                tr("Vrátit změnu")
                                             } else {
-                                                "Schválit a uložit soubor"
+                                                tr("Schválit a uložit soubor")
                                             })
                                             .clicked()
                                         {
@@ -1468,31 +1484,31 @@ impl App {
                         }
                     }
                     if let Some(err) = r["error"].as_str() {
-                        ui.colored_label(ui.visuals().error_fg_color, err);
+                        ui.colored_label(ui.visuals().error_fg_color, tr(err));
                     } else if r["state"] == "cancelled" {
-                        ui.weak("Přerušeno");
+                        ui.weak(tr("Přerušeno"));
                     }
                     if reliability::can_resume(r){
                         let count=r["recovery"]["finished"].as_object().map_or(0,|m|m.len());
-                        ui.weak(format!("Uložené kroky · {count}"));
-                        let button=if r["recovery"]["ready"]==true{"Zopakovat jen závěrečnou kontrolu"}else{"Pokračovat od posledního hotového kroku"};
-                        if ui.add_enabled(self.rx.is_none(),Button::new(button)).on_hover_text("Použijí se jen původně i nyní zapnuté modely. Při změně dokumentu se obnoví dotčené podklady.").clicked(){resume=Some((i,0))}
+                        ui.weak(trf("Uložené kroky · {}", &[&(count)]));
+                        let button=if r["recovery"]["ready"]==true{tr("Zopakovat jen závěrečnou kontrolu")}else{tr("Pokračovat od posledního hotového kroku")};
+                        if ui.add_enabled(self.rx.is_none(),Button::new(button)).on_hover_text(tr("Použijí se jen původně i nyní zapnuté modely. Při změně dokumentu se obnoví dotčené podklady.")).clicked(){resume=Some((i,0))}
                         let now=chrono::Utc::now().timestamp();
                         if let Some(t)=reliability::next_reset(r,&self.runtime_settings(),now)
-                            && ui.add_enabled(self.rx.is_none(),Button::new(format!("Pokračovat po obnově · {}",accounts::countdown(t,now)))).clicked(){
+                            && ui.add_enabled(self.rx.is_none(),Button::new(trf("Pokračovat po obnově · {}", &[&(accounts::countdown(t,now))]))).clicked(){
                             resume=Some((i,t))
                         }
                     }else if r["state"]!="done" && (web(r)||r["skill"]=="agent"){
-                        ui.weak("Před opakováním ověřte, zda se změny již provedly. OnZy je automaticky nezopakuje.");
+                        ui.weak(tr("Před opakováním ověřte, zda se změny již provedly. OnZy je automaticky nezopakuje."));
                     }
-                    if ui.small_button("Exportovat výsledek").clicked()
+                    if ui.small_button(tr("Exportovat výsledek")).clicked()
                         && let Some(file) =
                             rfd::FileDialog::new().set_file_name("OnZy.md").save_file()
                         && let Err(e) = std::fs::write(file, s(&r["result"]))
                     {
                         self.info = e.to_string();
                     }
-                    if ui.small_button("Kopírovat").clicked() {
+                    if ui.small_button(tr("Kopírovat")).clicked() {
                         ui.ctx().copy_text(s(&r["result"]).to_owned())
                     }
                     ui.separator();
@@ -1503,7 +1519,7 @@ impl App {
         }
         if let Some(text) = finish {
             self.skill.clear();
-            self.input = format!("Proveď toto potvrzené zadání.\n{text}");
+            self.input = trf("Proveď toto potvrzené zadání.\n{}", &[&(text)]);
             self.classic.focus = true;
         }
         if let Some(i) = restore
@@ -1517,7 +1533,7 @@ impl App {
             self.stop = Arc::default();
             let stop = self.stop.clone();
             let ctx = ui.ctx().clone();
-            self.info = "Kontroluji soubory projektu…".into();
+            self.info = tr("Kontroluji soubory projektu…").into();
             std::thread::spawn(move || {
                 let result = if restore.is_some() {
                     backup::restore(&db, &mut run)
@@ -1531,11 +1547,11 @@ impl App {
                     )
                 };
                 let mut msg = match result {
-                    Ok(n) => format!("Změněno souborů · {n}"),
+                    Ok(n) => trf("Změněno souborů · {}", &[&(n)]),
                     Err(e) => e.to_string(),
                 };
                 if let Err(e) = db.save(&format!("runs/{}.json", s(&run["id"])), &run) {
-                    msg.push_str(&format!(" · Stav nelze uložit · {e}"))
+                    msg.push_str(&trf(" · Stav nelze uložit · {}", &[&(e)]))
                 }
                 let _ = tx.send(Event::Edited(run, msg));
                 ctx.request_repaint();
@@ -1543,8 +1559,49 @@ impl App {
         }
     }
 }
+fn preview_snapshot(ctx: &Context) {
+    if std::env::var_os("ONZY_SMOKE").is_none() {
+        return;
+    }
+    if let Some(path) = std::env::var_os("ONZY_PREVIEW")
+        && std::env::var_os("ONZY_OFFLINE").is_some()
+    {
+        if ctx.cumulative_frame_nr() == 3 {
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
+        }
+        for event in ctx.input(|i| i.events.clone()) {
+            if let eframe::egui::Event::Screenshot { image, .. } = event {
+                let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+                let _ = image::save_buffer(
+                    &path,
+                    &rgba,
+                    image.width() as u32,
+                    image.height() as u32,
+                    image::ColorType::Rgba8,
+                );
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+    }
+    if ctx.cumulative_frame_nr() > 30
+        || ctx.cumulative_frame_nr() > 3 && std::env::var_os("ONZY_PREVIEW").is_none()
+    {
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+    ctx.request_repaint();
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        let selected = self.preferred_language();
+        if selected != onzy::lang::current() {
+            onzy::lang::select(selected);
+        }
+        if self.first_language {
+            self.choose_language(ctx);
+            preview_snapshot(ctx);
+            return;
+        }
         self.poll();
         self.updates.tick(ctx);
         self.classic.checks.show(ctx);
@@ -1568,23 +1625,23 @@ impl eframe::App for App {
         if let Some(req) = &self.pending {
             let mut choice = None;
             let mut open = true;
-            Window::new("Povolit akci?")
+            Window::new(tr("Povolit akci?"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
                 .default_width(430.)
                 .show(ctx, |ui| {
                     ui.label(
-                        "Zkontrolujte cíl a celý obsah. Akce může změnit data nebo je předat modelu.",
+                        tr("Zkontrolujte cíl a celý obsah. Akce může změnit data nebo je předat modelu."),
                     );
                     ScrollArea::vertical().max_height(240.).show(ui, |ui| {
                         ui.monospace(&req.message);
                     });
                     ui.horizontal(|ui| {
-                        if ui.button("Zamítnout").clicked() {
+                        if ui.button(tr("Zamítnout")).clicked() {
                             choice = Some(false)
                         }
-                        if ui.button("Povolit jednou").clicked() {
+                        if ui.button(tr("Povolit jednou")).clicked() {
                             choice = Some(true)
                         }
                     });
@@ -1728,33 +1785,7 @@ impl eframe::App for App {
                     self.classic.section = section.parse().unwrap_or_default();
                 }
             }
-            if let Some(path) = std::env::var_os("ONZY_PREVIEW")
-                && std::env::var_os("ONZY_OFFLINE").is_some()
-            {
-                if ctx.cumulative_frame_nr() == 3 {
-                    ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
-                }
-                for event in ctx.input(|i| i.events.clone()) {
-                    if let eframe::egui::Event::Screenshot { image, .. } = event {
-                        let rgba: Vec<u8> =
-                            image.pixels.iter().flat_map(|p| p.to_array()).collect();
-                        let _ = image::save_buffer(
-                            &path,
-                            &rgba,
-                            image.width() as u32,
-                            image.height() as u32,
-                            image::ColorType::Rgba8,
-                        );
-                        ctx.send_viewport_cmd(ViewportCommand::Close);
-                    }
-                }
-            }
-            if ctx.cumulative_frame_nr() > 30
-                || ctx.cumulative_frame_nr() > 3 && std::env::var_os("ONZY_PREVIEW").is_none()
-            {
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            }
-            ctx.request_repaint();
+            preview_snapshot(ctx);
         }
         if self
             .panels

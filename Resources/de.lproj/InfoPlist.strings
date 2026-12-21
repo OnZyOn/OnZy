@@ -1,0 +1,6 @@
+"NSAppleEventsUsageDescription" = "Mit Ihrer Zustimmung liest OnZy Daten aus der ausgewählten App.";
+"NSCalendarsFullAccessUsageDescription" = "OnZy zeigt Termine der nächsten sieben Tage an.";
+"NSRemindersFullAccessUsageDescription" = "OnZy zeigt offene Erinnerungen an.";
+"NSMicrophoneUsageDescription" = "OnZy hört nur zu, wenn Sie zum Diktieren auf das Mikrofon oder den Kreis tippen.";
+"NSSpeechRecognitionUsageDescription" = "OnZy wandelt Sprache in Text um. Ist die lokale Erkennung nicht verfügbar, fragt OnZy vor der Nutzung der Apple-Server um Erlaubnis.";
+"NSLocalNetworkUsageDescription" = "Bei aktivierter Fernsteuerung verbindet sich OnZy über Ihr lokales Netzwerk mit Ihrem Telefon.";

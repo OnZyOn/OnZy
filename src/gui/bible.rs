@@ -1,6 +1,7 @@
 //! One rule per line in the existing project memory. Uncommitted text, undo
 //! and widget IDs are scoped to the OnZy folder, never to the chat or its name.
 use super::*;
+use onzy::lang::{tr, trf};
 use onzy::reliability::{self, RULES_LIMIT};
 
 #[derive(Default)]
@@ -60,9 +61,10 @@ impl Editor {
         let mut action = None;
         let mut entered = false;
         ui.horizontal(|ui| {
-            let title = self
-                .editing
-                .map_or_else(|| "Nový bod".into(), |i| format!("Upravit bod {}", i + 1));
+            let title = self.editing.map_or_else(
+                || tr("Nový bod").into(),
+                |i| trf("Upravit bod {}", &[&(i + 1)]),
+            );
             ui.label(RichText::new(title).font(bold(13.)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let used = self.updated(current, &Action::Save).chars().count();
@@ -73,7 +75,7 @@ impl Editor {
                     count = count.color(ui.visuals().error_fg_color)
                 }
                 ui.label(count)
-                    .on_hover_text("Počet znaků v celé Bibli po uložení.");
+                    .on_hover_text(tr("Počet znaků v celé Bibli po uložení."));
             });
         });
         let id = ui.make_persistent_id(("bible-input", folder, self.generation));
@@ -92,7 +94,7 @@ impl Editor {
                 let editor = ui.add(
                     TextEdit::multiline(&mut self.text)
                         .id(id)
-                        .hint_text("Např. Odpovídej stručně a česky.")
+                        .hint_text(tr("Např. Odpovídej stručně a česky."))
                         .desired_rows(3)
                         .desired_width(f32::INFINITY),
                 );
@@ -106,23 +108,23 @@ impl Editor {
         ui.horizontal(|ui| {
             let enabled = !self.text.trim().is_empty();
             let label = if self.editing.is_some() {
-                "Uložit"
+                tr("Uložit")
             } else {
-                "Přidat"
+                tr("Přidat")
             };
             if ui.add_enabled(enabled, Button::new(label)).clicked() || (entered && enabled) {
                 action = Some(Action::Save);
             }
             if self.editing.is_some() || !self.text.is_empty() {
-                if ui.button("Zrušit").clicked() {
+                if ui.button(tr("Zrušit")).clicked() {
                     self.reset();
                 }
             } else if self.undo.is_some() {
-                ui.weak("Uloženo");
+                ui.weak(tr("Uloženo"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
-                        .small_button("Vrátit")
-                        .on_hover_text("Vrátit poslední změnu v této Bibli")
+                        .small_button(tr("Vrátit"))
+                        .on_hover_text(tr("Vrátit poslední změnu v této Bibli"))
                         .clicked()
                     {
                         action = Some(Action::Undo);
@@ -131,9 +133,9 @@ impl Editor {
             }
         });
         if !self.error.is_empty() {
-            ui.colored_label(ui.visuals().error_fg_color, &self.error);
+            ui.colored_label(ui.visuals().error_fg_color, tr(&self.error));
         }
-        ui.small("Enter uloží. Shift + Enter přidá další řádek.");
+        ui.small(tr("Enter uloží. Shift + Enter přidá další řádek."));
         action
     }
 
@@ -170,31 +172,31 @@ impl Editor {
                         .inner;
                     let content_click = can_modify
                         && label
-                            .on_hover_text("Upravit bod")
+                            .on_hover_text(tr("Upravit bod"))
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .clicked();
                     let mut edit = false;
                     ui.add_enabled_ui(can_modify, |ui| {
                         ui.menu_button("•••", |ui| {
-                            if ui.button("Upravit").clicked() {
+                            if ui.button(tr("Upravit")).clicked() {
                                 edit = true;
                                 ui.close();
                             }
-                            if index > 0 && ui.button("Přesunout výš").clicked() {
+                            if index > 0 && ui.button(tr("Přesunout výš")).clicked() {
                                 action = Some(Action::Move(index, index - 1));
                                 ui.close();
                             }
-                            if index + 1 < count && ui.button("Přesunout níž").clicked() {
+                            if index + 1 < count && ui.button(tr("Přesunout níž")).clicked() {
                                 action = Some(Action::Move(index, index + 1));
                                 ui.close();
                             }
-                            if ui.button("Odebrat").clicked() {
+                            if ui.button(tr("Odebrat")).clicked() {
                                 action = Some(Action::Remove(index));
                                 ui.close();
                             }
                         })
                         .response
-                        .on_hover_text("Možnosti bodu");
+                        .on_hover_text(tr("Možnosti bodu"));
                     });
                     if edit || content_click {
                         self.editing = Some(index);
@@ -216,9 +218,9 @@ impl Editor {
         ui.add(Label::new(RichText::new(title).font(bold(16.))).truncate())
             .on_hover_text(title);
         ui.weak(if folder.is_empty() {
-            "Platí pro všechny chaty mimo složky OnZy."
+            tr("Platí pro všechny chaty mimo složky OnZy.")
         } else {
-            "Platí pro všechny chaty v této složce."
+            tr("Platí pro všechny chaty v této složce.")
         });
         ui.add_space(3.);
         let available = ui.available_height();
@@ -229,8 +231,8 @@ impl Editor {
             .show(ui, |ui| {
                 if items.is_empty() {
                     ui.add_space(10.);
-                    ui.strong("Zatím bez pravidel");
-                    ui.weak("Každý požadavek napište na vlastní řádek. Můžete vložit i více bodů najednou.");
+                    ui.strong(tr("Zatím bez pravidel"));
+                    ui.weak(tr("Každý požadavek napište na vlastní řádek. Můžete vložit i více bodů najednou."));
                 }
                 for (i, &text) in items.iter().enumerate() {
                     if let Some(selected) = ui.push_id(i, |ui| self.point(ui, i, text, items.len())).inner {
@@ -241,7 +243,9 @@ impl Editor {
             });
         ui.separator();
         let action = self.controls(ui, current, folder).or(action);
-        ui.small("Body dostávají i zapojené online modely. Neuvádějte hesla ani přístupové klíče.");
+        ui.small(tr(
+            "Body dostávají i zapojené online modely. Neuvádějte hesla ani přístupové klíče.",
+        ));
         action
     }
 }
@@ -249,11 +253,11 @@ impl Editor {
 impl App {
     pub(super) fn bible_panel(&mut self, ui: &mut Ui, folder: &str) {
         let title = if folder.is_empty() {
-            "Mimo složky"
+            tr("Mimo složky")
         } else if let Some(f) = list(&self.folders).iter().find(|f| f["id"] == folder) {
             s(&f["name"])
         } else {
-            ui.weak("Složka už neexistuje.");
+            ui.weak(tr("Složka už neexistuje."));
             return;
         };
         let current = reliability::bible(&self.folders, &self.settings, folder);

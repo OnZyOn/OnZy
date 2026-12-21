@@ -1,3 +1,4 @@
+use onzy::lang::tr;
 pub(crate) fn address(raw: &str) -> Option<url::Url> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -31,10 +32,10 @@ pub(crate) fn valid_url(raw: &str) -> bool {
 }
 pub(crate) fn update(db: &Store, url: &str, title: Option<&str>) -> onzy::Result<V> {
     if !valid_url(url) {
-        return Err("Uložit lze pouze adresu HTTP nebo HTTPS bez přihlašovacích údajů.".into());
+        return Err(tr("Uložit lze pouze adresu HTTP nebo HTTPS bez přihlašovacích údajů.").into());
     }
     let mut data = db.load(BOOKMARKS, json!([]))?;
-    let rows = data.as_array_mut().ok_or("Neplatné záložky")?;
+    let rows = data.as_array_mut().ok_or(tr("Neplatné záložky"))?;
     if let Some(title) = title {
         let title = title.trim();
         let title = if title.is_empty() { url } else { title };

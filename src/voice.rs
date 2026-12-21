@@ -7,6 +7,7 @@ use objc2::{
     runtime::{AnyObject, Bool},
 };
 use objc2_foundation::{NSError, NSString, NSURL};
+use onzy::lang::tr;
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -46,7 +47,7 @@ impl Voice {
             dir.path()
                 .join("voice.caf")
                 .to_str()
-                .ok_or("Neplatná cesta")?,
+                .ok_or(tr("Neplatná cesta"))?,
         ));
         let (tx, rx) = mpsc::channel();
         let send = tx.clone();
@@ -74,25 +75,25 @@ impl Voice {
             transcribing: None,
             online_consent: false,
             level: 0.,
-            caption: "Připravuji diktování…".into(),
+            caption: tr("Připravuji diktování…").into(),
         })
     }
     fn record(&mut self) -> onzy::Result<()> {
         // SAFETY: AVAudioRecorder and its format are initialized on the main thread.
         unsafe {
             let format: Option<Retained<AnyObject>> = msg_send![msg_send![class!(AVAudioFormat),alloc],initStandardFormatWithSampleRate:16000_f64,channels:1u32];
-            let format = format.ok_or("Nepodporovaný formát zvuku")?;
+            let format = format.ok_or(tr("Nepodporovaný formát zvuku"))?;
             let recorder: Option<Retained<AnyObject>> = msg_send![msg_send![class!(AVAudioRecorder),alloc],initWithURL:&*self.url,format:&*format,error:std::ptr::null_mut::<*mut NSError>()];
-            let rec = recorder.ok_or("Mikrofon není dostupný")?;
+            let rec = recorder.ok_or(tr("Mikrofon není dostupný"))?;
             let _: () = msg_send![&*rec,setMeteringEnabled:true];
             let ok: bool = msg_send![&*rec,recordForDuration:55_f64];
             if !ok {
-                return Err("Nahrávání se nespustilo".into());
+                return Err(tr("Nahrávání se nespustilo").into());
             }
             self.recorder = Some(rec);
         }
         self.heard = false;
-        self.caption = "Poslouchám…".into();
+        self.caption = tr("Poslouchám…").into();
         self.start = Instant::now();
         Ok(())
     }
@@ -115,7 +116,7 @@ impl Voice {
                 if !self.heard {
                     self.recorder = None;
                 }
-                self.caption = "Dokončuji přepis…".into();
+                self.caption = tr("Dokončuji přepis…").into();
             }
             return Ok(());
         }
@@ -123,7 +124,7 @@ impl Voice {
     }
     fn segment(&mut self) -> onzy::Result<()> {
         if !self.online_consent && self.recorder.is_none() {
-            return Err("Diktování zrušeno".into());
+            return Err(tr("Diktování zrušeno").into());
         }
         self.online_consent = false;
         self.level = 0.;
@@ -133,21 +134,21 @@ impl Voice {
             if let Some(rec) = self.recorder.take() {
                 let _: () = msg_send![&*rec, stop];
             }
-            let locale: Retained<AnyObject> = msg_send![class!(NSLocale),localeWithLocaleIdentifier:&*NSString::from_str("cs-CZ")];
+            let locale: Retained<AnyObject> = msg_send![class!(NSLocale),localeWithLocaleIdentifier:&*NSString::from_str(onzy::lang::current().speech())];
             let recognizer: Option<Retained<AnyObject>> =
                 msg_send![msg_send![class!(SFSpeechRecognizer),alloc],initWithLocale:&*locale];
-            let recognizer = recognizer.ok_or("Český přepis není k dispozici")?;
+            let recognizer = recognizer.ok_or(tr("Český přepis není k dispozici"))?;
             let local: bool = msg_send![&*recognizer, supportsOnDeviceRecognition];
             if !local && !self.consent {
-                self.caption = "Místní čeština není dostupná.".into();
+                self.caption = tr("Místní čeština není dostupná.").into();
                 self.online_consent = true;
                 self.start = Instant::now();
                 return Ok(());
             }
             self.caption = if local {
-                "Přepisuji v Macu…"
+                tr("Přepisuji v Macu…")
             } else {
-                "Přepisuji přes službu Apple… "
+                tr("Přepisuji přes službu Apple… ")
             }
             .into();
             let req: Retained<AnyObject> = msg_send![msg_send![class!(SFSpeechURLRecognitionRequest),alloc],initWithURL:&*self.url];
@@ -180,7 +181,7 @@ impl Voice {
                         .path()
                         .join(format!("{}.caf", onzy::id()))
                         .to_str()
-                        .ok_or("Neplatná cesta")?,
+                        .ok_or(tr("Neplatná cesta"))?,
                 ));
                 self.record()?;
             }
@@ -194,12 +195,14 @@ impl Voice {
                 .transcribing
                 .is_some_and(|start| start.elapsed().as_secs() > 48)
         {
-            return Err("Diktování vypršelo".into());
+            return Err(tr("Diktování vypršelo").into());
         }
         while let Ok(event) = self.rx.try_recv() {
             match event {
                 Event::Access(false) | Event::Speech(false) => {
-                    return Err("Povolte mikrofon a rozpoznávání řeči v Nastavení systému.".into());
+                    return Err(
+                        tr("Povolte mikrofon a rozpoznávání řeči v Nastavení systému.").into(),
+                    );
                 }
                 Event::Access(true) => {
                     let tx = self.tx.clone();
@@ -229,7 +232,7 @@ impl Voice {
                         self.continuing = false;
                     }
                     if text.is_empty() {
-                        return Err("Řeč se nepodařilo rozpoznat".into());
+                        return Err(tr("Řeč se nepodařilo rozpoznat").into());
                     }
                     return Ok(Some(text));
                 }
@@ -251,7 +254,7 @@ impl Voice {
                     || (self.heard && self.last.elapsed() > Duration::from_millis(1600)))
             {
                 if !self.heard {
-                    return Err("Diktování ukončeno po delším tichu.".into());
+                    return Err(tr("Diktování ukončeno po delším tichu.").into());
                 }
                 self.segment()?
             }

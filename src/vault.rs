@@ -10,6 +10,7 @@ use objc2_foundation::{
     MainThreadMarker, NSData, NSDictionary, NSError, NSMutableDictionary, NSNumber, NSString,
 };
 use objc2_web_kit::{WKContentWorld, WKWebView};
+use onzy::lang::{tr, trf};
 use std::sync::mpsc;
 type Query = NSMutableDictionary<NSString, AnyObject>;
 #[link(name = "Security", kind = "framework")]
@@ -44,8 +45,8 @@ fn query(origin: &str, user: &str) -> Retained<Query> {
 fn checked(status: i32) -> onzy::Result<()> {
     match status {
         0 => Ok(()),
-        -25300 => Err("Pro toto jméno nemáte u webu uložené heslo.".into()),
-        _ => Err(format!("Klíčenka · {status}").into()),
+        -25300 => Err(tr("Pro toto jméno nemáte u webu uložené heslo.").into()),
+        _ => Err(trf("Klíčenka · {}", &[&(status)]).into()),
     }
 }
 fn save(origin: &str, user: &str, secret: &str) -> onzy::Result<()> {
@@ -72,7 +73,7 @@ fn fill(origin: &str, user: &str, web: &WKWebView, mtm: MainThreadMarker) -> onz
         q.insert(&*kSecReturnData, &NSNumber::numberWithBool(true));
         let mut data = std::ptr::null_mut();
         checked(SecItemCopyMatching(&*q, &mut data))?;
-        let data = Retained::from_raw(data).ok_or("Chybí položka")?;
+        let data = Retained::from_raw(data).ok_or(tr("Chybí položka"))?;
         let raw = data.to_vec();
         let params = NSDictionary::<NSString, AnyObject>::from_slices(
             &[
@@ -138,15 +139,15 @@ impl Vault {
             };
         }
         if self.origin.is_empty() {
-            ui.small("Klíčenka je dostupná na HTTPS.");
+            ui.small(tr("Klíčenka je dostupná na HTTPS."));
             return;
         }
-        ui.small(format!("Klíčenka OnZy · {}", self.origin));
+        ui.small(trf("Klíčenka OnZy · {}", &[&(self.origin)]));
         if let Some((_, rx, user, delete)) = &self.pending
             && let Ok(ok) = rx.try_recv()
         {
             let result = if !ok {
-                Err("Ověření zrušeno".into())
+                Err(tr("Ověření zrušeno").into())
             } else if *delete {
                 // SAFETY: deletion is restricted to this app, website and explicitly chosen user.
                 unsafe { checked(SecItemDelete(&*query(&self.origin, user))) }
@@ -155,22 +156,22 @@ impl Vault {
             };
             self.notice = match result {
                 Err(e) => e.to_string(),
-                Ok(()) if *delete => "Smazáno".into(),
-                Ok(()) => "Zkontrolujte přihlašovací formulář.".into(),
+                Ok(()) if *delete => tr("Smazáno").into(),
+                Ok(()) => tr("Zkontrolujte přihlašovací formulář.").into(),
             };
             self.pending = None;
         }
         ui.add_enabled_ui(self.pending.is_none(),|ui|{
  ui.horizontal(|ui|{
- ui.add(TextEdit::singleline(&mut self.user).hint_text("Jméno nebo e-mail").desired_width(150.));
- ui.add(TextEdit::singleline(&mut self.password).password(true).hint_text("Nové heslo").desired_width(115.));
- if ui.add_enabled(!self.user.trim().is_empty()&&!self.password.is_empty(),Button::new("Uložit")).clicked(){
- self.notice=match save(&self.origin,&self.user,&self.password){Ok(())=>"Uloženo".into(),Err(e)=>e.to_string()};
+ ui.add(TextEdit::singleline(&mut self.user).hint_text(tr("Jméno nebo e-mail")).desired_width(150.));
+ ui.add(TextEdit::singleline(&mut self.password).password(true).hint_text(tr("Nové heslo")).desired_width(115.));
+ if ui.add_enabled(!self.user.trim().is_empty()&&!self.password.is_empty(),Button::new(tr("Uložit"))).clicked(){
+ self.notice=match save(&self.origin,&self.user,&self.password){Ok(())=>tr("Uloženo").into(),Err(e)=>e.to_string()};
  self.password.clear();
  }
  });
  ui.horizontal(|ui|{
- for (delete,label) in [(false,"Vyplnit po ověření"),(true,"Smazat z Klíčenky")]{
+ for (delete,label) in [(false,tr("Vyplnit po ověření")),(true,tr("Smazat z Klíčenky"))]{
  if ui.add_enabled(!self.user.trim().is_empty(),Button::new(label)).clicked(){
  let(tx,rx)=mpsc::channel();let ctx=ui.ctx().clone();
  let callback=block2::RcBlock::new(move|allowed:Bool,_:*mut NSError|{let _=tx.send(allowed.as_bool());ctx.request_repaint();});

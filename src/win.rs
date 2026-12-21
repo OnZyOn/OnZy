@@ -1,5 +1,6 @@
 use eframe::egui::*;
 use onzy::Result;
+use onzy::lang::tr;
 use std::{
     ffi::OsStr,
     os::windows::ffi::OsStrExt,
@@ -37,7 +38,7 @@ pub fn recognize(path: &Path) -> Result<String> {
         .GetSoftwareBitmapAsync()?
         .get()?;
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-        .map_err(|_| "Nainstalujte podporu rozpoznávání textu pro jazyk Windows.")?;
+        .map_err(|_| tr("Nainstalujte podporu rozpoznávání textu pro jazyk Windows."))?;
     Ok(engine.RecognizeAsync(&bitmap)?.get()?.Text()?.to_string())
 }
 pub fn pasted_photo() -> Result<Option<tempfile::NamedTempFile>> {
@@ -59,18 +60,18 @@ pub fn pasted_photo() -> Result<Option<tempfile::NamedTempFile>> {
 }
 pub fn device(kind: &str) -> Result<String> {
     if kind == "Obrázek ze schránky" {
-        let file = pasted_photo()?.ok_or("Pořiďte snímek přes Win + Shift + S.")?;
+        let file = pasted_photo()?.ok_or(tr("Pořiďte snímek přes Win + Shift + S."))?;
         return recognize(file.path());
     }
     if kind != "Aplikace" {
-        return Err("Neznámý zdroj".into());
+        return Err(tr("Neznámý zdroj").into());
     }
     use std::os::windows::process::CommandExt;
     let result=std::process::Command::new(onzy::system::system_dir().join("WindowsPowerShell/v1.0/powershell.exe"))
         .args(["-NoProfile","-NonInteractive","-Command","[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Process | Where-Object MainWindowHandle -ne 0 | Select-Object -ExpandProperty ProcessName -Unique"])
         .creation_flags(0x08000000).output()?;
     if !result.status.success() {
-        return Err("Nelze načíst seznam aplikací.".into());
+        return Err(tr("Nelze načíst seznam aplikací.").into());
     }
     Ok(String::from_utf8_lossy(&result.stdout).into_owned())
 }
@@ -83,7 +84,7 @@ pub fn trash(path: &Path) -> Result<()> {
         ..Default::default()
     };
     if unsafe { SHFileOperationW(&mut op) } != 0 || op.fAnyOperationsAborted != 0 {
-        return Err("Přesunutí konverzace do koše selhalo".into());
+        return Err(tr("Přesunutí konverzace do koše selhalo").into());
     }
     Ok(())
 }

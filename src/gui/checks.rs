@@ -1,4 +1,5 @@
 use super::*;
+use onzy::lang::tr;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -34,7 +35,7 @@ impl Checks {
         }
         if let Some((model, reason)) = &self.detail {
             let mut open = true;
-            Window::new("Výsledek testu")
+            Window::new(tr("Výsledek testu"))
                 .id(Id::new("check_detail"))
                 .collapsible(false)
                 .open(&mut open)
@@ -43,10 +44,12 @@ impl Checks {
                     ui.strong(model);
                     ui.separator();
                     ScrollArea::vertical().max_height(240.).show(ui, |ui| {
-                        ui.add(Label::new(reason.as_str()).wrap().selectable(true));
-                        if reason.contains("Copilot CLI · přístup zamítnut") {
+                        ui.add(Label::new(tr(reason)).wrap().selectable(true));
+                        if reason.contains("Copilot CLI · přístup zamítnut")
+                            || reason.contains(tr("Copilot CLI · přístup zamítnut"))
+                        {
                             ui.hyperlink_to(
-                                "Nastavení Copilotu na GitHubu",
+                                tr("Nastavení Copilotu na GitHubu"),
                                 "https://github.com/settings/copilot",
                             );
                         }
@@ -94,8 +97,8 @@ impl Checks {
     }
     pub fn preview(&mut self) {
         self.running = true;
-        self.record("opus".into(), false, "Vyčerpaný týdenní limit".into());
-        self.record("sonnet".into(), true, "Test proběhl v pořádku.".into());
+        self.record("opus".into(), false, tr("Vyčerpaný týdenní limit").into());
+        self.record("sonnet".into(), true, tr("Test proběhl v pořádku.").into());
         self.finish(Instant::now());
     }
 }
@@ -124,21 +127,24 @@ impl App {
         let settings = self.runtime_settings();
         let trace = self.classic.flow.start();
         let ctx = ctx.clone();
+        let language = onzy::lang::current();
         std::thread::spawn(move || {
-            let result = engine::check_traced(
-                &db,
-                &settings,
-                &stop,
-                |m| {
-                    let _ = tx.send(Event::Progress(m));
-                    ctx.request_repaint();
-                },
-                |model, ok, reason| {
-                    let _ = tx.send(Event::Checked(model.into(), ok, reason));
-                    ctx.request_repaint();
-                },
-                &trace,
-            );
+            let result = language.scoped(|| {
+                engine::check_traced(
+                    &db,
+                    &settings,
+                    &stop,
+                    |m| {
+                        let _ = tx.send(Event::Progress(m));
+                        ctx.request_repaint();
+                    },
+                    |model, ok, reason| {
+                        let _ = tx.send(Event::Checked(model.into(), ok, reason));
+                        ctx.request_repaint();
+                    },
+                    &trace,
+                )
+            });
             let _ = tx.send(Event::Done(result.map_err(|e| e.to_string())));
             ctx.request_repaint();
         });

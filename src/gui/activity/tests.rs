@@ -24,6 +24,11 @@ fn frame(app: &mut App, ctx: &Context, events: Vec<eframe::egui::Event>) -> Full
 #[test]
 #[ignore = "Live isolated Ollama run. Requires installed text models"]
 fn live_local_flow() -> onzy::Result<()> {
+    let language = std::env::var("ONZY_TEST_LANGUAGE")
+        .ok()
+        .and_then(|code| onzy::lang::Language::from_code(&code))
+        .unwrap_or(onzy::lang::Language::Czech);
+    onzy::lang::select(language);
     let tmp = tempfile::tempdir()?;
     let db = Store::init(tmp.path().to_owned(), None)?;
     let mut app = App::new(db)?;
@@ -32,6 +37,7 @@ fn live_local_flow() -> onzy::Result<()> {
     app.panels.setup = false;
     app.panels.models = local::inventory(&app.db);
     app.settings = json!({"off":["claude","chatgpt","gemini","groq","copilot"], "effort":"Custom","whip":false,"multi":true,"autoStack":false,"effortModels":{"Custom":{"local":{}}}});
+    app.settings["language"] = json!(language.code());
     let tags: Vec<_> = app
         .panels
         .models
@@ -132,30 +138,35 @@ fn click(app: &mut App, ctx: &Context, label: &str) {
 }
 #[test]
 fn demo_replay_timeline_pause_and_stop() -> onzy::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let mut app = App::new(Store::init(tmp.path().to_owned(), None)?)?;
-    let ctx = Context::default();
-    ctx.set_fonts(czech_fonts());
-    click(&mut app, &ctx, "Přehrát ukázku");
-    assert!(app.classic.flow.demo.is_some());
-    assert_eq!(app.classic.flow.selected, Some(1));
-    click(&mut app, &ctx, "Pauza");
-    assert!(app.classic.flow.advance.is_none());
-    click(&mut app, &ctx, "Kroky · 6");
-    assert!(app.classic.flow.details);
-    click(&mut app, &ctx, "Zpět");
-    assert!(app.classic.flow.selected.is_none());
-    click(&mut app, &ctx, "Přehrát");
-    assert!(app.classic.flow.advance.is_some());
-    click(&mut app, &ctx, "Zavřít");
-    assert!(app.classic.flow.demo.is_none());
-    assert!(app.rx.is_none());
-    assert!(app.db.runs()?.is_empty());
-    assert!(app.db.totals().is_empty());
-    let trace = app.classic.flow.start();
-    let _step = trace.begin(Phase::Answer, &json!({"model":"opus","provider":"claude"}));
-    click(&mut app, &ctx, "Zastavit");
-    assert!(app.stop.load(Ordering::Relaxed));
+    for &language in onzy::lang::LANGUAGES {
+        language.scoped(|| -> onzy::Result<()> {
+            let tmp = tempfile::tempdir()?;
+            let mut app = App::new(Store::init(tmp.path().to_owned(), None)?)?;
+            let ctx = Context::default();
+            ctx.set_fonts(czech_fonts());
+            click(&mut app, &ctx, tr("Přehrát ukázku"));
+            assert!(app.classic.flow.demo.is_some());
+            assert_eq!(app.classic.flow.selected, Some(1));
+            click(&mut app, &ctx, tr("Pauza"));
+            assert!(app.classic.flow.advance.is_none());
+            click(&mut app, &ctx, &trf("Kroky · {}", &[&6]));
+            assert!(app.classic.flow.details);
+            click(&mut app, &ctx, tr("Zpět"));
+            assert!(app.classic.flow.selected.is_none());
+            click(&mut app, &ctx, tr("Přehrát"));
+            assert!(app.classic.flow.advance.is_some());
+            click(&mut app, &ctx, tr("Zavřít"));
+            assert!(app.classic.flow.demo.is_none());
+            assert!(app.rx.is_none());
+            assert!(app.db.runs()?.is_empty());
+            assert!(app.db.totals().is_empty());
+            let trace = app.classic.flow.start();
+            let _step = trace.begin(Phase::Answer, &json!({"model":"opus","provider":"claude"}));
+            click(&mut app, &ctx, tr("Zastavit"));
+            assert!(app.stop.load(Ordering::Relaxed));
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 #[test]
@@ -279,6 +290,13 @@ fn long_map_follows_latest_step_then_replays_from_top() -> onzy::Result<()> {
 
 #[test]
 fn many_frames_different_widths_and_phases() -> onzy::Result<()> {
+    for &language in onzy::lang::LANGUAGES {
+        language.scoped(check_layout)?;
+    }
+    Ok(())
+}
+
+fn check_layout() -> onzy::Result<()> {
     let tmp = tempfile::tempdir()?;
     let mut app = App::new(Store::init(tmp.path().to_owned(), None)?)?;
     let ctx = Context::default();
@@ -320,7 +338,8 @@ fn many_frames_different_widths_and_phases() -> onzy::Result<()> {
                         if let Shape::Text(t) = &item.shape {
                             assert!(
                                 t.pos.x >= -1. && t.pos.x + t.galley.size().x <= size.x + 1.,
-                                "{mode} {:?} {}",
+                                "{mode} {:?} {:?} {}",
+                                onzy::lang::current(),
                                 t.pos,
                                 t.galley.text()
                             );
@@ -384,25 +403,40 @@ fn soak_flow_transitions() -> onzy::Result<()> {
             if j == 3 {
                 app.classic.flow.details = !app.classic.flow.details;
             }
-            let out = ctx.run(
-                RawInput {
-                    time: Some(started.elapsed().as_secs_f64()),
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-                    focused: seed % 7 != 2,
-                    ..Default::default()
-                },
-                |ctx| {
-                    CentralPanel::default().show(ctx, |ui| {
-                        app.classic.flow.show(
-                            ui,
-                            &app.tools.connectors.trace,
-                            &app.panels.trace,
-                            &app.settings,
-                            &app.stop,
-                        );
-                    });
-                },
-            );
+            let languages = onzy::lang::LANGUAGES;
+            let language = languages[(frames as usize / 3) % languages.len()];
+            app.settings["language"] = json!(language.code());
+            let out = language.scoped(|| {
+                ctx.run(
+                    RawInput {
+                        time: Some(started.elapsed().as_secs_f64()),
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                        focused: seed % 7 != 2,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            app.classic.flow.show(
+                                ui,
+                                &app.tools.connectors.trace,
+                                &app.panels.trace,
+                                &app.settings,
+                                &app.stop,
+                            );
+                        });
+                    },
+                )
+            });
+            for item in &out.shapes {
+                if let Shape::Text(t) = &item.shape {
+                    assert!(
+                        t.pos.x >= -1. && t.pos.x + t.galley.size().x <= size.x + 1.,
+                        "{language:?} {mode} {size:?} {:?} {}",
+                        t.pos,
+                        t.galley.text()
+                    );
+                }
+            }
             let meshes = ctx.tessellate(out.shapes, out.pixels_per_point);
             let mut vertices = 0;
             for item in meshes {
@@ -516,49 +550,54 @@ fn soak_model_changes() {
 
 #[test]
 fn preview_scenarios_are_isolated_and_return_to_recording() -> onzy::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let mut app = App::new(Store::init(tmp.path().to_owned(), None)?)?;
-    let ctx = Context::default();
-    ctx.set_fonts(czech_fonts());
-    let saved = app.classic.flow.start();
-    saved
-        .begin(Phase::Tool("Původní záznam"), &V::Null)
-        .finish(true);
-    saved.finish(Status::Done);
-    click(&mut app, &ctx, "Ukázka");
-    assert_eq!(app.classic.flow.demo, Some(Scene::Split));
-    for scene in Scene::ALL {
-        let old = app.classic.flow.demo.unwrap();
-        if old != scene {
-            click(&mut app, &ctx, old.label());
-            click(&mut app, &ctx, scene.label());
-        }
-        assert_eq!(app.classic.flow.demo, Some(scene));
-        let v = app.classic.flow.preview.clone().unwrap();
-        let times = v.steps.iter().map(|s| s.start).collect::<HashSet<_>>();
-        let mut visited = HashSet::new();
-        while let Some(id) = app.classic.flow.selected {
-            let at = v.steps.iter().find(|e| e.id == id).unwrap().start;
-            assert!(visited.insert(at));
-            let running = active(&v, Some(id));
-            assert!(running.len() <= 3);
-            assert!(
-                running
-                    .iter()
-                    .filter(|s| s.model.as_ref().is_some_and(|m| m.provider == "local"))
-                    .count()
-                    <= 1
-            );
-            app.classic.flow.advance = Some(0.);
-            frame(&mut app, &ctx, vec![]);
-        }
-        assert_eq!(times, visited);
+    for &language in onzy::lang::LANGUAGES {
+        language.scoped(|| -> onzy::Result<()> {
+            let tmp = tempfile::tempdir()?;
+            let mut app = App::new(Store::init(tmp.path().to_owned(), None)?)?;
+            let ctx = Context::default();
+            ctx.set_fonts(czech_fonts());
+            let saved = app.classic.flow.start();
+            saved
+                .begin(Phase::Tool("Původní záznam"), &V::Null)
+                .finish(true);
+            saved.finish(Status::Done);
+            click(&mut app, &ctx, tr("Ukázka"));
+            assert_eq!(app.classic.flow.demo, Some(Scene::Split));
+            for scene in Scene::ALL {
+                let old = app.classic.flow.demo.unwrap();
+                if old != scene {
+                    click(&mut app, &ctx, old.label());
+                    click(&mut app, &ctx, scene.label());
+                }
+                assert_eq!(app.classic.flow.demo, Some(scene));
+                let v = app.classic.flow.preview.clone().unwrap();
+                let times = v.steps.iter().map(|s| s.start).collect::<HashSet<_>>();
+                let mut visited = HashSet::new();
+                while let Some(id) = app.classic.flow.selected {
+                    let at = v.steps.iter().find(|e| e.id == id).unwrap().start;
+                    assert!(visited.insert(at));
+                    let running = active(&v, Some(id));
+                    assert!(running.len() <= 3);
+                    assert!(
+                        running
+                            .iter()
+                            .filter(|s| s.model.as_ref().is_some_and(|m| m.provider == "local"))
+                            .count()
+                            <= 1
+                    );
+                    app.classic.flow.advance = Some(0.);
+                    frame(&mut app, &ctx, vec![]);
+                }
+                assert_eq!(times, visited);
+            }
+            click(&mut app, &ctx, tr("Zavřít"));
+            assert!(app.classic.flow.demo.is_none() && app.classic.flow.preview.is_none());
+            let actual = app.classic.flow.trace.snapshot().unwrap();
+            assert_eq!(actual.born, saved.snapshot().unwrap().born);
+            assert_eq!(actual.steps.len(), 1);
+            assert!(app.rx.is_none() && app.db.runs()?.is_empty() && app.db.totals().is_empty());
+            Ok(())
+        })?;
     }
-    click(&mut app, &ctx, "Zavřít");
-    assert!(app.classic.flow.demo.is_none() && app.classic.flow.preview.is_none());
-    let actual = app.classic.flow.trace.snapshot().unwrap();
-    assert_eq!(actual.born, saved.snapshot().unwrap().born);
-    assert_eq!(actual.steps.len(), 1);
-    assert!(app.rx.is_none() && app.db.runs()?.is_empty() && app.db.totals().is_empty());
     Ok(())
 }

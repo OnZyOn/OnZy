@@ -4,24 +4,35 @@ Unicode true
 !define MUI_ICON "..\Resources\OnZy.ico"
 !define MUI_UNICON "..\Resources\OnZy.ico"
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\OnZy"
-Name "OnZy 0.6.2"
-OutFile "..\dist\OnZy-0.6.2-Windows-x64-Setup.exe"
+Name "OnZy ${VERSION}"
+OutFile "..\dist\OnZy-${VERSION}-Windows-x64-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\OnZy"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-VIProductVersion "0.6.2.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "OnZy"
 VIAddVersionKey "LegalCopyright" "© 2026 Ondřej Zýka"
-VIAddVersionKey "FileDescription" "Instalace OnZy 0.6.2"
-VIAddVersionKey "FileVersion" "0.6.2"
+VIAddVersionKey "FileDescription" "OnZy Setup ${VERSION}"
+VIAddVersionKey "FileVersion" "${VERSION}"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Czech"
+LangString Require64 ${LANG_ENGLISH} "OnZy requires 64-bit Windows."
+LangString Require64 ${LANG_CZECH} "OnZy vyžaduje 64bitové Windows."
+!ifdef PREVIEW_LANGUAGES
+!insertmacro MUI_LANGUAGE "German"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "French"
+LangString Require64 ${LANG_GERMAN} "OnZy benötigt eine 64-Bit-Version von Windows."
+LangString Require64 ${LANG_SPANISH} "OnZy requiere Windows de 64 bits."
+LangString Require64 ${LANG_FRENCH} "OnZy nécessite Windows 64 bits."
+!endif
 
 Function .onInit
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK "OnZy vyžaduje 64bitové Windows."
+    MessageBox MB_OK "$(Require64)"
     Abort
   ${EndIf}
 FunctionEnd
@@ -33,7 +44,7 @@ Section
   CreateShortcut "$SMPROGRAMS\OnZy.lnk" "$INSTDIR\OnZy.exe"
   WriteRegStr HKCU "${APPKEY}" "DisplayName" "OnZy"
   WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\OnZy.exe"
-  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "0.6.2"
+  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${APPKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"

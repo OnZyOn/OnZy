@@ -463,7 +463,7 @@ fn download_at(db: &Store, source: &str, stop: &AtomicBool, port: u16, p: &Progr
                         if id != digest {
                             layer += 1;
                             digest = id.into();
-                            p.stage(&format!("Ollama · vrstva {layer}"));
+                            p.stage(&lang::trf("Ollama · vrstva {}", &[&layer]));
                         }
                         p.bytes(
                             v["completed"].as_u64().unwrap_or_default(),

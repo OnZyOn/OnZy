@@ -1,6 +1,10 @@
-# OnZy 0.6.2 pro macOS a Windows
+# OnZy 0.6.3 · macOS & Windows
 
-**OnZy 0.6.2 je multiplatformní aplikace v Rustu.**
+**English** · OnZy is a Rust desktop app for working with multiple AI models. A new profile starts with English selected. Pick **English (EN)** or **Čeština (CZ)** before connecting any services. Change it anytime in **Settings → General → App language**. The paired phone follows your desktop. Switching languages keeps your chats, custom prompts and project rules intact.
+
+**Čeština** · Před připojením služeb si u nového profilu vyberete jazyk. Výchozí volbou je angličtina. Starší české profily si zachovají češtinu. Jazyk změníte v **Nastavení → Obecné → Jazyk aplikace**. Připojený telefon přepne jazyk spolu s počítačem.
+
+**OnZy 0.6.3 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
 
@@ -88,15 +92,19 @@ Pokud systém hlásí škodlivý kód nebo poškozený soubor, zastavte instalac
 
 ## Windows 10 a 11
 
-Spusťte `OnZy-0.6.2-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
+Spusťte `OnZy-0.6.3-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
 
 Na Windows s Rustem a Microsoft C++ Build Tools sestavíte vývojovou verzi pomocí `cargo build --locked --release`. Pro média spusťte také `cargo build --manifest-path media/Cargo.toml --locked --release` a zkopírujte `media/target/release/onzy_media.dll` jako `target/release/onzy_media.pyd`. Testy spustíte přes `cargo test --locked --release`.
 
 Pro vytvoření instalátoru a ZIPu na Macu potřebujete MinGW-w64, NSIS, Python 3, dokumentaci Rustu a cíl `rustup target add x86_64-pc-windows-gnu`. Spusťte `scripts/build-windows.sh`. Výstup najdete v `dist`.
 
+## Zkušební jazyky
+
+Příští verze přidá němčinu, španělštinu a francouzštinu. Náhled všech pěti jazyků spustíte příkazem `cargo run --release --locked --features preview-languages`. Pro sestavení náhledu nastavte před spuštěním skriptu `scripts/build-app.sh` nebo `scripts/build-windows.sh` proměnnou `ONZY_PREVIEW_LANGUAGES=1`. Náhled otestujete přes `cargo test --release --locked --features preview-languages`. Jazykový balíček funguje bez připojení k internetu. Vlastní texty a hlášení externích služeb zůstávají v původním jazyce.
+
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.2.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.3.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -111,7 +119,7 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Verze 0.6.2 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.6.3 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
 ## Modely a stahování
 

@@ -21,6 +21,89 @@ fn contains(text: &str, needles: &[&str]) -> bool {
     needles.iter().any(|needle| text.contains(needle))
 }
 
+#[test]
+fn common_tasks_are_routed_by_request_language_not_ui_language() {
+    for (writing, reasoning, hard, code, sequence, json) in [
+        (
+            "Translate this sentence",
+            "Compare A and B",
+            "Find the critical path",
+            "Write code",
+            "After that, check",
+            "Return only JSON",
+        ),
+        (
+            "Přelož větu",
+            "Porovnej A a B",
+            "Najdi kritickou cestu",
+            "Napiš kód",
+            "Potom ověř",
+            "Vrať pouze JSON",
+        ),
+        (
+            "Übersetze diesen Satz",
+            "Vergleiche A und B",
+            "Finde den kritischen Pfad",
+            "Schreibe Code",
+            "Danach prüfen",
+            "Gib nur JSON zurück",
+        ),
+        (
+            "Traduce la frase",
+            "Compara A y B",
+            "Calcula la ruta crítica",
+            "Escribe código",
+            "A continuación verifica",
+            "Devuelve solo JSON",
+        ),
+        (
+            "Traduis cette phrase",
+            "Compare A et B",
+            "Calcule le chemin critique",
+            "Écris du code",
+            "Ensuite vérifie",
+            "Réponds uniquement en JSON",
+        ),
+    ] {
+        assert_eq!(Profile::classify(writing).role, "writing", "{writing}");
+        assert_eq!(Profile::classify(reasoning).role, "analysis", "{reasoning}");
+        assert_eq!(
+            Profile::classify(hard).difficulty,
+            Difficulty::Hard,
+            "{hard}"
+        );
+        assert_eq!(Profile::classify(code).role, "coding", "{code}");
+        assert!(Profile::classify(sequence).ordered, "{sequence}");
+        assert!(Profile::classify(json).json, "{json}");
+    }
+}
+
+#[test]
+fn json_documents_with_articles_are_returned_without_markdown() {
+    for request in [
+        "Return only a JSON object with the keys \"city\" and \"count\".",
+        "Return only a JSON array.",
+        "Vrať pouze objekt JSON.",
+        "Gib nur ein JSON-Objekt zurück.",
+        "Devuelve únicamente un objeto JSON.",
+        "Renvoie uniquement un objet JSON.",
+    ] {
+        assert!(Profile::classify(request).json, "{request}");
+    }
+    for text in [
+        "Explain what a JSON object is.",
+        "Return only a JSON object’s keys in plain text.",
+        "Return only a JSONL file.",
+        "Renvoie uniquement un objet JSONL.",
+    ] {
+        assert!(!Profile::classify(text).json, "{text}");
+    }
+    assert_eq!(
+        json_reply("```json\n{\"city\":\"Plzeň\",\"count\":12}\n```"),
+        Some(r#"{"city":"Plzeň","count":12}"#)
+    );
+}
+
 pub(crate) fn ordered(text: &str) -> bool {
     contains(
         text,
@@ -59,6 +142,15 @@ pub(crate) fn ordered(text: &str) -> bool {
             "after that",
             "depends on",
             "from step",
+            "anschließend",
+            "im nächsten schritt",
+            "danach ",
+            "a continuación",
+            "después de",
+            "del paso anterior",
+            "ensuite ",
+            "à partir du résultat",
+            "étape précédente",
         ],
     )
 }
@@ -128,6 +220,12 @@ impl Profile {
             "oprav kód",
             "napiš kód",
             "write code",
+            "schreibe code",
+            "implementiere eine funktion",
+            "escribe código",
+            "implementa una función",
+            "écris du code",
+            "implémente une fonction",
             "code review",
             "fix the code",
             "c++",
@@ -175,16 +273,42 @@ impl Profile {
             "translate",
             "rewrite",
             "summarize",
+            "summarise",
+            "übersetze",
+            "fasse zusammen",
+            "schreibe einen text",
+            "traduce ",
+            "resume el texto",
+            "redacta ",
+            "traduis ",
+            "résume ",
+            "rédige ",
             "draft ",
         ]);
         let ordered = ordered(text);
         let json = [
             "vrať pouze json",
             "vrať jen json",
+            "vrať pouze objekt json",
+            "vrať pouze pole json",
             "return only json",
+            "return only a json object",
+            "return only a json array",
+            "respond only with a json object",
+            "respond only with a json array",
             "odpověz pouze ve formátu json",
             "odpověz pouze jako json",
             "return json only",
+            "gib nur json zurück",
+            "gib nur ein json-objekt",
+            "gib nur ein json-array",
+            "devuelve solo json",
+            "devuelve solo un objeto json",
+            "devuelve únicamente un objeto json",
+            "devuelve únicamente json",
+            "réponds uniquement en json",
+            "renvoie uniquement un objet json",
+            "renvoie uniquement du json",
         ]
         .iter()
         .any(|prefix| {
@@ -211,6 +335,14 @@ impl Profile {
                 "analyze ",
                 "calculate ",
                 "verify ",
+                "vergleiche ",
+                "berechne ",
+                "überprüfe ",
+                "compara ",
+                "calcula ",
+                "verifica ",
+                "calcule ",
+                "vérifie ",
                 "plán ",
                 "navrhni",
                 "rozděl",
@@ -234,6 +366,13 @@ impl Profile {
             "kritická cesta",
             "kritickou cestu",
             "kritické cesty",
+            "critical path",
+            "kritischen pfad",
+            "ruta crítica",
+            "chemin critique",
+            "software architecture",
+            "arquitectura de software",
+            "architecture logicielle",
             "rekurence",
             "neomezenými pracovníky",
             "asymptotick",

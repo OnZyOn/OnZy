@@ -35,7 +35,7 @@ fn size(n: f64) -> String {
     let mut value = n;
     for unit in ["B", "kB", "MB", "GB", "TB"] {
         if value < 1000. || unit == "TB" {
-            return format!("{value:.1} {unit}");
+            return format!("{} {unit}", crate::lang::decimal(&format!("{value:.1}")));
         }
         value /= 1000.;
     }
@@ -66,11 +66,12 @@ impl State {
         self.total = total;
     }
     fn label(&self, now: Instant) -> String {
-        let mut line = self.stage.clone();
+        let mut line = crate::lang::tr(&self.stage).to_owned();
         if self.total > 0 {
             let pct = (100_u128 * self.done.min(self.total) as u128 / self.total as u128) as u64;
             line += &format!(
-                " · {pct} % · {} / {}",
+                " · {} · {} / {}",
+                crate::lang::percent(&pct.to_string()),
                 size(self.done as f64),
                 size(self.total as f64)
             );
@@ -81,12 +82,15 @@ impl State {
             .sample
             .is_some_and(|(t, _)| now.duration_since(t) > Duration::from_secs(5));
         if stalled && self.done != self.total {
-            line += " · Čekám na data…";
+            line += crate::lang::tr(" · Čekám na data…");
         } else if self.speed > 0. && self.done != self.total {
             line += &format!(" · {}/s", size(self.speed));
             if self.total > self.done {
                 let left = ((self.total - self.done) as f64 / self.speed).ceil() as u64;
-                line += &format!(" · zbývá asi {}:{:02} min", left / 60, left % 60);
+                line += &crate::lang::trf(
+                    " · zbývá asi {}:{} min",
+                    &[&(left / 60), &format_args!("{:02}", left % 60)],
+                );
             }
         }
         line
@@ -413,7 +417,14 @@ mod tests {
         s.record(t, 3000, 10000);
         s.record(t + Duration::from_secs(1), 4000, 10000);
         let text = s.label(t + Duration::from_secs(1));
-        assert!(text.contains("40 %") && text.contains("1.0 kB/s") && text.contains("0:06"));
+        assert!(text.contains("40 %") && text.contains("1,0 kB/s") && text.contains("0:06"));
+        crate::lang::Language::English.scoped(|| {
+            let en = s.label(t + Duration::from_secs(1));
+            assert!(
+                en.contains("40%") && en.contains("1.0 kB/s") && en.contains("about 0:06 min left"),
+                "{en}"
+            );
+        });
         assert!(!s.label(t + Duration::from_secs(9)).contains("/s"));
         s.record(t + Duration::from_secs(10), 5, 0);
         assert!(!s.label(t + Duration::from_secs(10)).contains('%'));

@@ -7,6 +7,7 @@ use objc2_foundation::{
     MainThreadMarker, NSError, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest,
 };
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+use onzy::lang::tr;
 use std::sync::mpsc;
 
 #[derive(Default)]
@@ -65,14 +66,15 @@ impl Browser {
     }
     fn bookmarks(&mut self, ui: &mut Ui, db: &Store, mtm: MainThreadMarker) {
         ui.horizontal(|ui| {
-            ui.heading("Záložky");
-            if !self.tabs[self.active].last.is_empty() && ui.button("Zpět na stránku").clicked() {
+            ui.heading(tr("Záložky"));
+            if !self.tabs[self.active].last.is_empty() && ui.button(tr("Zpět na stránku")).clicked()
+            {
                 self.library = false
             }
         });
         ui.add(
             TextEdit::singleline(&mut self.search)
-                .hint_text("Hledat název nebo adresu")
+                .hint_text(tr("Hledat název nebo adresu"))
                 .desired_width(f32::INFINITY),
         );
         let filter = self.search.trim().to_lowercase();
@@ -103,12 +105,12 @@ impl Browser {
                                     TextEdit::singleline(value)
                                         .desired_width((ui.available_width() - 150.).max(60.)),
                                 );
-                                if ui.button("Uložit").clicked()
+                                if ui.button(tr("Uložit")).clicked()
                                     || r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
                                 {
                                     change = Some((url.to_string(), Some(value.clone())))
                                 }
-                                if ui.button("Zrušit").clicked() {
+                                if ui.button(tr("Zrušit")).clicked() {
                                     cancel = true
                                 }
                             });
@@ -141,13 +143,13 @@ impl Browser {
                                         .on_hover_text(url);
                                     },
                                 );
-                                if icon(ui, "plus.square", "Otevřít v novém panelu", false) {
+                                if icon(ui, "plus.square", tr("Otevřít v novém panelu"), false) {
                                     visit = Some((url.to_string(), true))
                                 }
-                                if icon(ui, "pencil", "Přejmenovat", false) {
+                                if icon(ui, "pencil", tr("Přejmenovat"), false) {
                                     self.edit = Some((url.into(), title.into()))
                                 }
-                                if icon(ui, "trash", "Odebrat záložku", false) {
+                                if icon(ui, "trash", tr("Odebrat záložku"), false) {
                                     change = Some((url.into(), None))
                                 }
                             });
@@ -157,9 +159,9 @@ impl Browser {
                 }
                 if count == 0 {
                     ui.weak(if filter.is_empty() {
-                        "Zadejte adresu nebo hledaný výraz. Hvězdičkou uložíte otevřenou stránku."
+                        tr("Zadejte adresu nebo hledaný výraz. Hvězdičkou uložíte otevřenou stránku.")
                     } else {
-                        "Žádná odpovídající záložka."
+                        tr("Žádná odpovídající záložka.")
                     });
                 }
             });
@@ -254,16 +256,16 @@ impl Browser {
                 ui.spacing_mut().item_spacing = vec2(4., 5.);
                 let mut close = None;
                 ui.horizontal(|ui| {
-                    if icon(ui, "plus", "Nový panel  ⌘T", false) || shortcut(Key::T) {
+                    if icon(ui, "plus", tr("Nový panel  ⌘T"), false) || shortcut(Key::T) {
                         self.add(mtm);
                         self.library = false
                     }
-                    if icon(ui, "books.vertical", "Záložky", self.library) {
+                    if icon(ui, "books.vertical", tr("Záložky"), self.library) {
                         self.library = !self.library;
                         self.search.clear();
                         self.edit = None
                     }
-                    if icon(ui, "sidebar.right", "Skrýt prohlížeč", false) {
+                    if icon(ui, "sidebar.right", tr("Skrýt prohlížeč"), false) {
                         self.open = false;
                     }
                     ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
@@ -275,7 +277,7 @@ impl Browser {
                                     .filter(|v| !v.is_empty())
                                     .unwrap_or_else(|| {
                                         if t.address.is_empty() {
-                                            "Nový panel".into()
+                                            tr("Nový panel").into()
                                         } else {
                                             t.address.clone()
                                         }
@@ -292,7 +294,10 @@ impl Browser {
                                     self.focus = false
                                 }
                                 if r.middle_clicked()
-                                    || ui.small_button("×").on_hover_text("Zavřít panel").clicked()
+                                    || ui
+                                        .small_button("×")
+                                        .on_hover_text(tr("Zavřít panel"))
+                                        .clicked()
                                 {
                                     close = Some(i)
                                 }
@@ -359,7 +364,7 @@ impl Browser {
                     ui.horizontal(|ui| {
                         if ui
                             .add_enabled_ui(web.canGoBack(), |ui| {
-                                icon(ui, "chevron.left", "Zpět", false)
+                                icon(ui, "chevron.left", tr("Zpět"), false)
                             })
                             .inner
                         {
@@ -368,7 +373,7 @@ impl Browser {
                         }
                         if ui
                             .add_enabled_ui(web.canGoForward(), |ui| {
-                                icon(ui, "chevron.right", "Vpřed", false)
+                                icon(ui, "chevron.right", tr("Vpřed"), false)
                             })
                             .inner
                         {
@@ -376,10 +381,10 @@ impl Browser {
                             self.library = false;
                         }
                         if web.isLoading() {
-                            if icon(ui, "xmark", "Zastavit načítání", false) {
+                            if icon(ui, "xmark", tr("Zastavit načítání"), false) {
                                 web.stopLoading()
                             }
-                        } else if icon(ui, "arrow.clockwise", "Obnovit  ⌘R", false)
+                        } else if icon(ui, "arrow.clockwise", tr("Obnovit  ⌘R"), false)
                             || shortcut(Key::R)
                         {
                             web.reload();
@@ -387,7 +392,7 @@ impl Browser {
                         }
                         let mut r = TextEdit::singleline(&mut tab.address)
                             .id(id)
-                            .hint_text("Adresa nebo hledání")
+                            .hint_text(tr("Adresa nebo hledání"))
                             .desired_width((ui.available_width() - 85.).max(85.))
                             .show(ui);
                         if !covered && (self.focus || shortcut(Key::L)) {
@@ -399,7 +404,7 @@ impl Browser {
                             )));
                             r.state.store(ctx, id);
                         }
-                        if icon(ui, "arrow.right.circle", "Přejít", false)
+                        if icon(ui, "arrow.right.circle", tr("Přejít"), false)
                             || r.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
                         {
                             let input = tab.address.clone();
@@ -407,7 +412,7 @@ impl Browser {
                                 self.library = false;
                                 self.error.clear();
                             } else {
-                                self.error = "Neplatná webová adresa".into()
+                                self.error = tr("Neplatná webová adresa").into()
                             }
                         }
                         if ui
@@ -416,9 +421,9 @@ impl Browser {
                                     ui,
                                     if bookmarked { "star.fill" } else { "star" },
                                     if bookmarked {
-                                        "Odebrat záložku  ⌘D"
+                                        tr("Odebrat záložku  ⌘D")
                                     } else {
-                                        "Přidat záložku  ⌘D"
+                                        tr("Přidat záložku  ⌘D")
                                     },
                                     bookmarked,
                                 )
@@ -435,28 +440,29 @@ impl Browser {
                         }
                     });
                     ui.horizontal_wrapped(|ui| {
-                        if icon(ui, "key", "Klíčenka", tab.show_login) {
+                        if icon(ui, "key", tr("Klíčenka"), tab.show_login) {
                             tab.show_login = !tab.show_login;
                             self.library = false;
                             tab.vault = Default::default()
                         }
-                        if icon(ui, "lock.rectangle", "Hesla macOS", false) {
+                        if icon(ui, "lock.rectangle", tr("Hesla macOS"), false) {
                             let _ = std::process::Command::new("/usr/bin/open")
                                 .args(["-b", "com.apple.Passwords"])
                                 .spawn();
                         }
                         ui.add_enabled_ui(valid, |ui| {
-                            if icon(ui, "doc.on.doc", "Kopírovat adresu", false) {
+                            if icon(ui, "doc.on.doc", tr("Kopírovat adresu"), false) {
                                 ctx.copy_text(here.clone())
                             }
-                            if icon(ui, "safari", "Otevřít ve výchozím prohlížeči", false) {
+                            if icon(ui, "safari", tr("Otevřít ve výchozím prohlížeči"), false)
+                            {
                                 ctx.open_url(OpenUrl::new_tab(&here))
                             }
                         });
                         let find = icon(
                             ui,
                             "magnifyingglass",
-                            "Najít na stránce  ⌘F",
+                            tr("Najít na stránce  ⌘F"),
                             tab.search_page,
                         ) || shortcut(Key::F);
                         if find {
@@ -467,23 +473,23 @@ impl Browser {
                                 ui.memory_mut(|m| m.request_focus(id.with("find")));
                             }
                         }
-                        if icon(ui, "minus.magnifyingglass", "Oddálit", false) {
+                        if icon(ui, "minus.magnifyingglass", tr("Oddálit"), false) {
                             web.setPageZoom((web.pageZoom() - 0.1).max(0.5))
                         }
                         if ui
                             .small_button(format!("{:.0} %", web.pageZoom() * 100.))
-                            .on_hover_text("Původní velikost")
+                            .on_hover_text(tr("Původní velikost"))
                             .clicked()
                         {
                             web.setPageZoom(1.)
                         }
-                        if icon(ui, "plus.magnifyingglass", "Přiblížit", false) {
+                        if icon(ui, "plus.magnifyingglass", tr("Přiblížit"), false) {
                             web.setPageZoom((web.pageZoom() + 0.1).min(3.))
                         }
                         if ui
                             .add_enabled(
                                 valid && !self.library && preview.is_none(),
-                                Button::new("Náhled textu").small(),
+                                Button::new(tr("Náhled textu")).small(),
                             )
                             .clicked()
                         {
@@ -519,10 +525,10 @@ impl Browser {
                                 TextEdit::singleline(&mut tab.query)
                                     .id(id.with("find"))
                                     .desired_width((ui.available_width() - 174.).max(60.))
-                                    .hint_text("Najít na stránce"),
+                                    .hint_text(tr("Najít na stránce")),
                             );
-                            let prev = icon(ui, "chevron.up", "Předchozí výskyt", false);
-                            let next = icon(ui, "chevron.down", "Další výskyt", false);
+                            let prev = icon(ui, "chevron.up", tr("Předchozí výskyt"), false);
+                            let next = icon(ui, "chevron.down", tr("Další výskyt"), false);
                             if (prev
                                 || next
                                 || r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
@@ -549,9 +555,9 @@ impl Browser {
                                 r.request_focus();
                             }
                             if tab.miss {
-                                ui.small("Nenalezeno");
+                                ui.small(tr("Nenalezeno"));
                             }
-                            if icon(ui, "xmark", "Zavřít hledání", false)
+                            if icon(ui, "xmark", tr("Zavřít hledání"), false)
                                 || ui.input(|i| i.key_pressed(Key::Escape))
                             {
                                 tab.search_page = false;

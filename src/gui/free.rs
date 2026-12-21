@@ -1,5 +1,6 @@
 use super::*;
 use online::MODELS;
+use onzy::lang::{tr, trf};
 
 struct Change {
     id: &'static str,
@@ -57,9 +58,9 @@ impl Catalog {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
         self.notice = if connected {
-            "Ověřuji přihlášení…"
+            tr("Ověřuji přihlášení…")
         } else {
-            "Odhlašuji model…"
+            tr("Odhlašuji model…")
         }
         .into();
         let ctx = ctx.clone();
@@ -87,7 +88,7 @@ impl Catalog {
             Err(mpsc::TryRecvError::Empty) => return,
             Err(_) => {
                 self.pending = None;
-                self.notice = "Změna přihlášení byla přerušena.".into();
+                self.notice = tr("Změna přihlášení byla přerušena.").into();
                 return;
             }
         };
@@ -100,14 +101,14 @@ impl Catalog {
         update_selection(settings, change.id, change.connected);
         self.changed = true;
         if let Err(e) = db.save("settings.json", settings) {
-            self.notice = format!("Nastavení se nepodařilo uložit · {e}");
+            self.notice = trf("Nastavení se nepodařilo uložit · {}", &[&(e)]);
             return;
         }
         let name = online::lookup(change.id).map_or(change.id, |m| m.name);
         self.notice = if change.connected {
-            format!("{name} · přihlášeno. Pro chat vyberte Free.")
+            trf("{} · přihlášeno. Pro chat vyberte Free.", &[&(name)])
         } else {
-            format!("{name} · odhlášeno z tohoto počítače.")
+            trf("{} · odhlášeno z tohoto počítače.", &[&(name)])
         };
     }
 
@@ -146,73 +147,73 @@ impl Catalog {
             self.available = data;
             self.refresh = None;
             if self.available.is_none() {
-                self.notice = "Dostupnost modelů se nepodařilo ověřit.".into();
+                self.notice = tr("Dostupnost modelů se nepodařilo ověřit.").into();
             }
         }
         let mut open = true;
         let active = online::selected(settings).collect::<Vec<_>>();
         let height = (ctx.content_rect().height() - 110.).clamp(240., 420.);
-        Window::new("Free · online modely").open(&mut open).collapsible(false).resizable(false)
+        Window::new(tr("Free · online modely")).open(&mut open).collapsible(false).resizable(false)
             .default_pos(ctx.content_rect().center()-vec2(294.,(height+60.)*0.5)).show(ctx,|ui|{
             control_spacing(ui);
             ui.set_width(560.);
             ui.horizontal(|ui|{
                 ui.heading("Groq Cloud · Free");
-                if self.refresh.is_some(){ui.spinner();}else if !active.is_empty() && ui.small_button("Obnovit").clicked(){self.notice.clear();self.refresh(ctx,settings);}
+                if self.refresh.is_some(){ui.spinner();}else if !active.is_empty() && ui.small_button(tr("Obnovit")).clicked(){self.notice.clear();self.refresh(ctx,settings);}
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                    ui.weak(format!("Připojeno {} z {}",active.len(),MODELS.len()));
+                    ui.weak(trf("Připojeno {} z {}", &[&(active.len()), &(MODELS.len())]));
                 });
             });
-            ui.weak("Seřazeno orientačně podle kvality. Používejte pouze účet Groq Free bez platební metody. Po vyčerpání kvóty se model pozastaví.");
-            ui.label("Groq obdrží zadání i kontext. OnZy nedokáže ověřit tarif. Klíč placeného účtu může způsobit poplatky.");
+            ui.weak(tr("Seřazeno orientačně podle kvality. Používejte pouze účet Groq Free bez platební metody. Po vyčerpání kvóty se model pozastaví."));
+            ui.label(tr("Groq obdrží zadání i kontext. OnZy nedokáže ověřit tarif. Klíč placeného účtu může způsobit poplatky."));
             if !self.notice.is_empty(){ui.label(&self.notice);}
             if list(&settings["onlineFree"]).iter().any(|id|s(id).ends_with(":free")) {
-                ui.weak("OpenRouter je odpojený. Původní klíče zůstaly v úložišti tohoto počítače.");
-                if ui.add_enabled(!busy,Button::new("Odstranit místní klíče OpenRouteru")).clicked(){
+                ui.weak(tr("OpenRouter je odpojený. Původní klíče zůstaly v úložišti tohoto počítače."));
+                if ui.add_enabled(!busy,Button::new(tr("Odstranit místní klíče OpenRouteru"))).clicked(){
                     self.notice=match online::remove_legacy_keys(){
                         Ok(())=>{
                             if let Some(ids)=settings["onlineFree"].as_array_mut(){ids.retain(|id|!s(id).ends_with(":free"));}
-                            match db.save("settings.json",settings){Ok(())=>"Klíče byly odstraněny.".into(),Err(e)=>e.to_string()}
+                            match db.save("settings.json",settings){Ok(())=>tr("Klíče byly odstraněny.").into(),Err(e)=>e.to_string()}
                         },
                         Err(e)=>e.to_string()
                     };
                 }
             }
-            if busy{ui.weak("Účty lze měnit po dokončení úlohy.");}
+            if busy{ui.weak(tr("Účty lze měnit po dokončení úlohy."));}
             ui.separator();
             let disabled=busy||self.pending.is_some();
             ui.add_enabled_ui(!disabled,|ui|{
                 if let Some(id)=self.editing && let Some(model)=online::lookup(id){
                     surface(ui,|ui|{
-                        ui.strong(format!("Přihlásit · {}",model.name));
-                        ui.hyperlink_to("Ověřit tarif u Groq ↗","https://console.groq.com/settings/billing");
-                        ui.checkbox(&mut self.confirmed_free,"Používám účet Groq Free bez platební metody");
+                        ui.strong(trf("Přihlásit · {}", &[&(model.name)]));
+                        ui.hyperlink_to(tr("Ověřit tarif u Groq ↗"),"https://console.groq.com/settings/billing");
+                        ui.checkbox(&mut self.confirmed_free,tr("Používám účet Groq Free bez platební metody"));
                         if let Some(other)=active.iter().find(|m|m.id!=id)
-                            && ui.add_enabled(self.confirmed_free,Button::new(format!("Použít účet jako u {}",other.name))).clicked(){
+                            && ui.add_enabled(self.confirmed_free,Button::new(trf("Použít účet jako u {}", &[&(other.name)]))).clicked(){
                                 self.start(ctx,id,true,Some(other.id));
                             }
-                        ui.hyperlink_to("Získat API klíč na Groq ↗","https://console.groq.com/keys");
-                        let input=ui.add(TextEdit::singleline(&mut self.secret).password(true).hint_text("API klíč Groq").desired_width(f32::INFINITY));
+                        ui.hyperlink_to(tr("Získat API klíč na Groq ↗"),"https://console.groq.com/keys");
+                        let input=ui.add(TextEdit::singleline(&mut self.secret).password(true).hint_text(tr("API klíč Groq")).desired_width(f32::INFINITY));
                         if std::mem::take(&mut self.focus) {input.request_focus();}
-                        ui.weak("Klíč se uloží do systémového úložiště zvlášť pro tento model. Odhlášení odstraní pouze jeho místní kopii.");
+                        ui.weak(tr("Klíč se uloží do systémového úložiště zvlášť pro tento model. Odhlášení odstraní pouze jeho místní kopii."));
                         ui.horizontal(|ui|{
-                            if ui.add_enabled(self.confirmed_free && !self.secret.trim().is_empty(),Button::new("Přihlásit")).clicked(){self.start(ctx,id,true,None);}
-                            if ui.button("Zrušit").clicked(){self.editing=None;self.secret.clear();self.notice.clear();}
+                            if ui.add_enabled(self.confirmed_free && !self.secret.trim().is_empty(),Button::new(tr("Přihlásit"))).clicked(){self.start(ctx,id,true,None);}
+                            if ui.button(tr("Zrušit")).clicked(){self.editing=None;self.secret.clear();self.notice.clear();}
                         });
                     });
                     return;
                 }
                 ScrollArea::vertical().id_salt("free_models").min_scrolled_height(height-160.).max_height(height-160.).scroll_bar_visibility(scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui,|ui|{
                     ui.set_width(ui.available_width()-10.);
-                    ui.collapsing("Další služby na webu · ověřte si tarif",|ui|{
-                        ui.weak("Otevřou se v prohlížeči. OnZy jim neposílá zadání ani soubory.");
+                    ui.collapsing(tr("Další služby na webu · ověřte si tarif"),|ui|{
+                        ui.weak(tr("Otevřou se v prohlížeči. OnZy jim neposílá zadání ani soubory."));
                         for (name,url,terms) in [
-                            ("Adobe Firefly · obrázky a video","https://firefly.adobe.com/","Zdarma s denním limitem"),
-                            ("Perplexity · vyhledávání","https://www.perplexity.ai/","Základní tarif Standard zdarma"),
-                            ("Meshy · 3D","https://www.meshy.ai/cs","Omezený tarif zdarma na webu"),
-                            ("ChatXPR","https://chatxpr.ai/?country=cz","Placená zkouška, automatické obnovení"),
-                            ("All Chatbots AI · obrázky","https://allchatbots.ai/images","Předplatné, zkouška může přejít na placený tarif"),
-                            ("Chatbox AI · obrázky","https://chat-box.ai/app/image","Placené předplatné"),
+                            (tr("Adobe Firefly · obrázky a video"),"https://firefly.adobe.com/",tr("Zdarma s denním limitem")),
+                            (tr("Perplexity · vyhledávání"),"https://www.perplexity.ai/",tr("Základní tarif Standard zdarma")),
+                            ("Meshy · 3D","https://www.meshy.ai/cs",tr("Omezený tarif zdarma na webu")),
+                            ("ChatXPR","https://chatxpr.ai/?country=cz",tr("Placená zkouška, automatické obnovení")),
+                            (tr("All Chatbots AI · obrázky"),"https://allchatbots.ai/images",tr("Předplatné, zkouška může přejít na placený tarif")),
+                            (tr("Chatbox AI · obrázky"),"https://chat-box.ai/app/image",tr("Placené předplatné")),
                         ]{
                             ui.horizontal_wrapped(|ui|{ui.hyperlink_to(name,url);ui.weak(terms);});
                         }
@@ -228,10 +229,10 @@ impl Catalog {
                                     ui.set_width(ui.available_width()-118.);
                                     ui.spacing_mut().item_spacing.y=2.;
                                     ui.label(RichText::new(model.name).font(bold(14.))).on_hover_text(model.id);
-                                    if missing{ui.weak("Dočasně mimo bezplatnou nabídku");}else{ui.weak(model.use_for);}
+                                    if missing{ui.weak(tr("Dočasně mimo bezplatnou nabídku"));}else{ui.weak(tr(model.use_for));}
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                                    let title=if connected{"Odhlásit"}else{"Přidat"};
+                                    let title=if connected{tr("Odhlásit")}else{tr("Přidat")};
                                     if ui.add_enabled(connected || !missing,Button::new(title).min_size(vec2(98.,26.))).clicked(){
                                         self.notice.clear();
                                         if connected{self.start(ctx,model.id,false,None);}else{self.confirmed_free=false;self.editing=Some(model.id);self.focus=true;}

@@ -83,16 +83,29 @@ pub(super) fn draw(
         ui.data_mut(|d| d.insert_temp(id, counter.clone()));
     }
     let stride = font.size * 0.61;
+    let separator = onzy::lang::current().thousands();
+    let gap = font.size * 0.27;
+    let group_width = gap * ((counter.wheels.len() - 1) / 3) as f32;
     let height = font.size + 5.;
     let (r, response) = ui.allocate_exact_size(
-        vec2(stride * counter.wheels.len() as f32, height),
+        vec2(stride * counter.wheels.len() as f32 + group_width, height),
         Sense::hover(),
     );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, value.to_string()));
+    response
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, onzy::lang::integer(value)));
     let painter = ui.painter_at(r);
     let color = ui.visuals().text_color();
     for (i, wheel) in counter.wheels.iter().enumerate() {
-        let x = r.right() - (i as f32 + 0.5) * stride;
+        let x = r.right() - (i as f32 + 0.5) * stride - (i / 3) as f32 * gap;
+        if i > 0 && i.is_multiple_of(3) && !separator.is_whitespace() {
+            painter.text(
+                pos2(x + (stride + gap) / 2., r.center().y),
+                Align2::CENTER_CENTER,
+                separator,
+                font.clone(),
+                color,
+            );
+        }
         let position = if reduced {
             wheel.to
         } else {

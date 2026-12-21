@@ -1,5 +1,6 @@
 //! Opt-in local network UI. Pairing is single-use, held in memory until disconnected.
 use eframe::egui::*;
+use onzy::lang::tr;
 use onzy::{
     store::{thread, web},
     *,
@@ -58,6 +59,76 @@ fn value<'a>(r: &'a Request, name: &'static str) -> &'a str {
         .find(|h| h.field.equiv(name))
         .map_or("", |h| h.value.as_str())
 }
+/// Only ship the UI strings used by the paired page. No account data or
+/// conversation content belongs in this unpaired GET response.
+fn phone_page() -> String {
+    use onzy::lang::{LANGUAGES, current};
+    const KEYS: &[&str] = &[
+        "Běží",
+        "Effort pro další úlohu",
+        "Free · předplatné",
+        "Navažte další zprávou",
+        "Nový úkol",
+        "Odeslat",
+        "Odeslání se nepovedlo.",
+        "Počítač neodpovídá. Než zadání pošlete znovu, podívejte se, jestli už neběží.",
+        "Počítač neodpovídá. Zkontrolujte, že OnZy běží, počítač nespí a telefon je na stejné Wi-Fi.",
+        "Počítač neodpovídá. Zkontrolujte, že je telefon na stejné Wi-Fi, a naskenujte kód znovu.",
+        "Připravuji…",
+        "Spárování se nepovedlo.",
+        "Telefon není spárovaný. V OnZy na počítači klepněte nahoře na telefon a naskenujte QR kód.",
+        "Zadání",
+        "Zastavení se nepovedlo.",
+        "Zastavit",
+        "Zatím tu není žádný úkol. Napište první.",
+        "Změna režimu se nezdařila.",
+        "Změnu režimu se nepodařilo ověřit.",
+        "Změněné soubory: ",
+        "Zpět na úkoly",
+        "Úkol",
+        "Úkol byl zastaven.",
+    ];
+    let mut translations = json!({});
+    for &language in LANGUAGES {
+        for &key in KEYS {
+            translations[language.code()][key] = json!(language.translate(key));
+        }
+    }
+    let script = translations.to_string().replace('<', r"\u003c");
+    include_str!("../Resources/phone.html")
+        .replacen("lang=\"en\"", &format!("lang=\"{}\"", current().code()), 1)
+        .replacen("/*ONZY_TRANSLATIONS*/{}", &script, 1)
+}
+
+#[test]
+fn phone_page_translates_every_ui_key_without_exposing_other_strings() {
+    for &lang in onzy::lang::LANGUAGES {
+        let page = lang.scoped(phone_page);
+        assert!(page.contains(&format!("lang=\"{}\"", lang.code())));
+        let json = page
+            .split_once("const dictionaries=")
+            .unwrap()
+            .1
+            .split_once(";\n")
+            .unwrap()
+            .0;
+        let translations: serde_json::Value = serde_json::from_str(json).unwrap();
+        let keys: std::collections::BTreeSet<_> = page
+            .split("uiText('")
+            .skip(1)
+            .map(|s| s.split_once("')").unwrap().0)
+            .collect();
+        let actual = translations[lang.code()].as_object().unwrap();
+        assert_eq!(keys.len(), actual.len());
+        for key in keys {
+            assert_eq!(actual[key], lang.translate(key));
+            if lang != onzy::lang::Language::Czech {
+                assert_ne!(actual[key], key, "{lang:?} {key}");
+            }
+        }
+    }
+}
+
 impl Phone {
     pub fn start(ctx: &Context) -> onzy::Result<Self> {
         #[cfg(windows)]
@@ -88,7 +159,7 @@ impl Phone {
         }
         let host = format!(
             "{}:47304",
-            addr.ok_or("Připojte počítač k soukromé Wi-Fi.")?
+            addr.ok_or(tr("Připojte počítač k soukromé Wi-Fi."))?
         );
         let server = Server::http(&host)?;
         let code = id();
@@ -96,7 +167,7 @@ impl Phone {
         let start = Instant::now();
         let url = format!("http://{host}/#{code}");
         let qr =
-            qrcode::QrCode::new(url.as_bytes()).map_err(|_| "QR kód se nepodařilo vytvořit")?;
+            qrcode::QrCode::new(url.as_bytes()).map_err(|_| tr("QR kód se nepodařilo vytvořit"))?;
         let (tx, rx) = mpsc::channel();
         let app = Self {
             rx,
@@ -120,7 +191,7 @@ impl Phone {
                 }
                 if r.method() == &Method::Get && r.url() == "/" {
                     let _ = r.respond(
-                        Response::from_string(include_str!("../Resources/phone.html"))
+                        Response::from_string(phone_page())
                             .with_header(header("Content-Type", "text/html; charset=utf-8"))
                             .with_header(header("Referrer-Policy", "no-referrer"))
                             .with_header(header("X-Frame-Options", "DENY")),
@@ -163,7 +234,7 @@ impl Phone {
                         respond(
                             r,
                             403,
-                            json!({"error":"Obnovte párování na počítači."}),
+                            json!({"error":tr("Obnovte párování na počítači.")}),
                             None,
                         )
                     }
@@ -218,11 +289,11 @@ impl Phone {
     }
     pub fn draw(&self, ui: &mut Ui) {
         if self.connected.load(Ordering::Relaxed) {
-            ui.label("Telefon je připojený.");
+            ui.label(tr("Telefon je připojený."));
             return;
         }
         if self.start.elapsed().as_secs() >= 300 {
-            ui.label("Kód vypršel. Vypněte a zapněte spojení.");
+            ui.label(tr("Kód vypršel. Vypněte a zapněte spojení."));
             return;
         }
         let width = self.qr.width();
@@ -243,7 +314,7 @@ impl Phone {
                 }
             }
         }
-        if ui.button("Kopírovat párovací odkaz").clicked() {
+        if ui.button(tr("Kopírovat párovací odkaz")).clicked() {
             ui.ctx().copy_text(self.url.clone())
         }
     }
@@ -264,12 +335,12 @@ pub fn state(runs: &[V], selected: &str, active: Option<&V>, settings: &V, busy:
         if id == selected && history.len() < 20 {
             let steps = list(&r["steps"])
                 .iter()
-                .map(|x| json!({"state":x["state"],"model":x["model"]["model"],"title":x["title"]}))
+                .map(|x| json!({"state":x["state"],"model":x["model"]["model"],"title":tr(s(&x["title"]))}))
                 .collect::<Vec<_>>();
-            history.push(json!({"id":r["id"],"task":r["task"],"result":s(&r["result"]).chars().take(60000).collect::<String>(),"error":r["error"],"steps":steps,"state":r["state"]}));
+            history.push(json!({"id":r["id"],"task":r["task"],"result":s(&r["result"]).chars().take(60000).collect::<String>(),"error":r["error"].as_str().map(tr),"steps":steps,"state":r["state"]}));
         }
     }
-    let mut state = json!({"threads":threads,"model":settings["effort"]});
+    let mut state = json!({"threads":threads,"model":settings["effort"],"language":onzy::lang::current().code()});
     if settings["effort"] == "Free" {
         state["paid"] = json!(
             onzy::engine::pool(settings, "quick", false, false, &[])
@@ -278,7 +349,7 @@ pub fn state(runs: &[V], selected: &str, active: Option<&V>, settings: &V, busy:
         );
     }
     if busy {
-        state["obstacle"] = json!("Na počítači běží úkol.")
+        state["obstacle"] = json!(tr("Na počítači běží úkol."))
     }
     if !history.is_empty() {
         history.reverse();
@@ -305,12 +376,12 @@ fn phone_omits_web_and_archived_projects() {
 
 pub fn set_effort(db: &onzy::store::Store, settings: &mut V, level: &str) -> (u16, V) {
     if !matches!(level, "Free" | "Medium" | "High" | "Custom") {
-        return (400, json!({"error":"Neplatný režim Effort."}));
+        return (400, json!({"error":tr("Neplatný režim Effort.")}));
     }
     let mut next = settings.clone();
     next["effort"] = json!(level);
     if db.save("settings.json", &next).is_err() {
-        return (500, json!({"error":"Režim se nepodařilo uložit."}));
+        return (500, json!({"error":tr("Režim se nepodařilo uložit.")}));
     }
     *settings = next;
     (200, json!({"model":level}))

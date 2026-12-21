@@ -153,7 +153,8 @@ fn quotas(db: &Store) -> Result<()> {
     }
     status.limits.clear();
     require(
-        reliability::budget(db, "test", &cfg(status), &leader, &mut workers).contains("neznámá"),
+        reliability::budget(db, "test", &cfg(status), &leader, &mut workers)
+            .contains(crate::lang::tr("kvóta neznámá")),
         "Neznámá kvóta",
     )?;
     let paid = json!({"provider":"chatgpt","model":"test"});
@@ -301,7 +302,7 @@ fn connectors_check(_: &Store) -> Result<()> {
         tools: vec![],
     };
     require(
-        empty.advice().contains("oprávnění")
+        empty.advice() == crate::lang::tr("Ověřte rozsah oprávnění a obnovte nástroje.")
             && connectors::github_error("HTTP 401") != connectors::github_error("HTTP 403")
             && !connectors::github_error("HTTP 403 private").contains("private"),
         "Nejednoznačná diagnostika",
@@ -392,7 +393,10 @@ pub(crate) fn run(stop: &AtomicBool, progress: &impl Fn(String)) -> Vec<V> {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        progress(format!("Test funkcí · {name}"));
+        progress(crate::lang::trf(
+            "Test funkcí · {}",
+            &[&crate::lang::tr(name)],
+        ));
         let outcome = std::panic::catch_unwind(|| -> Result<()> {
             let tmp = tempfile::tempdir()?;
             let db = Store::init(tmp.path().to_owned(), None)?;

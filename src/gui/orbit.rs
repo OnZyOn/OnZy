@@ -1,4 +1,5 @@
 use eframe::egui::*;
+use onzy::lang::tr;
 use std::{collections::BTreeMap, f32::consts::TAU, time::Duration};
 
 fn hash(name: &str) -> u32 {
@@ -235,7 +236,7 @@ impl Orbit {
                     super::classic::symbol(ui, "waveform", center, 20., tint.gamma_multiply(peak));
                 }
                 if listening {
-                    ui.weak("Poslouchám…");
+                    ui.weak(tr("Poslouchám…"));
                 } else if count > 0 {
                     let names = rings
                         .iter()
@@ -245,14 +246,14 @@ impl Orbit {
                     let caption = if count == 1 {
                         format!("Pracuje · {}", names[0])
                     } else {
-                        format!("Aktivní modely · {count}")
+                        onzy::lang::trf("Aktivní modely · {}", &[&count])
                     };
                     ui.add(Label::new(RichText::new(caption).weak()).truncate())
                         .on_hover_text(names.join("\n"));
                 } else if busy {
-                    ui.weak("Čekám…");
+                    ui.weak(tr("Čekám…"));
                 } else {
-                    ui.weak("Klepněte a mluvte");
+                    ui.weak(tr("Klepněte a mluvte"));
                 }
                 response
             })
@@ -271,7 +272,7 @@ impl Orbit {
         } else {
             response
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Diktovat")
+                .on_hover_text(tr("Diktovat"))
                 .clicked()
         }
     }

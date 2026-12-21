@@ -1,4 +1,5 @@
 use super::*;
+use onzy::lang::{tr, trf};
 const SECTIONS: [(&str, &str); 9] = [
     ("gearshape", "Obecné"),
     ("cpu", "Modely a effort"),
@@ -30,7 +31,16 @@ fn toggle(ui: &mut Ui, settings: &mut V, key: &str, label: &str) {
     }
 }
 fn switch(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 25.), Sense::click());
+    let galley = ui.painter().layout(
+        label.to_owned(),
+        FontId::proportional(13.5),
+        ui.visuals().text_color(),
+        (ui.available_width() - 45.).max(1.),
+    );
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), (galley.size().y + 6.).max(25.)),
+        Sense::click(),
+    );
     if response.clicked() {
         *value = !*value;
     }
@@ -44,11 +54,9 @@ fn switch(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     } else {
         color(ui.visuals().dark_mode, 0xcacac6, 0x636360)
     };
-    ui.painter().text(
-        rect.left_center(),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(13.5),
+    ui.painter().galley(
+        rect.left_center() - vec2(0., galley.size().y * 0.5),
+        galley,
         ui.visuals().text_color(),
     );
     ui.painter().rect_filled(track, 10, fill);
@@ -79,16 +87,22 @@ impl App {
     fn settings_body(&mut self, ui: &mut Ui, current: usize, ctx: &Context, pending: &mut Pending) {
         match current {
             0 => {
-                group(ui, "Chování aplikace", |ui| {
-                    toggle(ui, &mut self.settings, "whip", "Zvuk při odeslání zadání");
+                group(ui, tr("Chování aplikace"), |ui| {
+                    self.language_setting(ui);
+                    toggle(
+                        ui,
+                        &mut self.settings,
+                        "whip",
+                        tr("Zvuk při odeslání zadání"),
+                    );
                     toggle(
                         ui,
                         &mut self.settings,
                         "reduceMotion",
-                        "Omezit pohyb paprsků, kruhů a počítadel",
+                        tr("Omezit pohyb paprsků, kruhů a počítadel"),
                     );
                     let mut awake = self.wake.is_some();
-                    if switch(ui, &mut awake, "Neuspávat počítač při nečinnosti") {
+                    if switch(ui, &mut awake, tr("Neuspávat počítač při nečinnosti")) {
                         if awake {
                             match platform::stay_awake() {
                                 Ok(child) => self.wake = Some(child),
@@ -99,9 +113,9 @@ impl App {
                         }
                     }
                 });
-                group(ui, "Aktualizace", |ui| self.updates.settings(ui));
-                group(ui, "Služby", |ui| {
-                    ui.weak("Při chybě převezme úkol další povolená služba.");
+                group(ui, tr("Aktualizace"), |ui| self.updates.settings(ui));
+                group(ui, tr("Služby"), |ui| {
+                    ui.weak(tr("Při chybě převezme úkol další povolená služba."));
                     let mut off = list(&self.settings["off"]).to_vec();
                     for (key, label, tool) in SERVICES {
                         let mut enabled = !off.contains(&json!(key));
@@ -116,9 +130,9 @@ impl App {
                                 },
                             );
                             ui.weak(if installed {
-                                "Nainstalováno"
+                                tr("Nainstalováno")
                             } else {
-                                "Nenainstalováno"
+                                tr("Nenainstalováno")
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.allocate_ui_with_layout(
@@ -134,18 +148,18 @@ impl App {
                                     },
                                 )
                                 .response
-                                .on_hover_text(format!("Povolit {label}"));
+                                .on_hover_text(trf("Povolit {}", &[&(label)]));
                                 if matches!(key, "gemini" | "copilot")
                                     && self.rx.is_none()
                                     && installed
-                                    && ui.button("Přihlásit").clicked()
+                                    && ui.button(tr("Přihlásit")).clicked()
                                 {
                                     pending.login = Some(key)
                                 }
                             });
                         });
                     }
-                    if action(ui, "Katalog Free · Groq").clicked() {
+                    if action(ui, tr("Katalog Free · Groq")).clicked() {
                         self.free_catalog.open = true;
                         pending.leave = true;
                     }
@@ -154,21 +168,21 @@ impl App {
                     }
 
                     ui.separator();
-                    if action(ui, "Nastavit a nainstalovat služby").clicked() {
+                    if action(ui, tr("Nastavit a nainstalovat služby")).clicked() {
                         self.panels.setup = true;
                         pending.leave = true;
                     }
-                    if action(ui, "Účty, odhlášení a limity").clicked() {
+                    if action(ui, tr("Účty, odhlášení a limity")).clicked() {
                         self.panels.accounts = true;
                         pending.leave = true;
                     }
                 });
             }
             1 => {
-                group(ui, "Zpracování úloh", |ui| {
+                group(ui, tr("Zpracování úloh"), |ui| {
                     for (label, key, items) in [
                         (
-                            "Plán a kontrola",
+                            tr("Plán a kontrola"),
                             "priority",
                             &[("claude", "Claude"), ("chatgpt", "ChatGPT")][..],
                         ),
@@ -196,59 +210,59 @@ impl App {
                         });
                     }
                     ui.weak(match s(&self.settings["effort"]) {
-                        "Free" => "Ve výchozím stavu zdarma. Předplatné lze zapnout ručně.",
-                        "Custom" => "Vlastní výběr v panelu Modely. Začíná prázdný.",
-                        "High" => "Nejvýkonnější placené modely pro náročné úlohy.",
-                        _ => "Placené modely s nižší spotřebou tokenů.",
+                        "Free" => tr("Ve výchozím stavu zdarma. Předplatné lze zapnout ručně."),
+                        "Custom" => tr("Vlastní výběr v panelu Modely. Začíná prázdný."),
+                        "High" => tr("Nejvýkonnější placené modely pro náročné úlohy."),
+                        _ => tr("Placené modely s nižší spotřebou tokenů."),
                     });
                     ui.separator();
                     toggle(
                         ui,
                         &mut self.settings,
                         "spread",
-                        "Upřednostnit méně využité modely a střídat je",
+                        tr("Upřednostnit méně využité modely a střídat je"),
                     );
                     toggle(
                         ui,
                         &mut self.settings,
                         "multi",
-                        "Zpracovat nezávislé kroky souběžně",
+                        tr("Zpracovat nezávislé kroky souběžně"),
                     );
                     toggle(
                         ui,
                         &mut self.settings,
                         "economyWorkers",
-                        "Pro dílčí kroky přednostně používat Local a Free",
+                        tr("Pro dílčí kroky přednostně používat Local a Free"),
                     );
                     if self.settings["economyWorkers"] == true {
-                        ui.weak("U krátkých dotazů omezí počet dílčích kroků. Bez vhodného pomocníka zůstává původní výběr. Řízení, kontrola, agent i Test mohou čerpat předplatné.");
+                        ui.weak(tr("U krátkých dotazů omezí počet dílčích kroků. Bez vhodného pomocníka zůstává původní výběr. Řízení, kontrola, agent i Test mohou čerpat předplatné."));
                     }
                     toggle(
                         ui,
                         &mut self.settings,
                         "independent",
-                        "Druhé řešení u velmi náročných dotazů",
+                        tr("Druhé řešení u velmi náročných dotazů"),
                     );
                 });
-                group(ui, "Volba modelů", |ui| {
-                    ui.weak("Test zahrne všechny modely povolených služeb bez ohledu na Effort a výběr pro úlohy. Čerpá i placené kvóty. Místní modely se zkoušejí postupně.");
+                group(ui, tr("Volba modelů"), |ui| {
+                    ui.weak(tr("Test zahrne všechny modely povolených služeb bez ohledu na Effort a výběr pro úlohy. Čerpá i placené kvóty. Místní modely se zkoušejí postupně."));
                     if ui
                         .add_enabled(
                             self.rx.is_none() && !self.panels.generating,
-                            Button::new("Vyzkoušet všechny modely · čerpá limity"),
+                            Button::new(tr("Vyzkoušet všechny modely · čerpá limity")),
                         )
                         .clicked()
                     {
                         pending.check = true;
                     }
-                    ui.weak("Model s hvězdou rozdělí práci a zkontroluje výsledky. Přednost má nejvýše umístěný zapnutý model zvolené služby Claude nebo ChatGPT.");
-                    ui.collapsing("Výběr modelů podle činnosti", |ui| {
+                    ui.weak(tr("Model s hvězdou rozdělí práci a zkontroluje výsledky. Přednost má nejvýše umístěný zapnutý model zvolené služby Claude nebo ChatGPT."));
+                    ui.collapsing(tr("Výběr modelů podle činnosti"), |ui| {
                         for (role, title) in [
-                            ("planning", "Plánování"),
-                            ("quick", "Rychlá práce"),
-                            ("coding", "Kód"),
-                            ("writing", "Psaní"),
-                            ("analysis", "Analýza"),
+                            ("planning", tr("Plánování")),
+                            ("quick", tr("Rychlá práce")),
+                            ("coding", tr("Kód")),
+                            ("writing", tr("Psaní")),
+                            ("analysis", tr("Analýza")),
                         ] {
                             ui.collapsing(title, |ui| {
                                 let mut chosen = list(&self.settings["routing"][role]).to_vec();
@@ -283,17 +297,19 @@ impl App {
                 });
             }
             2 => {
-                group(ui, "Účty a limity", |ui| {
-                    ui.weak("Přihlášení, další účty a přehled pětihodinových a týdenních limitů.");
-                    if ui.button("Spravovat účty a limity").clicked() {
+                group(ui, tr("Účty a limity"), |ui| {
+                    ui.weak(tr(
+                        "Přihlášení, další účty a přehled pětihodinových a týdenních limitů.",
+                    ));
+                    if ui.button(tr("Spravovat účty a limity")).clicked() {
                         self.panels.accounts = true;
                         pending.leave = true;
                     }
                 });
-                group(ui, "Spotřeba tokenů", |ui| {
+                group(ui, tr("Spotřeba tokenů"), |ui| {
                     let live = live_tokens();
                     if self.totals.is_empty() && live.is_empty() {
-                        ui.weak("Zatím nebyla zaznamenána žádná spotřeba.");
+                        ui.weak(tr("Zatím nebyla zaznamenána žádná spotřeba."));
                     } else {
                         let mut rows = self.totals.clone();
                         for name in live.keys() {
@@ -336,7 +352,13 @@ impl App {
                                 }
                             });
                         };
-                        columns(ui, "Model", "Dnes".into(), "Tento měsíc".into(), true);
+                        columns(
+                            ui,
+                            tr("Model"),
+                            tr("Dnes").into(),
+                            tr("Tento měsíc").into(),
+                            true,
+                        );
                         ui.separator();
                         for (name, row) in &rows {
                             let extra = live.get(name).copied();
@@ -352,39 +374,41 @@ impl App {
                 });
             }
             3 => {
-                group(ui, "Práce s projekty", |ui| {
+                group(ui, tr("Práce s projekty"), |ui| {
                     toggle(
                         ui,
                         &mut self.settings,
                         "autoAgent",
-                        "Automaticky zapnout agenta v Medium, High nebo s projektem",
+                        tr("Automaticky zapnout agenta v Medium, High nebo s projektem"),
                     );
                     toggle(
                         ui,
                         &mut self.settings,
                         "propose",
-                        "Navrhovat změny souborů ke schválení",
+                        tr("Navrhovat změny souborů ke schválení"),
                     );
                 });
-                group(ui, "Oprávnění a externí nástroje", |ui| {
+                group(ui, tr("Oprávnění a externí nástroje"), |ui| {
                     ui.add_enabled_ui(self.rx.is_none(), |ui| {
                         switch(
                             ui,
                             &mut self.whole_mac,
-                            "Agent · celý počítač jen do ukončení aplikace",
+                            tr("Agent · celý počítač jen do ukončení aplikace"),
                         );
                     });
-                    ui.weak("Pouze ručně vybraný Agent bez fotek. Každý úkol a přístup potvrzujete. Výstupy se předají modelu. Mimo projekty nelze vracet změny.");
+                    ui.weak(tr("Pouze ručně vybraný Agent bez fotek. Každý úkol a přístup potvrzujete. Výstupy se předají modelu. Mimo projekty nelze vracet změny."));
                     if cfg!(unix)
                         && self.whole_mac
-                        && ui.button("Otevřít nastavení přístupu k disku").clicked()
+                        && ui
+                            .button(tr("Otevřít nastavení přístupu k disku"))
+                            .clicked()
                     {
                         let _=std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").spawn();
                     }
 
                     let mut enabled = self.settings["rustMcp"] == true;
                     ui.separator();
-                    if switch(ui, &mut enabled, "Povolit MCP pro agenta ChatGPT") {
+                    if switch(ui, &mut enabled, tr("Povolit MCP pro agenta ChatGPT")) {
                         self.settings["rustMcp"] = json!(enabled);
                     }
                     if enabled {
@@ -399,21 +423,23 @@ impl App {
                 });
             }
             4 => {
-                group(ui, "Data z počítače", |ui| {
-                    ui.weak("Vyberte zdroj dat. Před vložením do zadání uvidíte náhled.");
-                    if ui.button("Otevřít konektory").clicked() {
+                group(ui, tr("Data z počítače"), |ui| {
+                    ui.weak(tr(
+                        "Vyberte zdroj dat. Před vložením do zadání uvidíte náhled.",
+                    ));
+                    if ui.button(tr("Otevřít konektory")).clicked() {
                         self.tools.connectors.show = true;
                         self.tools.open = true;
                         pending.leave = true;
                     }
                 });
-                group(ui, "Hlas", |ui| {
+                group(ui, tr("Hlas"), |ui| {
                     self.tools.dictionary_ui(ui, &self.db);
-                    ui.weak(if cfg!(windows){"Přepis používá nastavení řeči ve Windows. Zvuk může zpracovat Microsoft."}else{"Při nedostupnosti místního přepisu si OnZy vyžádá souhlas se zpracováním přes Apple."});
+                    ui.weak(if cfg!(windows){tr("Přepis používá nastavení řeči ve Windows. Zvuk může zpracovat Microsoft.")}else{tr("Při nedostupnosti místního přepisu si OnZy vyžádá souhlas se zpracováním přes Apple.")});
                     if ui
                         .add_enabled(
                             self.tools.voice.is_none() && self.rx.is_none(),
-                            Button::new("Spustit diktování"),
+                            Button::new(tr("Spustit diktování")),
                         )
                         .clicked()
                     {
@@ -426,51 +452,53 @@ impl App {
                         ui,
                         &mut self.settings,
                         "autoStack",
-                        "Hledat veřejně podle názvů technologií",
+                        tr("Hledat veřejně podle názvů technologií"),
                     )
                 });
             }
-            5 => group(ui, "Párování telefonu", |ui| {
-                ui.weak("Pouze na důvěryhodné Wi-Fi. HTTP není šifrované. Spárovaný telefon může číst konverzace a spouštět textové úlohy.");
+            5 => group(ui, tr("Párování telefonu"), |ui| {
+                ui.weak(tr("Pouze na důvěryhodné Wi-Fi. HTTP není šifrované. Spárovaný telefon může číst konverzace a spouštět textové úlohy."));
                 if let Some(phone) = &self.phone {
                     phone.draw(ui);
-                    if ui.button("Odpojit telefon a vypnout server").clicked() {
+                    if ui.button(tr("Odpojit telefon a vypnout server")).clicked() {
                         self.phone = None;
                     }
-                } else if ui.button("Spárovat telefon na 5 minut").clicked() {
+                } else if ui.button(tr("Spárovat telefon na 5 minut")).clicked() {
                     match phone::Phone::start(ctx) {
                         Ok(p) => self.phone = Some(p),
                         Err(e) => self.info = e.to_string(),
                     }
                 }
             }),
-            6 => group(ui, "Knihovna promptů", |ui| {
-                ui.label(format!(
+            6 => group(ui, tr("Knihovna promptů"), |ui| {
+                ui.label(trf(
                     "9 šablon   ·   5 dovedností   ·   {} vlastních promptů",
-                    list(&self.prompts).len()
+                    &[&(list(&self.prompts).len())],
                 ));
-                ui.weak("Kliknutím na šablonu ji vložíte do zadání. Vlastní prompt odeberete pravým tlačítkem.");
-                if ui.button("Otevřít prompty").clicked() {
+                ui.weak(tr("Kliknutím na šablonu ji vložíte do zadání. Vlastní prompt odeberete pravým tlačítkem."));
+                if ui.button(tr("Otevřít prompty")).clicked() {
                     self.library = true;
                     self.classic.tab = Tab::Prompts;
                     self.tools.browser.open = false;
                     pending.leave = true;
                 }
             }),
-            7 => group(ui, "Kontext konverzací", |ui| {
+            7 => group(ui, tr("Kontext konverzací"), |ui| {
                 toggle(
                     ui,
                     &mut self.settings,
                     "acrossFolders",
-                    "Sdílet kontext mezi složkami",
+                    tr("Sdílet kontext mezi složkami"),
                 );
-                ui.weak("Po zapnutí může OnZy při sestavování zadání použít také konverzace z jiných složek.");
+                ui.weak(tr("Po zapnutí může OnZy při sestavování zadání použít také konverzace z jiných složek."));
                 ui.separator();
-                ui.label(format!(
+                ui.label(trf(
                     "Archivované konverzace · {}",
-                    list(&self.settings["archived"]).len()
+                    &[&(list(&self.settings["archived"]).len())],
                 ));
-                ui.weak("Archivované konverzace obnovíte v levém panelu historie.");
+                ui.weak(tr(
+                    "Archivované konverzace obnovíte v levém panelu historie.",
+                ));
             }),
             _ => group(ui, "Local", |ui| {
                 ui.label(format!(
@@ -478,11 +506,12 @@ impl App {
                     local::chip(),
                     local::memory()
                 ));
-                ui.weak("Katalog je seřazený podle doporučené paměti. V Local najdete nainstalované modely.");
+                ui.weak(tr("Katalog je seřazený podle doporučené paměti. V Local najdete nainstalované modely."));
                 ui.horizontal(|ui| {
-                    for (catalog, title) in
-                        [(false, "Stažené modely"), (true, "Katalog ke stažení")]
-                    {
+                    for (catalog, title) in [
+                        (false, tr("Stažené modely")),
+                        (true, tr("Katalog ke stažení")),
+                    ] {
                         if ui
                             .add(Button::new(title).min_size(vec2(154., 26.)))
                             .clicked()
@@ -510,7 +539,8 @@ impl App {
 
         let height = (ctx.content_rect().height() - 105.).clamp(420., 550.);
 
-        Window::new("Nastavení")
+        Window::new(tr("Nastavení"))
+            .id(Id::new("settings_window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -528,7 +558,9 @@ impl App {
                                 if matches!(i, 3 | 6) {
                                     ui.add_space(8.);
                                 }
-                                if row(ui, image, title, "", self.classic.section == i).clicked() {
+                                if row(ui, image, tr(title), "", self.classic.section == i)
+                                    .clicked()
+                                {
                                     self.classic.section = i;
                                 }
                             }
@@ -542,7 +574,7 @@ impl App {
                             ui.set_width(577.);
                             let current = self.classic.section.min(SECTIONS.len() - 1);
                             ui.add_space(4.);
-                            ui.label(RichText::new(SECTIONS[current].1).font(bold(21.)));
+                            ui.label(RichText::new(tr(SECTIONS[current].1)).font(bold(21.)));
                             ScrollArea::vertical()
                                 .id_salt(("settings", current))
                                 .max_height(height - 42.)
@@ -575,11 +607,11 @@ impl App {
             let stop = self.stop.clone();
             let ctx = ctx.clone();
             self.prefs = false;
-            self.info = "Dokončete přihlášení v prohlížeči".into();
+            self.info = tr("Dokončete přihlášení v prohlížeči").into();
             std::thread::spawn(move || {
                 let result = onzy::provider::login(key, 0, false, &stop);
                 let _ = tx.send(Event::Login(match result {
-                    Ok(()) => "Přihlášení dokončeno".into(),
+                    Ok(()) => tr("Přihlášení dokončeno").into(),
                     Err(e) => e.to_string(),
                 }));
                 ctx.request_repaint();
@@ -610,31 +642,36 @@ fn settings_sections_do_not_change_preferences_on_visit() -> onzy::Result<()> {
 }
 
 #[test]
-fn czech_settings_sections_fit_the_available_column() -> onzy::Result<()> {
+fn translated_settings_sections_fit_the_available_column() -> onzy::Result<()> {
     let tmp = tempfile::tempdir()?;
     let mut app = App::new(Store::init(tmp.path().join("db"), None)?)?;
-    for scale in [1., 1.25, 1.5, 2.] {
-        let ctx = Context::default();
-        ctx.set_fonts(czech_fonts());
-        ctx.set_pixels_per_point(scale);
-        for (i, (_, name)) in SECTIONS.iter().enumerate() {
-            let mut width = 0.0;
-            let _ = ctx.run(RawInput::default(), |ctx| {
-                CentralPanel::default().show(ctx, |ui| {
-                    control_spacing(ui);
-                    ui.set_width(550.);
-                    let rect = Rect::from_min_size(ui.cursor().min, vec2(550., 500.));
-                    let mut child = ui.new_child(
-                        UiBuilder::new()
-                            .max_rect(rect)
-                            .layout(Layout::top_down(Align::Min)),
-                    );
-                    app.settings_body(&mut child, i, ctx, &mut Pending::default());
-                    width = child.min_rect().width();
-                });
-            });
-            assert!(width <= 551., "{name} @ {scale} width={width}");
-        }
+    for &language in onzy::lang::LANGUAGES {
+        app.settings["language"] = json!(language.code());
+        language.scoped(|| {
+            for scale in [1., 1.25, 1.5, 2.] {
+                let ctx = Context::default();
+                ctx.set_fonts(czech_fonts());
+                ctx.set_pixels_per_point(scale);
+                for (i, (_, name)) in SECTIONS.iter().enumerate() {
+                    let mut width = 0.0;
+                    let _ = ctx.run(RawInput::default(), |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            control_spacing(ui);
+                            ui.set_width(550.);
+                            let rect = Rect::from_min_size(ui.cursor().min, vec2(550., 500.));
+                            let mut child = ui.new_child(
+                                UiBuilder::new()
+                                    .max_rect(rect)
+                                    .layout(Layout::top_down(Align::Min)),
+                            );
+                            app.settings_body(&mut child, i, ctx, &mut Pending::default());
+                            width = child.min_rect().width();
+                        });
+                    });
+                    assert!(width <= 551., "{language:?} {name} @ {scale} width={width}");
+                }
+            }
+        });
     }
     Ok(())
 }

@@ -1,6 +1,7 @@
 //! Top to bottom execution graph. Rows follow the scheduler; no layout timers
 //! start a task. Animation only changes paths and the light travelling on them.
 use super::*;
+use onzy::lang::{tr, trf};
 use std::f32::consts::{PI, TAU};
 mod motion;
 use motion::{Effect, Transitions, ease};
@@ -70,9 +71,9 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
         step: plan,
         caption: leader.map_or("OnZy", name),
         detail: if leader.is_some() {
-            "Řídicí model"
+            tr("Řídicí model")
         } else {
-            "Zahájení"
+            tr("Zahájení")
         },
         status: plan.map_or(Status::Done, status),
         tint: primary,
@@ -136,9 +137,9 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
         }
         let title = e.model.as_ref().map_or(e.phase.label(), name);
         let detail = match e.phase {
-            Phase::Approval(_) => "Schválení",
-            Phase::Delay => "Čekání",
-            Phase::Tool(_) if e.model.is_none() => "Nástroj",
+            Phase::Approval(_) => tr("Schválení"),
+            Phase::Delay => tr("Čekání"),
+            Phase::Tool(_) if e.model.is_none() => tr("Nástroj"),
             _ => e.phase.label(),
         };
         // Keep lengthy tool sessions compact, retaining every call in the list.
@@ -189,11 +190,11 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
     };
     let receiver = review.and_then(|s| s.model.as_ref());
     let detail = match outcome {
-        Status::Done => "Dokončeno",
-        Status::Stopped => "Zastaveno",
-        Status::Failed => "Chyba",
-        _ if receiver.is_some() => "Závěrečná kontrola",
-        _ => "Výsledek",
+        Status::Done => tr("Dokončeno"),
+        Status::Stopped => tr("Zastaveno"),
+        Status::Failed => tr("Chyba"),
+        _ if receiver.is_some() => tr("Závěrečná kontrola"),
+        _ => tr("Výsledek"),
     };
     if leaves.is_empty() {
         leaves.push(0);
@@ -201,7 +202,7 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
     nodes.push(Node {
         kind: Kind::Output,
         step: review,
-        caption: receiver.map_or("Výsledek", name),
+        caption: receiver.map_or(tr("Výsledek"), name),
         detail,
         status: outcome,
         tint: receiver.map_or(primary, |m| tint(m, dark)),
@@ -381,7 +382,7 @@ impl Animation {
                             status_name(n.status)
                         );
                         if !e.after.is_empty() {
-                            tip.push_str(&format!("\nNavazuje na {}", dependencies(e)));
+                            tip.push_str(&trf("\nNavazuje na {}", &[&(dependencies(e))]));
                         }
                         let response = response.on_hover_text(tip);
                         if playable && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
@@ -711,7 +712,7 @@ impl Canvas<'_> {
             && let Some(s) = n.step
             && let [other] = s.after.as_slice()
         {
-            counterpart = format!("Kontrola #{other}");
+            counterpart = trf("Kontrola #{}", &[&(other)]);
             &counterpart
         } else {
             n.detail

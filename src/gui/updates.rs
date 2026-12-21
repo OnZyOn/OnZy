@@ -1,4 +1,5 @@
 use super::*;
+use onzy::lang::{tr, trf};
 use semver::Version;
 use std::time::{Duration, Instant};
 
@@ -17,15 +18,15 @@ fn newer(data: &V, current: &str) -> Check {
     }
     let tag = data["tag_name"]
         .as_str()
-        .ok_or("Vydání nemá značku verze.")?;
+        .ok_or(tr("Vydání nemá značku verze."))?;
     let raw = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
     let version = if raw.matches('.').count() == 1 {
         format!("{raw}.0")
     } else {
         raw.to_owned()
     };
-    let remote = Version::parse(&version).map_err(|_| "Neznámý formát verze na GitHubu.")?;
-    let local = Version::parse(current).map_err(|_| "Neplatná místní verze.")?;
+    let remote = Version::parse(&version).map_err(|_| tr("Neznámý formát verze na GitHubu."))?;
+    let local = Version::parse(current).map_err(|_| tr("Neplatná místní verze."))?;
     Ok((remote.pre.is_empty() && remote.cmp_precedence(&local).is_gt()).then(|| tag.to_owned()))
 }
 
@@ -51,9 +52,9 @@ fn check() -> Release {
             LATEST,
         ])
         .output()
-        .map_err(|_| "Kontrolu nelze spustit.")?;
+        .map_err(|_| tr("Kontrolu nelze spustit."))?;
     if !output.status.success() {
-        return Err("GitHub je nedostupný. Zkontrolujte připojení.");
+        return Err(tr("GitHub je nedostupný. Zkontrolujte připojení."));
     }
     response(&output.stdout)
 }
@@ -61,19 +62,22 @@ fn check() -> Release {
 fn response(raw: &[u8]) -> Release {
     let mut parts = raw.rsplitn(2, |b| *b == b'\n');
     let status = parts.next().unwrap_or_default();
-    let body = parts.next().ok_or("Chybí odpověď GitHubu.")?;
+    let body = parts.next().ok_or(tr("Chybí odpověď GitHubu."))?;
     match status {
         b"200" => {
-            let data: V = serde_json::from_slice(body).map_err(|_| "Neplatná odpověď GitHubu.")?;
+            let data: V =
+                serde_json::from_slice(body).map_err(|_| tr("Neplatná odpověď GitHubu."))?;
             let next = newer(&data, VERSION)?;
             let package = next
                 .as_deref()
                 .and_then(|tag| transfer::Package::from_release(&data, tag));
             Ok((next, package))
         }
-        b"404" => Err("Repozitář nebo stabilní vydání zatím není veřejně dostupné."),
-        b"403" | b"429" => Err("GitHub omezuje požadavky. Zkuste to později."),
-        _ => Err("Vydání se nepodařilo ověřit."),
+        b"404" => Err(tr(
+            "Repozitář nebo stabilní vydání zatím není veřejně dostupné.",
+        )),
+        b"403" | b"429" => Err(tr("GitHub omezuje požadavky. Zkuste to později.")),
+        _ => Err(tr("Vydání se nepodařilo ověřit.")),
     }
 }
 
@@ -99,7 +103,7 @@ impl Updates {
         }
         self.next = Some(Instant::now() + DAY);
         if std::env::var_os("ONZY_OFFLINE").is_some() || std::env::var_os("ONZY_SMOKE").is_some() {
-            self.outcome = Some(Err("Kontrola je v offline režimu vypnutá."));
+            self.outcome = Some(Err(tr("Kontrola je v offline režimu vypnutá.")));
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -117,7 +121,7 @@ impl Updates {
             let result = match rx.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Err("Stahování bylo přerušeno.".into()),
+                Err(_) => Err(tr("Stahování bylo přerušeno.").into()),
             };
             self.transfer = None;
             self.downloaded = Some(result);
@@ -131,7 +135,7 @@ impl Updates {
             let result = match rx.try_recv() {
                 Ok(value) => value,
                 Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => Err("Kontrola byla přerušena."),
+                Err(mpsc::TryRecvError::Disconnected) => Err(tr("Kontrola byla přerušena.")),
             };
             self.pending = None;
             self.package = None;
@@ -175,7 +179,7 @@ impl Updates {
                 if ui
                     .add_enabled(
                         self.pending.is_none() && self.transfer.is_none(),
-                        Button::new("Zkontrolovat aktualizace"),
+                        Button::new(tr("Zkontrolovat aktualizace")),
                     )
                     .clicked()
                 {
@@ -185,20 +189,20 @@ impl Updates {
         });
         if self.transfer.is_some() {
             ui.weak(self.progress.text());
-            if ui.button("Zobrazit průběh").clicked() {
+            if ui.button(tr("Zobrazit průběh")).clicked() {
                 self.offer = true;
             }
         } else if self.pending.is_some() {
-            ui.weak("Kontroluji vydání na GitHubu…");
+            ui.weak(tr("Kontroluji vydání na GitHubu…"));
         } else {
             match &self.outcome {
                 Some(Ok(Some(tag))) => {
-                    if ui.button(format!("Zobrazit vydání {tag}")).clicked() {
+                    if ui.button(trf("Zobrazit vydání {}", &[&(tag)])).clicked() {
                         self.offer = true;
                     }
                 }
                 Some(Ok(None)) => {
-                    ui.weak("Používáte aktuální verzi.");
+                    ui.weak(tr("Používáte aktuální verzi."));
                 }
                 Some(Err(message)) => {
                     ui.weak(*message);
@@ -219,11 +223,12 @@ impl Updates {
             .show(ctx, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let response = ui.add(
-                        Label::new(RichText::new(CREDIT).size(11.5).weak()).sense(Sense::click()),
+                        Label::new(RichText::new(tr(CREDIT)).size(11.5).weak())
+                            .sense(Sense::click()),
                     );
                     if response
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Kontakt na autora")
+                        .on_hover_text(tr("Kontakt na autora"))
                         .clicked()
                     {
                         self.contact = true;
@@ -235,7 +240,7 @@ impl Updates {
 
     pub fn dialogs(&mut self, ctx: &Context) {
         if self.contact {
-            Window::new("Kontakt na autora")
+            Window::new(tr("Kontakt na autora"))
                 .open(&mut self.contact)
                 .collapsible(false)
                 .resizable(false)
@@ -244,15 +249,15 @@ impl Updates {
                     control_spacing(ui);
                     ui.strong("Ondřej Zýka");
                     ui.horizontal(|ui| {
-                        if ui.link(EMAIL).on_hover_text("Napsat e-mail").clicked() {
+                        if ui.link(EMAIL).on_hover_text(tr("Napsat e-mail")).clicked() {
                             self.mail_failed = !platform::open(format!("mailto:{EMAIL}"));
                         }
-                        if ui.button("Kopírovat").clicked() {
+                        if ui.button(tr("Kopírovat")).clicked() {
                             ctx.copy_text(EMAIL.to_owned());
                         }
                     });
                     if self.mail_failed {
-                        ui.weak("E-mailovou aplikaci nelze otevřít. Zkopírujte adresu.");
+                        ui.weak(tr("E-mailovou aplikaci nelze otevřít. Zkopírujte adresu."));
                     }
                 });
         }
@@ -260,7 +265,7 @@ impl Updates {
             && let Some(Ok(Some(tag))) = &self.outcome
         {
             let mut close = false;
-            Window::new("Aktualizace OnZy")
+            Window::new(tr("Aktualizace OnZy"))
                 .open(&mut self.offer)
                 .collapsible(false)
                 .resizable(false)
@@ -268,21 +273,22 @@ impl Updates {
                 .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
                     control_spacing(ui);
-                    ui.heading(format!("Je dostupná verze {tag}"));
-                    ui.label(format!(
-                        "Používáte verzi {VERSION}. Před instalací aktualizace OnZy ukončete."
+                    ui.heading(trf("Je dostupná verze {}", &[&(tag)]));
+                    ui.label(trf(
+                        "Používáte verzi {}. Před instalací aktualizace OnZy ukončete.",
+                        &[&(VERSION)],
                     ));
                     if self.transfer.is_some() {
                         ui.label(self.progress.text());
-                        if ui.button("Zastavit stahování").clicked() {
+                        if ui.button(tr("Zastavit stahování")).clicked() {
                             self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
                         return;
                     }
                     if let Some(Ok(path)) = &self.downloaded {
-                        ui.label("Balíček je stažený a SHA-256 souhlasí.");
+                        ui.label(tr("Balíček je stažený a SHA-256 souhlasí."));
                         ui.label(path.display().to_string());
-                        if ui.button("Otevřít složku s aktualizací").clicked()
+                        if ui.button(tr("Otevřít složku s aktualizací")).clicked()
                             && let Some(parent) = path.parent()
                         {
                             platform::open(parent);
@@ -294,7 +300,7 @@ impl Updates {
                         if ui
                             .add_enabled(
                                 self.pending.is_none(),
-                                Button::new("Stáhnout a ověřit aktualizaci"),
+                                Button::new(tr("Stáhnout a ověřit aktualizaci")),
                             )
                             .clicked()
                         {
@@ -302,7 +308,7 @@ impl Updates {
                             self.transfer = Some(rx);
                             self.stop = Default::default();
                             self.progress = Default::default();
-                            self.progress.stage("Připravuji stahování");
+                            self.progress.stage(tr("Připravuji stahování"));
                             let stop = self.stop.clone();
                             let ctx = ctx.clone();
                             let progress = self.progress.clone();
@@ -318,10 +324,10 @@ impl Updates {
                         }
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Později").clicked() {
+                        if ui.button(tr("Později")).clicked() {
                             close = true;
                         }
-                        if ui.button("Otevřít vydání na GitHubu").clicked() {
+                        if ui.button(tr("Otevřít vydání na GitHubu")).clicked() {
                             ctx.open_url(OpenUrl::new_tab(format!("{RELEASES}/tag/{tag}")));
                             close = true;
                         }

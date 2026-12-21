@@ -1,0 +1,6 @@
+"NSAppleEventsUsageDescription" = "Avec votre accord, OnZy lit les données de l’application choisie.";
+"NSCalendarsFullAccessUsageDescription" = "OnZy affiche les événements des sept prochains jours.";
+"NSRemindersFullAccessUsageDescription" = "OnZy affiche vos rappels en attente.";
+"NSMicrophoneUsageDescription" = "OnZy vous écoute uniquement lorsque vous touchez le micro ou le cercle pour dicter une demande.";
+"NSSpeechRecognitionUsageDescription" = "OnZy transcrit votre voix. Si la transcription locale est indisponible, OnZy vous demande votre accord avant d’utiliser les serveurs d’Apple.";
+"NSLocalNetworkUsageDescription" = "Lorsque vous activez le contrôle par téléphone, OnZy se connecte à votre téléphone via le réseau local.";

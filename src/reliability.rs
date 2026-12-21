@@ -43,7 +43,7 @@ pub fn save_bible(
     text: &str,
 ) -> Result<()> {
     if text.chars().count() > RULES_LIMIT {
-        return Err(format!("Zkraťte body na celkem {RULES_LIMIT} znaků.").into());
+        return Err(crate::lang::trf("Zkraťte body na celkem {} znaků.", &[&RULES_LIMIT]).into());
     }
     let (path, data) = if folder.is_empty() {
         ("settings.json", settings)
@@ -144,6 +144,7 @@ pub(crate) fn learn(db: &Store, kind: &str, usage: &V) {
 }
 
 pub(crate) fn budget(db: &Store, kind: &str, cfg: &V, leader: &V, workers: &mut Vec<V>) -> String {
+    use crate::lang::{tr, trf};
     let paid = |m: &V| matches!(s(&m["provider"]), "claude" | "chatgpt");
     let used = cfg["_used"][s(&leader["provider"])][s(&leader["model"])].as_f64();
     let prefer = cfg["economyWorkers"] == true || (paid(leader) && used.is_some_and(|p| p >= 80.));
@@ -151,9 +152,9 @@ pub(crate) fn budget(db: &Store, kind: &str, cfg: &V, leader: &V, workers: &mut 
     if prefer && !workers.is_empty() {
         preparation = if workers.iter().any(|m| !paid(m)) {
             workers.retain(|m| !paid(m));
-            "Příprava přes zapnuté Free / Local"
+            tr("Příprava přes zapnuté Free / Local")
         } else {
-            "Bez dostupných pomocníků Local a Free"
+            tr("Bez dostupných pomocníků Local a Free")
         };
     }
     if !paid(leader) {
@@ -166,23 +167,22 @@ pub(crate) fn budget(db: &Store, kind: &str, cfg: &V, leader: &V, workers: &mut 
         .collect::<Vec<_>>();
     costs.sort_unstable();
     let estimate = if costs.is_empty() {
-        "odhad zatím chybí".to_owned()
+        tr("odhad zatím chybí").to_owned()
     } else {
-        format!(
+        trf(
             "odhad {}–{} tokenů",
-            costs[costs.len() / 4],
-            costs[(costs.len() * 3) / 4]
+            &[&costs[costs.len() / 4], &costs[(costs.len() * 3) / 4]],
         )
     };
     let mut note = used.map_or_else(
-        || "kvóta neznámá".to_owned(),
-        |p| format!("využito {p:.0} %"),
+        || tr("kvóta neznámá").to_owned(),
+        |p| trf("využito {}", &[&crate::lang::percent(&format!("{p:.0}"))]),
     );
     if !preparation.is_empty() {
         note.push_str(" · ");
         note.push_str(preparation);
     }
-    format!("Závěrečná kontrola · {estimate} · {note}")
+    format!("{} · {estimate} · {note}", tr("Závěrečná kontrola"))
 }
 
 pub(crate) fn path(run: &V) -> Result<String> {
@@ -214,7 +214,7 @@ pub fn can_resume(run: &V) -> bool {
 }
 pub fn restore(run: &V, mut cfg: V) -> Result<Job> {
     if !can_resume(run) {
-        return Err("Tuto akci nelze bezpečně opakovat.".into());
+        return Err(crate::lang::tr("Tuto akci nelze bezpečně opakovat.").into());
     }
     path(run)?;
     let rec = &run["recovery"];
@@ -222,7 +222,10 @@ pub fn restore(run: &V, mut cfg: V) -> Result<Job> {
         cfg["_rules"] = json!("");
     }
     if s(&cfg["_folderId"]) != s(&rec["folder"]) || s(&cfg["_rules"]) != s(&rec["rules"]) {
-        return Err("Složka nebo pravidla projektu se změnily. Spusťte nové zadání.".into());
+        return Err(crate::lang::tr(
+            "Složka nebo pravidla projektu se změnily. Spusťte nové zadání.",
+        )
+        .into());
     }
     cfg["_resumeModels"] = rec["allowed"].clone();
     cfg["parallel"] = rec["parallel"].clone();
@@ -240,7 +243,9 @@ pub fn restore(run: &V, mut cfg: V) -> Result<Job> {
 }
 // A completed child is durable even if a different child is still waiting for a provider.
 pub(crate) fn checkpoint(db: &Store, shared: &Mutex<V>, key: &str, record: &V) -> Result<()> {
-    let mut run = shared.lock().map_err(|_| "Nelze uložit krok.")?;
+    let mut run = shared
+        .lock()
+        .map_err(|_| crate::lang::tr("Nelze uložit krok."))?;
     if run["recovery"].is_object() {
         run["recovery"]["finished"][key] = record.clone();
         save(db, &run)?;
@@ -258,9 +263,9 @@ pub(crate) fn independent(task: &str, context: &str) -> String {
 }
 pub(crate) fn compare(a: &str, b: &str) -> &'static str {
     if a.trim() == b.trim() {
-        "Shoda odpovědí · bez dalšího důkazu"
+        crate::lang::tr("Shoda odpovědí · bez dalšího důkazu")
     } else {
-        "Dvě nezávislá řešení · zkontrolujte rozdíly"
+        crate::lang::tr("Dvě nezávislá řešení · zkontrolujte rozdíly")
     }
 }
 

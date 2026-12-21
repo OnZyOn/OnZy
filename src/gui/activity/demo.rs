@@ -1,6 +1,7 @@
 //! Examples use the same event format and playback controls as a real run.
 //! No provider, account, task queue or persistent data is touched.
 use super::*;
+use onzy::lang::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Scene {
@@ -20,11 +21,11 @@ impl Scene {
     ];
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Split => "Rozdělení práce",
-            Self::Pair => "Vzájemná kontrola",
-            Self::Tools => "Nástroje",
-            Self::Independent => "Druhý názor",
-            Self::Retry => "Náhradní model",
+            Self::Split => tr("Rozdělení práce"),
+            Self::Pair => tr("Vzájemná kontrola"),
+            Self::Tools => tr("Nástroje"),
+            Self::Independent => tr("Druhý názor"),
+            Self::Retry => tr("Náhradní model"),
         }
     }
 
@@ -137,8 +138,8 @@ impl Panel {
         let close = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
-                ui.small("Ukázka")
-                    .on_hover_text("Zkušební data bez volání služeb a spotřeby tokenů.");
+                ui.small(tr("Ukázka"))
+                    .on_hover_text(tr("Zkušební data bez volání služeb a spotřeby tokenů."));
                 ComboBox::from_id_salt("activity-demo")
                     .selected_text(RichText::new(current.label()).size(12.))
                     .width((ui.available_width() - 54.).clamp(115., 153.))
@@ -148,7 +149,7 @@ impl Panel {
                         }
                     });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.small_button("Zavřít").clicked()
+                    ui.small_button(tr("Zavřít")).clicked()
                 })
                 .inner
             })

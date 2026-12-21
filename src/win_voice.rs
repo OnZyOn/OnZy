@@ -1,4 +1,5 @@
 use onzy::Result;
+use onzy::lang::tr;
 use std::sync::mpsc;
 use windows::Media::SpeechRecognition::*;
 pub struct Voice {
@@ -11,7 +12,7 @@ pub struct Voice {
 impl Voice {
     pub fn start() -> Result<Self> {
         Ok(Self {
-            caption: "Přepis může odeslat zvuk společnosti Microsoft.".into(),
+            caption: tr("Přepis může odeslat zvuk společnosti Microsoft.").into(),
             online_consent: true,
             continuing: true,
             result: None,
@@ -25,7 +26,7 @@ impl Voice {
             return Ok(());
         }
         self.online_consent = false;
-        self.caption = "Poslouchám…".into();
+        self.caption = tr("Poslouchám…").into();
         let (tx, rx) = mpsc::channel();
         let (control, commands) = mpsc::channel();
         self.command = Some(control);
@@ -50,7 +51,7 @@ impl Voice {
         match rx.try_recv() {
             Ok(v) => v.map(Some),
             Err(mpsc::TryRecvError::Empty) => Ok(None),
-            Err(_) => Err("Diktování skončilo.".into()),
+            Err(_) => Err(tr("Diktování skončilo.").into()),
         }
     }
 }
@@ -66,7 +67,7 @@ fn listen(commands: &mpsc::Receiver<bool>, finished: &mut bool) -> Result<String
     let speech = SpeechRecognizer::new()?;
     if speech.CompileConstraintsAsync()?.get()?.Status()? != SpeechRecognitionResultStatus::Success
     {
-        return Err("Zkontrolujte jazyk řeči ve Windows.".into());
+        return Err(tr("Zkontrolujte jazyk řeči ve Windows.").into());
     }
     if commands.try_recv().is_ok() {
         return Ok(String::new());
@@ -88,7 +89,9 @@ fn listen(commands: &mpsc::Receiver<bool>, finished: &mut bool) -> Result<String
     }
     let result = op.get()?;
     if result.Status()? != SpeechRecognitionResultStatus::Success {
-        return Err("Řeč se nepodařilo rozpoznat. Zkontrolujte mikrofon a nastavení řeči.".into());
+        return Err(
+            tr("Řeč se nepodařilo rozpoznat. Zkontrolujte mikrofon a nastavení řeči.").into(),
+        );
     }
     Ok(result.Text()?.to_string())
 }

@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="cs">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OnZy · Instalace na Macu</title>
+<title>OnZy · Mac installation · Instalace na Macu</title>
 <style>
 :root{color-scheme:light dark;--blue:light-dark(#0859b4,#81bcff);--line:light-dark(#dadde4,#444750)}
 body{margin:0 auto;padding:36px 6%;max-width:680px;font:17px/1.5 system-ui,sans-serif}
@@ -13,12 +13,30 @@ ol{padding-left:26px}li{padding:3px 0 3px 4px}li::marker{font-weight:bold;color:
 a{color:var(--blue)}section{border-block:1px solid var(--line);margin:24px 0;padding-bottom:8px}
 footer{font-size:15px}strong{font-weight:650}
 </style>
+<nav><a href="#en" lang="en">English</a> · <a href="#cs" lang="cs">Čeština</a></nav>
+<article id="en">
+<header><strong>OnZy</strong><span>macOS 26 or later · Apple Silicon</span></header>
+<h1>Install OnZy on your Mac</h1>
+<p>Quit any previous version of OnZy. Choose one installation method.</p>
+<p><strong>DMG or ZIP</strong> · Drag OnZy to <strong>Applications</strong>. If you opened a disk image, eject it.</p>
+<p><strong>PKG</strong> · Open the package and click <strong>Continue</strong>, then <strong>Install</strong>. Your Mac may ask for administrator approval.</p>
+<p>Go to <strong>Finder → Applications → OnZy</strong>. On a new profile, choose your language first. Existing profiles keep their current language. You can switch under <strong>Settings → General → App language</strong>.</p>
+<section><h2>If Apple cannot verify OnZy</h2>
+<p>This build has no Developer ID signature or Apple notarization. Continue only if you trust the source.</p>
+<ol><li>Click <strong>Done</strong> in the alert.</li>
+<li>Open <strong>System Settings → Privacy &amp; Security</strong>.</li>
+<li>Under <strong>Security</strong>, find the OnZy file you just opened and choose <strong>Open Anyway</strong>.</li>
+<li>Confirm your identity if prompted and click <strong>Open</strong>. For a PKG file, complete the installer.</li></ol></section>
+<footer><p><strong>Stop if macOS reports malware, a damaged file or possible harm to your Mac.</strong> Keep system security settings enabled.</p>
+<a href="https://support.apple.com/en-us/102445">Apple Support</a> · <a href="mailto:Ondras.Z@email.cz">Contact the developer</a></footer>
+</article>
+<article id="cs" lang="cs">
 <header><strong>OnZy</strong><span>macOS 26 a novější · Apple Silicon</span></header>
 <h1>Jak nainstalovat OnZy</h1>
 <p>Ukončete starší verzi OnZy. Stačí použít jeden způsob instalace.</p>
 <p><strong>DMG nebo ZIP</strong> · Přetáhněte aplikaci OnZy do složky <strong>Aplikace</strong>. U DMG pak vysuňte obraz disku.</p>
 <p><strong>PKG</strong> · Otevřete instalační balíček a zvolte <strong>Pokračovat</strong> a <strong>Instalovat</strong>. Pokud o to Mac požádá, potvrďte instalaci účtem správce.</p>
-<p>Poté otevřete <strong>Finder → Aplikace → OnZy</strong>.</p>
+<p>Poté otevřete <strong>Finder → Aplikace → OnZy</strong>. Při prvním spuštění vyberte jazyk. Změnit ho můžete v <strong>Nastavení → Obecné → Jazyk aplikace</strong>.</p>
 <section>
 <h2>Když Apple nemůže ověřit aplikaci nebo instalátor</h2>
 <p>Toto vydání nemá podpis Developer ID ani notarizaci. Pokračujte jen u souboru z <a href="https://github.com/OnZyOn/OnZy/releases">oficiálního vydání OnZy</a>, kterému důvěřujete.</p>
@@ -32,4 +50,5 @@ footer{font-size:15px}strong{font-weight:650}
 </section>
 <footer><p><strong>Pokud macOS hlásí malware, poškození souboru nebo riziko poškození počítače, instalaci zastavte.</strong> Neměňte celkové nastavení zabezpečení Macu.</p>
 <a href="https://support.apple.com/cs-cz/102445">Návod podpory Apple</a> · <a href="mailto:Ondras.Z@email.cz">Kontakt na autora</a></footer>
+</article>
 </html>

@@ -4,6 +4,9 @@ pub use crate::win::{device, pasted_photo, recognize};
 use eframe::egui::*;
 #[cfg(unix)]
 use objc2::AnyThread;
+use onzy::lang::tr;
+#[cfg(unix)]
+use onzy::lang::trf;
 
 #[cfg(unix)]
 use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
@@ -15,7 +18,9 @@ use std::sync::mpsc;
 
 #[cfg(unix)]
 pub fn recognize(path: &std::path::Path) -> onzy::Result<String> {
-    let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str().ok_or("Neplatná cesta")?));
+    let url = NSURL::fileURLWithPath(&NSString::from_str(
+        path.to_str().ok_or(tr("Neplatná cesta"))?,
+    ));
     let req = VNRecognizeTextRequest::new();
     // SAFETY: empty options, input is a user-selected image.
     let handler = unsafe {
@@ -51,14 +56,14 @@ pub fn recognize(path: &std::path::Path) -> onzy::Result<String> {
             if let Some(obs) = codes.results() {
                 for item in obs.iter().take(6) {
                     if let Some(value) = item.payloadStringValue() {
-                        lines.push(format!("Kód · {value}"))
+                        lines.push(trf("Kód · {}", &[&(value)]))
                     }
                 }
             }
             if let Some(obs) = categories.results() {
                 for item in obs.iter().take(4) {
                     if item.confidence() > 0.18 {
-                        lines.push(format!("Odhad obrazu · {}", item.identifier()))
+                        lines.push(trf("Odhad obrazu · {}", &[&(item.identifier())]))
                     }
                 }
             }
@@ -82,16 +87,16 @@ pub struct Tools {
 }
 impl Tools {
     pub fn dictionary_ui(&mut self, ui: &mut Ui, db: &Store) {
-        ui.collapsing("Slovník diktování", |ui| {
-            ui.weak("Jedna náhrada na řádek, například onzy = OnZy");
+        ui.collapsing(tr("Slovník diktování"), |ui| {
+            ui.weak(tr("Jedna náhrada na řádek, například onzy = OnZy"));
             ui.add(
                 TextEdit::multiline(&mut self.dictionary)
                     .desired_rows(4)
                     .char_limit(4096),
             );
-            if ui.button("Uložit slovník").clicked() {
+            if ui.button(tr("Uložit slovník")).clicked() {
                 self.note = match db.save("dictionary.json", &json!({"rules":self.dictionary})) {
-                    Ok(()) => "Slovník uložen.".into(),
+                    Ok(()) => tr("Slovník uložen.").into(),
                     Err(e) => e.to_string(),
                 };
             }
@@ -174,7 +179,7 @@ impl Tools {
         }
         self.connectors.poll(ctx, &mut self.preview, &mut self.open);
         let mut open = self.open;
-        Window::new("Web, hlas a konektory")
+        Window::new(tr("Web, hlas a konektory"))
             .fade_in(false)
             .collapsible(false)
             .default_pos(ctx.content_rect().center() - vec2(285., 225.))
@@ -190,24 +195,24 @@ impl Tools {
                     return;
                 }
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.connectors.show, false, "Počítač a web");
-                    ui.selectable_value(&mut self.connectors.show, true, "Konektory a pluginy");
+                    ui.selectable_value(&mut self.connectors.show, false, tr("Počítač a web"));
+                    ui.selectable_value(&mut self.connectors.show, true, tr("Konektory a pluginy"));
                 });
                 if !self.preview.is_empty() {
-                    ui.label("Náhled před vložením");
+                    ui.label(tr("Náhled před vložením"));
                     ui.add(
                         TextEdit::multiline(&mut self.preview)
                             .desired_rows(5)
                             .desired_width(f32::INFINITY),
                     );
                     ui.horizontal(|ui| {
-                        if ui.button("Vložit do zadání").clicked() {
+                        if ui.button(tr("Vložit do zadání")).clicked() {
                             if !input.is_empty() {
                                 input.push('\n');
                             }
                             input.push_str(&std::mem::take(&mut self.preview));
                         }
-                        if ui.button("Zahodit").clicked() {
+                        if ui.button(tr("Zahodit")).clicked() {
                             self.preview.clear()
                         }
                     });
@@ -217,8 +222,8 @@ impl Tools {
                     return;
                 }
                 crate::gui::surface(ui, |ui| {
-                    ui.heading("Načíst z počítače");
-                    ui.weak("Vybrané údaje se nejprve zobrazí v náhledu.");
+                    ui.heading(tr("Načíst z počítače"));
+                    ui.weak(tr("Vybrané údaje se nejprve zobrazí v náhledu."));
                     ui.horizontal_wrapped(|ui| {
                         #[cfg(unix)]
                         let sources = [
@@ -233,7 +238,7 @@ impl Tools {
                         let sources = ["Aplikace", "Obrázek ze schránky"];
                         for kind in sources {
                             if ui
-                                .add_enabled(self.text.is_none(), Button::new(kind))
+                                .add_enabled(self.text.is_none(), Button::new(tr(kind)))
                                 .clicked()
                             {
                                 let (tx, rx) = mpsc::channel();
@@ -248,14 +253,14 @@ impl Tools {
                     });
                 });
                 crate::gui::surface(ui, |ui| {
-                    ui.heading("Hlas");
+                    ui.heading(tr("Hlas"));
                     ui.weak(if cfg!(windows) {
-                        "Používá rozpoznávání řeči Windows. Zvuk může zpracovat Microsoft."
+                        tr("Používá rozpoznávání řeči Windows. Zvuk může zpracovat Microsoft.")
                     } else {
-                        "Pokud není dostupný místní přepis, zvuk zpracuje služba Apple."
+                        tr("Pokud není dostupný místní přepis, zvuk zpracuje služba Apple.")
                     });
                     self.dictionary_ui(ui, db);
-                    if ui.button("Diktování").clicked() {
+                    if ui.button(tr("Diktování")).clicked() {
                         self.dictate();
                     }
                 });
@@ -264,9 +269,9 @@ impl Tools {
                     ui.add(
                         TextEdit::singleline(&mut self.query)
                             .desired_width((ui.available_width() - 145.).max(80.))
-                            .hint_text("Dotaz na Stack Overflow"),
+                            .hint_text(tr("Dotaz na Stack Overflow")),
                     );
-                    if ui.button("Vyhledat odkazy").clicked() && !self.query.trim().is_empty() {
+                    if ui.button(tr("Vyhledat odkazy")).clicked() && !self.query.trim().is_empty() {
                         let (tx, rx) = mpsc::channel();
                         self.text = Some(rx);
                         let ctx = ctx.clone();
@@ -282,9 +287,9 @@ impl Tools {
                         });
                     }
                 });
-                if ui.button("Rozpoznat text na počítači").clicked()
+                if ui.button(tr("Rozpoznat text na počítači")).clicked()
                     && let Some(file) = rfd::FileDialog::new()
-                        .add_filter("Obrázky", &["png", "jpg", "jpeg", "heic"])
+                        .add_filter(tr("Obrázky"), &["png", "jpg", "jpeg", "heic"])
                         .pick_file()
                 {
                     let (tx, rx) = mpsc::channel();
@@ -321,7 +326,7 @@ fn device(kind: &str) -> onzy::Result<String> {
             .arg(&path)
             .status()?;
         if !done.success() || !path.exists() {
-            return Err("Snímek nebyl pořízen.".into());
+            return Err(tr("Snímek nebyl pořízen.").into());
         }
         return recognize(&path);
     }
@@ -345,7 +350,7 @@ if n > 20 then set n to 20
 return subject of messages 1 thru n of inbox
 end tell"#
         }
-        _ => return Err("Neznámý konektor".into()),
+        _ => return Err(tr("Neznámý konektor").into()),
     };
     let out = Command::new("/usr/bin/osascript")
         .args(["-e", command])
@@ -398,12 +403,12 @@ pub fn pasted_photo() -> onzy::Result<Option<tempfile::NamedTempFile>> {
     let Some(tiff) = image.TIFFRepresentation() else {
         return Ok(None);
     };
-    let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or("Neplatná fotka")?;
+    let rep = NSBitmapImageRep::imageRepWithData(&tiff).ok_or(tr("Neplatná fotka"))?;
     // SAFETY: default PNG properties.
     let png = unsafe {
         rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())
     }
-    .ok_or("Nelze načíst fotku")?;
+    .ok_or(tr("Nelze načíst fotku"))?;
     let file = tempfile::Builder::new().suffix(".png").tempfile()?;
     std::fs::write(file.path(), png.to_vec())?;
     Ok(Some(file))

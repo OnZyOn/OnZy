@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="cs"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#22221f" media="(prefers-color-scheme:dark)">
 <meta name="apple-mobile-web-app-title" content="OnZy"><link rel="icon" href="/logo.png"><link rel="apple-touch-icon" href="/logo.png">
@@ -34,15 +34,30 @@ footer{padding:8px 12px max(10px,env(safe-area-inset-bottom));border-top:1px sol
 #why{margin:2px 4px 8px;font-size:15px;color:var(--soft)}#why.bad{color:var(--bad)}
 form{display:flex;align-items:flex-end;gap:8px}
 textarea{flex:1;min-width:0;max-height:38dvh;padding:10px 14px;border:1px solid var(--line);border-radius:22px;background:var(--canvas);color:inherit;font:inherit;resize:none}
-.act{padding:0 18px;border-radius:22px;background:var(--ink);color:var(--on);font-weight:600}.act:disabled{opacity:.35}
+.act{padding:0 clamp(8px,3vw,18px);border-radius:22px;background:var(--ink);color:var(--on);font-weight:600}.act:disabled{opacity:.35}
 #stop{background:var(--bad);color:var(--canvas)}
 </style></head><body>
-<header><button id="back" aria-label="Zpět na úkoly" hidden>‹</button><img id="logo" src="/logo.png" alt=""><h1 id="title">OnZy</h1><select id="model" aria-label="Effort pro další úlohu" hidden><option value="Free">Free</option><option>Medium</option><option>High</option><option>Custom</option></select></header>
+<header><button id="back" aria-label="Back to tasks" hidden>‹</button><img id="logo" src="/logo.png" alt=""><h1 id="title">OnZy</h1><select id="model" aria-label="Effort for the next task" hidden><option value="Free">Free</option><option>Medium</option><option>High</option><option>Custom</option></select></header>
 <main id="main"><div id="list"></div><div id="chat" hidden></div></main>
 <footer id="foot" hidden><p id="why" role="status" hidden></p>
-<form id="form"><textarea id="text" rows="1" placeholder="Nový úkol" aria-label="Zadání"></textarea><button class="act" id="send">Odeslat</button><button class="act" id="stop" type="button" hidden>Zastavit</button></form></footer>
+<form id="form"><textarea id="text" rows="1" placeholder="New task" aria-label="Prompt"></textarea><button class="act" id="send">Send</button><button class="act" id="stop" type="button" hidden>Stop</button></form></footer>
 <script>
 const $=id=>document.getElementById(id);let thread=null,last='',active=null,obstacle='',busy=false,wait=1500,seq=0,flash='',timer;
+const dictionaries=/*ONZY_TRANSLATIONS*/{};
+let strings={},disconnected=false;
+function uiText(key){return strings[key]||key}
+function applyLanguage(code){
+  document.documentElement.lang=code;
+  strings=dictionaries[code]||{};
+  $('back').setAttribute('aria-label',uiText('Zpět na úkoly'));
+  $('model').setAttribute('aria-label',uiText('Effort pro další úlohu'));
+  $('text').setAttribute('aria-label',uiText('Zadání'));
+  $('text').placeholder=uiText('Nový úkol');
+  $('send').textContent=uiText('Odeslat');
+  $('stop').textContent=uiText('Zastavit');
+  last='';
+}
+applyLanguage(document.documentElement.lang);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 async function call(path,body){
   const stop=new AbortController(),t=setTimeout(()=>stop.abort(),12000);
@@ -63,44 +78,44 @@ function answer(text){const box=el('div','answer');let list=null,code=null,para=
 const marks={done:'✓',running:'●',failed:'!',waiting:'○',cancelled:'–'};
 function showRun(run){const box=el('section','run');box.append(el('div','mine',run.task));
   if(run.state!=='done'){const ul=el('ul','steps');for(const s of run.steps){const li=el('li',s.state);li.append(el('b','',marks[s.state]||''),el('span','',s.title+(s.model?' ('+s.model+')':'')));ul.append(li)}
-    if(run.state==='running'&&!run.steps.length)ul.append(el('li','running','Připravuji…'));box.append(ul)}
-  if(run.error)box.append(el('p','bad',run.error));if(run.state==='cancelled')box.append(el('p','note','Úkol byl zastaven.'));
-  if(run.result)box.append(answer(run.result));if(run.changes)box.append(el('p','note','Změněné soubory: '+run.changes));return box}
+    if(run.state==='running'&&!run.steps.length)ul.append(el('li','running',uiText('Připravuji…')));box.append(ul)}
+  if(run.error)box.append(el('p','bad',run.error));if(run.state==='cancelled')box.append(el('p','note',uiText('Úkol byl zastaven.')));
+  if(run.result)box.append(answer(run.result));if(run.changes)box.append(el('p','note',uiText('Změněné soubory: ')+run.changes));return box}
 let changing=false;
 $('model').onchange=async()=>{
   const effort=$('model').value;
   changing=true;clearTimeout(timer);++seq;$('model').disabled=true;flash='';controls();
-  try{const r=await call('/effort',{effort});if(r.status!==200)flash=r.data.error||'Změna režimu se nezdařila.'}
-  catch(e){flash='Změnu režimu se nepodařilo ověřit.'}
+  try{const r=await call('/effort',{effort});if(r.status!==200)flash=r.data.error||uiText('Změna režimu se nezdařila.')}
+  catch(e){flash=uiText('Změnu režimu se nepodařilo ověřit.')}
   finally{last='';changing=false;$('model').disabled=false;poll()}
 };
 function controls(){$('send').hidden=!!active;$('stop').hidden=!active;$('send').disabled=changing||busy||!!obstacle||!$('text').value.trim();
   const why=flash||(active?'':obstacle);$('why').hidden=!why;$('why').textContent=why;$('why').className=flash?'bad':''}
-function render(s){const text=JSON.stringify(s);if(text===last){controls();return}
+function render(s){if(s.language && s.language!==document.documentElement.lang)applyLanguage(s.language);const text=JSON.stringify(s);if(text===last){controls();return}
   const main=$('main'),first=!last,atEnd=main.scrollHeight-main.scrollTop-main.clientHeight<80;last=text;
-  $('foot').hidden=false;$('model').hidden=false;if(!changing)$('model').value=s.model||'Medium';$('model').options[0].textContent=s.paid?'Free · předplatné':'Free';obstacle=s.obstacle||'';active=null;
-  $('back').hidden=!thread;$('logo').hidden=!!thread;$('list').hidden=!!thread;$('chat').hidden=!thread;$('title').textContent=thread?s.title||'Úkol':'OnZy';
-  $('text').placeholder=thread?'Navažte další zprávou':'Nový úkol';
+  $('foot').hidden=false;$('model').hidden=false;if(!changing)$('model').value=s.model||'Medium';$('model').options[0].textContent=s.paid?uiText('Free · předplatné'):'Free';obstacle=s.obstacle||'';active=null;
+  $('back').hidden=!thread;$('logo').hidden=!!thread;$('list').hidden=!!thread;$('chat').hidden=!thread;$('title').textContent=thread?s.title||uiText('Úkol'):'OnZy';
+  $('text').placeholder=thread?uiText('Navažte další zprávou'):uiText('Nový úkol');
   if(thread){if(!s.runs){open(null);return}$('chat').replaceChildren(...s.runs.map(showRun));active=(s.runs.find(r=>r.state==='running')||{}).id||null;if(first||atEnd)main.scrollTop=main.scrollHeight}
-  else{$('list').replaceChildren(...s.threads.map(t=>{const b=el('button');b.append(el('span','',t.title));if(t.running)b.append(el('em','','Běží'));b.onclick=()=>open(t.id);return b}));
-    if(!s.threads.length)$('list').append(el('p','hint','Zatím tu není žádný úkol. Napište první.'))}
+  else{$('list').replaceChildren(...s.threads.map(t=>{const b=el('button');b.append(el('span','',t.title));if(t.running)b.append(el('em','',uiText('Běží')));b.onclick=()=>open(t.id);return b}));
+    if(!s.threads.length)$('list').append(el('p','hint',uiText('Zatím tu není žádný úkol. Napište první.')))}
   controls()}
 function open(id){thread=id;last='';flash='';$('chat').replaceChildren();$('main').scrollTop=0;poll()}
 function message(text){last='';thread=null;$('foot').hidden=true;$('back').hidden=true;$('logo').hidden=false;$('chat').hidden=true;$('list').hidden=false;$('model').hidden=true;$('title').textContent='OnZy';$('list').replaceChildren(el('p','hint',text))}
 async function poll(){clearTimeout(timer);const mine=++seq;
   try{const r=await call('/state'+(thread?'?thread='+thread:''));if(mine!==seq)return;
-    if(r.status===401){message('Telefon není spárovaný. V OnZy na počítači klepněte nahoře na telefon a naskenujte QR kód.');return}
-    if(r.status!==200)throw 0;if(flash.startsWith('Počítač neodpovídá'))flash='';render(r.data)}
-  catch(e){if(mine!==seq)return;flash='Počítač neodpovídá. Zkontrolujte, že OnZy běží, počítač nespí a telefon je na stejné Wi-Fi.';if(last)controls();else message(flash)}
+    if(r.status===401){message(uiText('Telefon není spárovaný. V OnZy na počítači klepněte nahoře na telefon a naskenujte QR kód.'));return}
+    if(r.status!==200)throw 0;if(disconnected){flash='';disconnected=false;}render(r.data)}
+  catch(e){if(mine!==seq)return;disconnected=true;flash=uiText('Počítač neodpovídá. Zkontrolujte, že OnZy běží, počítač nespí a telefon je na stejné Wi-Fi.');if(last)controls();else message(flash)}
   if(!document.hidden)timer=setTimeout(poll,wait)}
 $('back').onclick=()=>open(null);
 $('text').oninput=()=>{const t=$('text');t.style.height='auto';t.style.height=t.scrollHeight+2+'px';flash='';controls()};
 $('form').onsubmit=async e=>{e.preventDefault();const text=$('text').value.trim();if(!text||changing||busy||obstacle)return;busy=true;flash='';controls();
-  try{const r=await call('/send',{text,thread});if(r.status===200){$('text').value='';$('text').style.height='auto';busy=false;open(r.data.thread);return}flash=r.data.error||'Odeslání se nepovedlo.'}
-  catch(e){flash='Počítač neodpovídá. Než zadání pošlete znovu, podívejte se, jestli už neběží.'}busy=false;controls()};
-$('stop').onclick=async()=>{const r=await call('/stop',{run:active}).catch(()=>({status:0,data:{}}));if(r.status!==200)flash=r.data.error||'Zastavení se nepovedlo.';poll()};
+  try{const r=await call('/send',{text,thread});if(r.status===200){$('text').value='';$('text').style.height='auto';busy=false;open(r.data.thread);return}flash=r.data.error||uiText('Odeslání se nepovedlo.')}
+  catch(e){flash=uiText('Počítač neodpovídá. Než zadání pošlete znovu, podívejte se, jestli už neběží.')}busy=false;controls()};
+$('stop').onclick=async()=>{const r=await call('/stop',{run:active}).catch(()=>({status:0,data:{}}));if(r.status!==200)flash=r.data.error||uiText('Zastavení se nepovedlo.');poll()};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});
 (async()=>{const code=location.hash.slice(1);if(code){history.replaceState(null,'','/');
-  try{const r=await call('/pair',{code});if(r.status!==200){const known=await call('/state');if(known.status!==200){message(r.data.error||'Spárování se nepovedlo.');return}}}
-  catch(e){message('Počítač neodpovídá. Zkontrolujte, že je telefon na stejné Wi-Fi, a naskenujte kód znovu.');return}}poll()})();
+  try{const r=await call('/pair',{code});if(r.status!==200){const known=await call('/state');if(known.status!==200){message(r.data.error||uiText('Spárování se nepovedlo.'));return}}}
+  catch(e){message(uiText('Počítač neodpovídá. Zkontrolujte, že je telefon na stejné Wi-Fi, a naskenujte kód znovu.'));return}}poll()})();
 </script></body></html>

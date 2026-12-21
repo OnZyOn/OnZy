@@ -1,4 +1,5 @@
 //! Session-local pauses for individual Free models. Manual checks always run.
+use crate::lang::{tr, trf};
 use crate::*;
 use std::{
     collections::HashMap,
@@ -17,6 +18,40 @@ impl std::fmt::Display for Problem {
     }
 }
 impl std::error::Error for Problem {}
+
+// Never infer quota or sign-in status from a translated error message.
+#[derive(Debug)]
+pub(crate) enum AccountIssue {
+    Limit(String),
+    Access(String),
+    SignIn(String),
+}
+impl AccountIssue {
+    pub fn title(&self) -> &'static str {
+        tr(match self {
+            Self::Limit(_) => "Vyčerpaný limit služby",
+            Self::Access(_) => "Omezení přístupu",
+            Self::SignIn(_) => "Chyba přihlášení",
+        })
+    }
+}
+impl std::fmt::Display for AccountIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Limit(s) | Self::Access(s) | Self::SignIn(s) => s,
+        })
+    }
+}
+impl std::error::Error for AccountIssue {}
+
+const POLICY: &str = "Copilot CLI · přístup zamítnut zásadami účtu. Zkontrolujte povolení Copilot CLI a předplatné na GitHubu. U firemního účtu může být nutné povolení správce.";
+const REQUEST: &str = " ID požadavku ";
+fn message(reason: &str) -> String {
+    if let Some((POLICY, id)) = reason.split_once(REQUEST) {
+        return format!("{}{}", tr(POLICY), trf(" ID požadavku {}", &[&id]));
+    }
+    tr(reason).to_owned()
+}
 
 struct Pause {
     until: Instant,
@@ -50,14 +85,15 @@ fn classify(service: &str, text: &str) -> Option<Problem> {
         });
     }
     if service == "copilot" && lower.contains("access denied by policy settings") {
-        let mut message="Copilot CLI · přístup zamítnut zásadami účtu. Zkontrolujte povolení Copilot CLI a předplatné na GitHubu. U firemního účtu může být nutné povolení správce.".to_string();
+        let mut message = POLICY.to_string();
         if let Some((_, tail)) = text.split_once("Request ID: ") {
             let id: String = tail
                 .chars()
                 .take_while(|c| c.is_ascii_hexdigit() || *c == ':')
                 .take(80)
                 .collect();
-            message.push_str(&format!(" ID požadavku {id}"));
+            message.push_str(REQUEST);
+            message.push_str(&id);
         }
         return Some(Problem {
             message,
@@ -86,9 +122,12 @@ pub fn paused(id: &str) -> Option<String> {
         pauses.remove(id);
         return None;
     }
-    Some(format!(
-        "{reason} · další pokus {}",
-        accounts::countdown(left.as_secs().max(1) as i64, 0)
+    Some(trf(
+        "{} · další pokus {}",
+        &[
+            &message(reason),
+            &accounts::countdown(left.as_secs().max(1) as i64, 0),
+        ],
     ))
 }
 
@@ -126,7 +165,16 @@ pub(crate) fn run<T>(
                     service: service.to_owned(),
                 },
             );
-            Err(paused(id).unwrap_or(problem.message).into())
+            let detail = paused(id).unwrap_or_else(|| message(&problem.message));
+            match service {
+                "gemini" if problem.message == "Gemini · vyčerpaný limit účtu" => {
+                    Err(AccountIssue::Limit(detail).into())
+                }
+                "copilot" if problem.message.starts_with(POLICY) => {
+                    Err(AccountIssue::Access(detail).into())
+                }
+                _ => Err(detail.into()),
+            }
         }
     }
 }
@@ -134,6 +182,39 @@ pub(crate) fn run<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn account_errors_keep_their_kind_when_the_language_changes() {
+        let id = "policy-fixture-i18n";
+        for &language in crate::lang::LANGUAGES {
+            language.scoped(|| {
+                let error = run::<()>("copilot", id, true, || {
+                    Err("Access denied by policy settings (Request ID: ACE:432)".into())
+                })
+                .unwrap_err();
+                let Some(AccountIssue::Access(detail)) = error.downcast_ref::<AccountIssue>()
+                else {
+                    panic!("Wrong account status for {language:?}")
+                };
+                assert!(detail.contains("ACE:432") && detail.contains(tr(POLICY)));
+                assert!(paused(id).unwrap().contains(tr(POLICY)));
+                let error = run::<()>("gemini", "quota-fixture-i18n", true, || {
+                    Err("Individual quota reached. Resets in 2h".into())
+                })
+                .unwrap_err();
+                assert!(matches!(
+                    error.downcast_ref::<AccountIssue>(),
+                    Some(AccountIssue::Limit(_))
+                ));
+                assert!(
+                    error
+                        .to_string()
+                        .contains(tr("Gemini · vyčerpaný limit účtu"))
+                );
+            });
+        }
+        clear(id);
+        clear("quota-fixture-i18n");
+    }
     #[test]
     fn free_model_pause_and_recheck() {
         let id = "gemini-test-only";

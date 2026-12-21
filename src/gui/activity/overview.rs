@@ -1,6 +1,7 @@
 //! Counts refer to the events already known to OnZy. New work (for example
 //! an extra tool call) may appear during execution, so never estimate a percent.
 use super::*;
+use onzy::lang::{tr, trf};
 
 #[derive(Default, Debug, PartialEq, Eq)]
 struct Counts {
@@ -57,17 +58,17 @@ pub(super) fn draw(ui: &mut Ui, rows: &[&Step], seek: Option<&Step>) {
     let mut right = r.right();
     let mut tip = String::new();
     for (label, n, ink) in [
-        ("Chyby", counts.errors, warning),
-        ("Běží", counts.running, ui.visuals().strong_text_color()),
-        ("Čeká", counts.waiting, muted),
-        ("Ukončeno", counts.stopped, muted),
-        ("Hotovo", counts.done, muted),
+        (tr("Chyby"), counts.errors, warning),
+        (tr("Běží"), counts.running, ui.visuals().strong_text_color()),
+        (tr("Čeká"), counts.waiting, muted),
+        (tr("Ukončeno"), counts.stopped, muted),
+        (tr("Hotovo"), counts.done, muted),
     ] {
-        if n == 0 && label != "Hotovo" {
+        if n == 0 && label != tr("Hotovo") {
             continue;
         }
-        let text = if label == "Hotovo" {
-            format!("Hotovo {n}/{}", rows.len())
+        let text = if label == tr("Hotovo") {
+            trf("Hotovo {}/{}", &[&(n), &(rows.len())])
         } else {
             format!("{label} {n}")
         };
@@ -75,7 +76,7 @@ pub(super) fn draw(ui: &mut Ui, rows: &[&Step], seek: Option<&Step>) {
             tip.push_str(" · ");
         }
         tip.push_str(&text);
-        let left = label == "Hotovo";
+        let left = label == tr("Hotovo");
         let g = p.layout_no_wrap(text, font.clone(), ink);
         let x = if left { r.left() } else { right - g.size().x };
         if left || x >= r.left() + 91. {
@@ -85,11 +86,12 @@ pub(super) fn draw(ui: &mut Ui, rows: &[&Step], seek: Option<&Step>) {
         }
     }
     if counts.stopped > 0 {
-        tip.push_str("\nUkončené kroky byly zastaveny nebo vynechány.");
+        tip.push_str(tr("\nUkončené kroky byly zastaveny nebo vynechány."));
     }
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, tip.as_str()));
-    response.on_hover_text(format!(
-        "{tip}\nPřehled známých kroků. Během práce mohou přibýt další."
+    response.on_hover_text(trf(
+        "{}\nPřehled známých kroků. Během práce mohou přibýt další.",
+        &[&(tip)],
     ));
 }
 

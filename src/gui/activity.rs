@@ -2,6 +2,7 @@
 //! never rerunning a job, spending quota or reopening a tool.
 use super::*;
 use onzy::flow::{Model, Phase, Snapshot, Status, Step, Trace};
+use onzy::lang::{tr, trf};
 use std::time::{Duration, Instant};
 mod beams;
 mod demo;
@@ -121,32 +122,32 @@ fn dependencies(e: &Step) -> String {
 }
 fn heading(mode: Mode, running: &[&Step]) -> &'static str {
     match mode {
-        Mode::Idle => "Příprava",
-        Mode::Plan => "Rozdělení úkolu",
-        Mode::Branch if running.len() > 1 => "Rozdělená práce",
-        Mode::Branch => "Dílčí úkol",
-        Mode::Parallel => "Souběžná práce",
-        Mode::Verify => "Nezávislé řešení",
-        Mode::Merge => "Závěrečná kontrola",
-        Mode::Wait if running.iter().any(|s| s.phase == Phase::Delay) => "Odložený start",
-        Mode::Wait => "Čeká na schválení",
-        Mode::Done => "Dokončeno",
-        Mode::Stopped => "Zastaveno",
-        Mode::Failed => "Chyba",
+        Mode::Idle => tr("Příprava"),
+        Mode::Plan => tr("Rozdělení úkolu"),
+        Mode::Branch if running.len() > 1 => tr("Rozdělená práce"),
+        Mode::Branch => tr("Dílčí úkol"),
+        Mode::Parallel => tr("Souběžná práce"),
+        Mode::Verify => tr("Nezávislé řešení"),
+        Mode::Merge => tr("Závěrečná kontrola"),
+        Mode::Wait if running.iter().any(|s| s.phase == Phase::Delay) => tr("Odložený start"),
+        Mode::Wait => tr("Čeká na schválení"),
+        Mode::Done => tr("Dokončeno"),
+        Mode::Stopped => tr("Zastaveno"),
+        Mode::Failed => tr("Chyba"),
         _ => running
             .iter()
             .max_by_key(|e| e.start)
-            .map_or("Příprava", |e| e.phase.label()),
+            .map_or(tr("Příprava"), |e| e.phase.label()),
     }
 }
 fn status_name(state: Status) -> &'static str {
     match state {
-        Status::Pending => "Čeká",
-        Status::Running => "Probíhá",
-        Status::Done => "Hotovo",
-        Status::Failed => "Chyba",
-        Status::Stopped => "Zastaveno",
-        Status::Skipped => "Vynecháno",
+        Status::Pending => tr("Čeká"),
+        Status::Running => tr("Probíhá"),
+        Status::Done => tr("Hotovo"),
+        Status::Failed => tr("Chyba"),
+        Status::Stopped => tr("Zastaveno"),
+        Status::Skipped => tr("Vynecháno"),
     }
 }
 
@@ -175,7 +176,7 @@ impl Panel {
                 "Úloha",
                 self.preview.clone().or_else(|| self.trace.snapshot()),
             ),
-            ("Konektory", connections.snapshot()),
+            (tr("Konektory"), connections.snapshot()),
             ("Local", local.snapshot()),
         ]
         .into_iter()
@@ -185,15 +186,17 @@ impl Panel {
         if views.is_empty() {
             ui.add_space(ui.available_height() * 0.31);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Zatím žádná úloha").font(bold(15.)));
+                ui.label(RichText::new(tr("Zatím žádná úloha")).font(bold(15.)));
                 ui.add_space(4.);
-                ui.weak("Po odeslání zadání tu uvidíte, jak si modely rozdělí práci.");
+                ui.weak(tr(
+                    "Po odeslání zadání tu uvidíte, jak si modely rozdělí práci.",
+                ));
                 ui.add_space(10.);
-                if ui.button("Přehrát ukázku").clicked() {
+                if ui.button(tr("Přehrát ukázku")).clicked() {
                     self.play_demo(Scene::Split, ui.input(|i| i.time));
                     ui.ctx().request_repaint();
                 }
-                ui.small("Bez volání modelů a spotřeby tokenů.");
+                ui.small(tr("Bez volání modelů a spotřeby tokenů."));
             });
             return;
         }
@@ -206,6 +209,7 @@ impl Panel {
         if views.len() > 1 {
             ui.horizontal(|ui| {
                 for (title, v) in &views {
+                    let title = tr(title);
                     let caption = if v.end.is_none() {
                         format!("• {title}")
                     } else {
@@ -265,9 +269,9 @@ impl Panel {
         let stopping = is_main && view.end.is_none() && stop.load(Ordering::Relaxed);
         let muted = color(dark, 0x575958, 0xbdbdb7);
         let title = if stopping {
-            "Zastavuji…"
+            tr("Zastavuji…")
         } else if self.demo == Some(Scene::Pair) && stage == Mode::Branch {
-            "Vzájemná kontrola"
+            tr("Vzájemná kontrola")
         } else if running.iter().any(|e| {
             e.phase.number().is_some()
                 && view.steps.iter().any(|prev| {
@@ -277,7 +281,7 @@ impl Panel {
                         && prev.model != e.model
                 })
         }) {
-            "Převzetí úkolu"
+            tr("Převzetí úkolu")
         } else {
             heading(stage, &running)
         };
@@ -338,20 +342,20 @@ impl Panel {
         if view.end.is_none() && !wait && !stopping && quiet.as_secs() >= 45 {
             ui.add(
                 Label::new(
-                    RichText::new(format!("Bez nových údajů {} · stále čekám", clock(quiet)))
+                    RichText::new(trf("Bez nových údajů {} · stále čekám", &[&(clock(quiet))]))
                         .size(12.)
                         .color(color(dark, 0x9d5a0e, 0xffbd59)),
                 )
                 .wrap(),
             )
-            .on_hover_text(
+            .on_hover_text(tr(
                 "Model zatím neposlal další údaje. Některé služby je posílají až po dokončení.",
-            );
+            ));
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             if ui
-                .selectable_label(!self.details, RichText::new("Mapa").size(12.))
+                .selectable_label(!self.details, RichText::new(tr("Mapa")).size(12.))
                 .clicked()
             {
                 self.details = false;
@@ -359,7 +363,7 @@ impl Panel {
             if ui
                 .selectable_label(
                     self.details,
-                    RichText::new(format!("Kroky · {}", rows.len())).size(12.),
+                    RichText::new(trf("Kroky · {}", &[&(rows.len())])).size(12.),
                 )
                 .clicked()
             {
@@ -368,20 +372,20 @@ impl Panel {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if view.end.is_some() && rows.iter().any(|e| replayable(e)) {
                     if self.selected.is_some() {
-                        if ui.small_button("Zpět").clicked() {
+                        if ui.small_button(tr("Zpět")).clicked() {
                             self.selected = None;
                             self.advance = None;
                         } else if self.advance.is_some() {
-                            if ui.small_button("Pauza").clicked() {
+                            if ui.small_button(tr("Pauza")).clicked() {
                                 self.advance = None;
                             }
-                        } else if ui.small_button("Dál").clicked() {
+                        } else if ui.small_button(tr("Dál")).clicked() {
                             self.advance = Some(time);
                         }
                     } else {
                         if ui
-                            .small_button("Přehrát")
-                            .on_hover_text("Pouze přehraje kroky bez volání modelů.")
+                            .small_button(tr("Přehrát"))
+                            .on_hover_text(tr("Pouze přehraje kroky bez volání modelů."))
                             .clicked()
                         {
                             self.selected = rows.iter().find(|e| replayable(e)).map(|s| s.id);
@@ -389,8 +393,8 @@ impl Panel {
                         }
                         if self.demo.is_none()
                             && views.iter().all(|(_, v)| v.end.is_some())
-                            && ui.small_button("Ukázka")
-                                .on_hover_text("Pět ukázek bez volání modelů. Vlastní záznam zůstane zachovaný.")
+                            && ui.small_button(tr("Ukázka"))
+                                .on_hover_text(tr("Pět ukázek bez volání modelů. Vlastní záznam zůstane zachovaný."))
                                 .clicked()
                         {
                             self.play_demo(Scene::Split, time);
@@ -401,7 +405,7 @@ impl Panel {
                     && is_main
                     && !stopping
                     && self.preview.is_none()
-                    && ui.small_button("Zastavit").clicked()
+                    && ui.small_button(tr("Zastavit")).clicked()
                 {
                     stop.store(true, Ordering::Relaxed);
                 }
@@ -409,7 +413,7 @@ impl Panel {
         });
         overview::draw(ui, &rows, seek);
         if self.selected.is_some() && self.demo.is_none() {
-            ui.small("Záznam · bez nových dotazů");
+            ui.small(tr("Záznam · bez nových dotazů"));
         }
         if !self.details {
             if let Some(id) = self.animation.draw(
@@ -424,7 +428,7 @@ impl Panel {
             return;
         }
         if view.dropped > 0 {
-            ui.small(format!("Zobrazeno posledních {} kroků", rows.len()));
+            ui.small(trf("Zobrazeno posledních {} kroků", &[&(rows.len())]));
         }
         if view.end.is_none() {
             rows.sort_by_key(|e| {
@@ -521,13 +525,13 @@ fn row(
     let right = r.right() - 7.;
     let title = s.model.as_ref().map_or(s.phase.label(), name);
     let kind = match s.phase {
-        Phase::Delay => "Časovač",
-        Phase::Approval(_) => "Schválení",
-        Phase::Tool(_) if s.model.is_none() => "Nástroj",
+        Phase::Delay => tr("Časovač"),
+        Phase::Approval(_) => tr("Schválení"),
+        Phase::Tool(_) if s.model.is_none() => tr("Nástroj"),
         _ => s.phase.label(),
     };
     let state_label = if matches!(s.phase, Phase::Approval(_)) && active {
-        "Čeká na povolení"
+        tr("Čeká na povolení")
     } else {
         status_name(state)
     };
@@ -591,7 +595,10 @@ fn row(
         if state == Status::Failed { col } else { muted },
         width,
     );
-    let response = response.on_hover_text(format!("{title}\n{label}\nZačátek +{}", clock(s.start)));
+    let response = response.on_hover_text(trf(
+        "{}\n{}\nZačátek +{}",
+        &[&(title), &(label), &(clock(s.start))],
+    ));
     playable && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 

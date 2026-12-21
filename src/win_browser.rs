@@ -1,6 +1,7 @@
 //! WebView2 child windows share a profile inside the selected OnZy data directory.
 use crate::bookmarks::*;
 use eframe::egui::*;
+use onzy::lang::{tr, trf};
 use onzy::{V, json, list, s, store::Store};
 use std::sync::mpsc;
 use wry::{
@@ -54,7 +55,7 @@ impl Browser {
                 self.library = false;
                 self.error.clear();
             }
-            Err(e) => self.error = format!("WebView2 nelze spustit. {e}"),
+            Err(e) => self.error = trf("WebView2 nelze spustit. {}", &[&(e)]),
         }
     }
     pub fn panel(
@@ -82,18 +83,18 @@ impl Browser {
                 .show(ctx, |ui| {
                     crate::gui::control_spacing(ui);
                     ui.horizontal(|ui| {
-                        if ui.button("+").on_hover_text("Nový panel").clicked() {
+                        if ui.button("+").on_hover_text(tr("Nový panel")).clicked() {
                             self.add(frame, db, "https://www.google.com/")
                         }
-                        if ui.selectable_label(self.library, "Záložky").clicked() {
+                        if ui.selectable_label(self.library, tr("Záložky")).clicked() {
                             self.library = !self.library
                         }
-                        if ui.button("Zavřít panel").clicked() && !self.tabs.is_empty() {
+                        if ui.button(tr("Zavřít panel")).clicked() && !self.tabs.is_empty() {
                             self.tabs.remove(self.active);
                             self.active = self.active.saturating_sub(1);
                             self.open = !self.tabs.is_empty();
                         }
-                        if ui.button("Skrýt").clicked() {
+                        if ui.button(tr("Skrýt")).clicked() {
                             self.open = false;
                         }
                     });
@@ -101,11 +102,11 @@ impl Browser {
                         ui.label(&self.error);
                         if self.tabs.is_empty() {
                             ui.hyperlink_to(
-                                "Nainstalovat WebView2 Runtime",
+                                tr("Nainstalovat WebView2 Runtime"),
                                 "https://developer.microsoft.com/microsoft-edge/webview2/",
                             );
                         }
-                        if ui.button("Zkusit znovu").clicked() {
+                        if ui.button(tr("Zkusit znovu")).clicked() {
                             self.error.clear()
                         }
                     }
@@ -115,7 +116,7 @@ impl Browser {
                                 let name = url::Url::parse(&t.last)
                                     .ok()
                                     .and_then(|u| u.host_str().map(str::to_owned))
-                                    .unwrap_or_else(|| "Web".to_owned());
+                                    .unwrap_or_else(|| tr("Web").to_owned());
                                 if ui.selectable_label(self.active == i, name).clicked() {
                                     self.active = i;
                                     self.library = false;
@@ -149,7 +150,7 @@ impl Browser {
                                 .desired_width((ui.available_width() - 100.).max(90.)),
                         );
                         if (field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
-                            || ui.button("Přejít").clicked()
+                            || ui.button(tr("Přejít")).clicked()
                         {
                             if let Some(url) = address(&tab.address) {
                                 tab.address = url.to_string();
@@ -159,13 +160,13 @@ impl Browser {
                                 }
                                 self.library = false;
                             } else {
-                                self.error = "Neplatná webová adresa".into()
+                                self.error = tr("Neplatná webová adresa").into()
                             }
                         }
                         let marked = list(saved).iter().any(|b| b["url"] == tab.last);
                         if ui
                             .selectable_label(marked, "★")
-                            .on_hover_text("Přidat nebo odstranit záložku")
+                            .on_hover_text(tr("Přidat nebo odstranit záložku"))
                             .clicked()
                         {
                             edit = Some((tab.last.clone(), !marked))
@@ -189,7 +190,7 @@ impl Browser {
                             }
                         });
                     } else {
-                        if ui.button("Náhled textu stránky").clicked() {
+                        if ui.button(tr("Náhled textu stránky")).clicked() {
                             let (tx, rx) = mpsc::channel();
                             let repaint = ctx.clone();
                             match tab.view.evaluate_script_with_callback(

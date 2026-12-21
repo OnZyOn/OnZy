@@ -1,5 +1,6 @@
 use super::*;
 use eframe::egui::*;
+use onzy::lang::{tr, trf};
 use setup::Component::{self, *};
 use std::{
     path::PathBuf,
@@ -75,10 +76,10 @@ impl Panels {
     fn start(&mut self, action: Action, ctx: &Context, db: &Store) {
         self.generating = matches!(action, Action::Generate(..));
         let tool = match &action {
-            Action::Install(..) => Some("Instalace nástrojů"),
-            Action::StartOllama => Some("Spuštění Ollamy"),
-            Action::Download(..) => Some("Stažení modelu"),
-            Action::Remove(..) => Some("Odinstalace modelu"),
+            Action::Install(..) => Some(tr("Instalace nástrojů")),
+            Action::StartOllama => Some(tr("Spuštění Ollamy")),
+            Action::Download(..) => Some(tr("Stažení modelu")),
+            Action::Remove(..) => Some(tr("Odinstalace modelu")),
             _ => None,
         };
         let trace = if self.generating || tool.is_some() {
@@ -88,15 +89,15 @@ impl Panels {
             flow::Trace::default()
         };
         let status = match &action {
-            Action::Install(..) => "Stahuji a instaluji vybraný nástroj…",
-            Action::StartOllama => "Spouštím Ollamu…",
-            Action::Inventory => "Ověřuji místní modely…",
-            Action::Profiles => "Ověřuji účty a limity…",
-            Action::Login(_, _, true, _) => "Odhlašuji…",
-            Action::Login(..) => "Dokončete přihlášení v prohlížeči.",
-            Action::Remove(..) => "Odinstalovávám model…",
-            Action::Download(_) => "Stahuji a ověřuji soubory…",
-            Action::Generate(..) => "Zpracovávám místně…",
+            Action::Install(..) => tr("Stahuji a instaluji vybraný nástroj…"),
+            Action::StartOllama => tr("Spouštím Ollamu…"),
+            Action::Inventory => tr("Ověřuji místní modely…"),
+            Action::Profiles => tr("Ověřuji účty a limity…"),
+            Action::Login(_, _, true, _) => tr("Odhlašuji…"),
+            Action::Login(..) => tr("Dokončete přihlášení v prohlížeči."),
+            Action::Remove(..) => tr("Odinstalovávám model…"),
+            Action::Download(_) => tr("Stahuji a ověřuji soubory…"),
+            Action::Generate(..) => tr("Zpracovávám místně…"),
         };
         self.notice = status.into();
         self.progress = Default::default();
@@ -166,7 +167,7 @@ impl Panels {
                     .iter()
                     .any(|m| m["source"] == source && m["engine"] == "Ollama")
                 {
-                    progress.stage("Spouštím Ollamu");
+                    progress.stage(tr("Spouštím Ollamu"));
                     setup::start_ollama(&stop)?;
                 }
                 local::download_with_progress(&db, &source, &stop, &progress)?;
@@ -178,16 +179,16 @@ impl Panels {
                     Action::Install(c, resume) => {
                         c.install_with_progress(&stop, &progress)?;
                         if stop.load(Ordering::Relaxed) {
-                            return Err("Zastaveno".into());
+                            return Err(tr("Zastaveno").into());
                         }
                         if let Some(source) = resume {
                             return download(source);
                         }
                         if c == Ollama {
-                            progress.stage("Spouštím Ollamu");
+                            progress.stage(tr("Spouštím Ollamu"));
                             setup::start_ollama(&stop)?;
                         }
-                        progress.stage("Ověřuji nainstalované služby");
+                        progress.stage(tr("Ověřuji nainstalované služby"));
                         profiles()
                     }
                     Action::StartOllama => {
@@ -213,7 +214,7 @@ impl Panels {
                     Action::Login(key, index, out, add) => {
                         let n = if add { accounts::add(key)? } else { index };
                         login(key, n, out, &stop)?;
-                        progress.stage("Ověřuji účet a seznam modelů");
+                        progress.stage(tr("Ověřuji účet a seznam modelů"));
                         profiles()
                     }
                     Action::Profiles => profiles(),
@@ -221,7 +222,7 @@ impl Panels {
             })();
             let answer = if stop.load(Ordering::Relaxed) {
                 trace.finish(flow::Status::Stopped);
-                Err("Zastaveno".into())
+                Err(tr("Zastaveno").into())
             } else {
                 answer
             };
@@ -270,7 +271,7 @@ impl Panels {
                     self.trace.finish(flow::Status::Failed);
                     self.generating = false;
                     self.rx = None;
-                    self.notice = "Úloha přerušena".into()
+                    self.notice = tr("Úloha přerušena").into()
                 }
                 _ => {}
             }
@@ -278,7 +279,7 @@ impl Panels {
         if self.busy() {
             ctx.request_repaint_after(Duration::from_millis(250));
             self.notice = if self.stop.load(Ordering::Relaxed) {
-                "Zastavuji…".into()
+                tr("Zastavuji…").into()
             } else {
                 self.progress.text()
             };
@@ -287,55 +288,55 @@ impl Panels {
         let busy = self.busy();
         let mut action = None;
         let mut open = self.open;
-        Window::new("Místní modely").collapsible(false).default_pos(ctx.content_rect().center()-vec2(354.,295.)).open(&mut open).min_width(475.).default_width(680.).default_height(530.).show(ctx,|ui|{
+        Window::new(tr("Místní modely")).collapsible(false).default_pos(ctx.content_rect().center()-vec2(354.,295.)).open(&mut open).min_width(475.).default_width(680.).default_height(530.).show(ctx,|ui|{
             gui::control_spacing(ui);
             ui.horizontal_wrapped(|ui|{
-                if ui.selectable_value(&mut self.catalog,false,"Local").changed()|ui.selectable_value(&mut self.catalog,true,"Katalog ke stažení").changed(){self.group.clear();self.file=None;self.removing=None}
+                if ui.selectable_value(&mut self.catalog,false,"Local").changed()|ui.selectable_value(&mut self.catalog,true,tr("Katalog ke stažení")).changed(){self.group.clear();self.file=None;self.removing=None}
                 ui.separator();ui.strong(local::chip());if local::memory()>0{ui.label(format!("{} GB RAM",local::memory()));}
-                if ui.button("Nastavit nástroje").clicked(){self.setup=true;}
-                if ui.add_enabled(!busy,Button::new("Obnovit")).clicked(){action=Some(Action::Inventory)}
+                if ui.button(tr("Nastavit nástroje")).clicked(){self.setup=true;}
+                if ui.add_enabled(!busy,Button::new(tr("Obnovit"))).clicked(){action=Some(Action::Inventory)}
             });
             if self.catalog{
-                ui.weak("Řazeno od nejnižší doporučené RAM. Jde o odhad, VRAM je paměť grafické karty. U Macu rozhoduje i kapacita sdílené paměti. Média vyžadují uv a stahují se celé repozitáře.");
+                ui.weak(tr("Řazeno od nejnižší doporučené RAM. Jde o odhad, VRAM je paměť grafické karty. U Macu rozhoduje i kapacita sdílené paměti. Média vyžadují uv a stahují se celé repozitáře."));
             }else{
-                ui.weak("OnZy vybere model pro zvolený výstup. Současně poběží nejvýše jeden místní model.");
+                ui.weak(tr("OnZy vybere model pro zvolený výstup. Současně poběží nejvýše jeden místní model."));
             }
             let groups:Vec<_>=["Text","Obrázky","Video","Text na řeč","3D","Řeč na text","Hudba"].into_iter().filter(|g|self.models.iter().any(|m|m["group"]==*g && (self.catalog || m["installed"]==true))).collect();
             if !self.catalog && !groups.contains(&self.group.as_str()){self.group=groups.first().copied().unwrap_or("").into();}
             ui.horizontal_wrapped(|ui|{
-                if self.catalog && ui.selectable_value(&mut self.group,String::new(),"Vše").changed(){self.removing=None}
+                if self.catalog && ui.selectable_value(&mut self.group,String::new(),tr("Vše")).changed(){self.removing=None}
                 for g in &groups{
-                    if ui.selectable_value(&mut self.group,g.to_string(),*g).changed(){self.file=None;self.removing=None;}
+                    if ui.selectable_value(&mut self.group,g.to_string(),tr(g)).changed(){self.file=None;self.removing=None;}
                 }
             });
-            if !self.catalog && groups.is_empty()&&!busy {ui.label("Žádné stažené modely. Otevřete katalog nebo spusťte Ollamu.");}
+            if !self.catalog && groups.is_empty()&&!busy {ui.label(tr("Žádné stažené modely. Otevřete katalog nebo spusťte Ollamu."));}
             if !self.catalog && !self.group.is_empty(){
                 let disabled=list(&settings["off"]).contains(&json!("local"));
-                ui.add(TextEdit::multiline(&mut self.prompt).hint_text("Zadání pro Local").desired_rows(3).desired_width(f32::INFINITY));
+                ui.add(TextEdit::multiline(&mut self.prompt).hint_text(tr("Zadání pro Local")).desired_rows(3).desired_width(f32::INFINITY));
                 if matches!(self.group.as_str(),"Řeč na text"|"3D"|"Video"){
                     ui.horizontal(|ui|{
-                        if ui.button("Vybrat vstup").clicked(){self.file=rfd::FileDialog::new().pick_file();}
+                        if ui.button(tr("Vybrat vstup")).clicked(){self.file=rfd::FileDialog::new().pick_file();}
                         if let Some(p)=&self.file && ui.button(format!("{} ×",p.display())).clicked(){self.file=None;}
                     });
                 }
                 let selected=local::select(&self.models,&self.group,&self.prompt,self.file.is_some(),local::memory());
                 ui.horizontal(|ui|{
-                    if ui.add_enabled(!disabled&&!busy&&selected.is_some(),Button::new("Zpracovat místně")).clicked(){
+                    if ui.add_enabled(!disabled&&!busy&&selected.is_some(),Button::new(tr("Zpracovat místně"))).clicked(){
                         self.output.clear();action=Some(Action::Generate(self.group.clone(),self.prompt.clone(),self.file.clone()));
                     }
-                    if disabled{ui.label("Zapněte Ollamu v nastavení.");}
-                    else if let Some(m)=selected{ui.label(format!("Automaticky · {}",s(&m["name"])));}
-                    else{ui.label("Chybí adaptér nebo vhodný model.");}
+                    if disabled{ui.label(tr("Zapněte Ollamu v nastavení."));}
+                    else if let Some(m)=selected{ui.label(trf("Automaticky · {}", &[&(s(&m["name"]))]));}
+                    else{ui.label(tr("Chybí adaptér nebo vhodný model."));}
                 });
             }
-            if busy{ui.spinner();if ui.button("Zastavit").clicked(){self.cancel()}}
-            if !self.notice.is_empty(){ui.label(&self.notice);}
+            if busy{ui.spinner();if ui.button(tr("Zastavit")).clicked(){self.cancel()}}
+            if !self.notice.is_empty(){ui.label(tr(&self.notice));}
             ScrollArea::vertical().id_salt(("inventory",self.catalog,&self.group)).show(ui,|ui|{
                 if !self.catalog && !self.output.is_empty(){
                     ui.group(|ui|{
                         ui.label(&self.output);
-                        if ui.button("Kopírovat výsledek").clicked(){ctx.copy_text(self.output.clone())}
-                        if self.output.starts_with(db.0.join("Local/Outputs").to_string_lossy().as_ref()) && std::path::Path::new(&self.output).is_file() && ui.button("Ukázat ve Finderu").clicked(){
+                        if ui.button(tr("Kopírovat výsledek")).clicked(){ctx.copy_text(self.output.clone())}
+                        if self.output.starts_with(db.0.join("Local/Outputs").to_string_lossy().as_ref()) && std::path::Path::new(&self.output).is_file() && ui.button(tr("Ukázat ve Finderu")).clicked(){
                             #[cfg(unix)] let _=std::process::Command::new("/usr/bin/open").args(["-R",&self.output]).spawn();
                             #[cfg(windows)] if let Some(dir)=std::path::Path::new(&self.output).parent(){crate::platform::open(dir);}
                         }
@@ -363,13 +364,13 @@ impl Panels {
                                 let base=if ollama{"https://ollama.com/library/"}else{"https://huggingface.co/"};
                                 ui.hyperlink_to(name,format!("{base}{source}"));
                             }
-                            if all{ui.label(s(&m["group"]));}
-                            ui.weak(s(&m["engine"]));
-                            if installed && self.catalog{ui.weak("Staženo");}
+                            if all{ui.label(tr(s(&m["group"])));}
+                            ui.weak(tr(s(&m["engine"])));
+                            if installed && self.catalog{ui.weak(tr("Staženo"));}
                             });
                             if installed{
-                                if ui.add_enabled(!busy&&!job,Button::new("Odinstalovat").min_size(vec2(action_width,26.))).clicked(){self.removing=Some(source.into());}
-                            }else if m["unsupported"]==true {ui.weak("Jen macOS");}else if ui.add_enabled(!busy,Button::new("Stáhnout").min_size(vec2(action_width,26.))).clicked(){let tool=if ollama{Ollama}else{Media};
+                                if ui.add_enabled(!busy&&!job,Button::new(tr("Odinstalovat")).min_size(vec2(action_width,26.))).clicked(){self.removing=Some(source.into());}
+                            }else if m["unsupported"]==true {ui.weak(tr("Jen macOS"));}else if ui.add_enabled(!busy,Button::new(tr("Stáhnout")).min_size(vec2(action_width,26.))).clicked(){let tool=if ollama{Ollama}else{Media};
                             if !tool.installed() && !(ollama && setup::ollama_running()){
                                 self.setup=true;self.install=Some(tool);self.resume=Some(source.into());self.notice.clear();
                             }
@@ -377,25 +378,25 @@ impl Panels {
                         });
                         if self.removing.as_deref()==Some(source) && installed{
                             ui.group(|ui|{
-                                ui.strong(format!("Odinstalovat {name}?"));
-                                ui.label(if ollama{"Model se odstraní z místní Ollamy i pro ostatní aplikace. Sdílené vrstvy zůstanou."}else{"Odstraní se stažená složka tohoto modelu. Prostředí, adaptéry a výsledky zůstanou."});
+                                ui.strong(trf("Odinstalovat {}?", &[&(name)]));
+                                ui.label(if ollama{tr("Model se odstraní z místní Ollamy i pro ostatní aplikace. Sdílené vrstvy zůstanou.")}else{tr("Odstraní se stažená složka tohoto modelu. Prostředí, adaptéry a výsledky zůstanou.")});
                                 ui.horizontal(|ui|{
-                                    if ui.button("Zrušit").clicked(){self.removing=None;}
-                                    if ui.add_enabled(!busy&&!job,Button::new("Ano, odinstalovat")).clicked(){
+                                    if ui.button(tr("Zrušit")).clicked(){self.removing=None;}
+                                    if ui.add_enabled(!busy&&!job,Button::new(tr("Ano, odinstalovat"))).clicked(){
                                         action=Some(Action::Remove(source.into(),ollama));self.removing=None;
                                     }
                                 });
                             });
                         }
-                        if m["extra"]==true{ui.small("Vlastní model Ollamy · nároky na RAM a GPU nejsou známé");}
+                        if m["extra"]==true{ui.small(tr("Vlastní model Ollamy · nároky na RAM a GPU nejsou známé"));}
                         else{
-                            ui.label(format!("{} · {}",s(&m["mac"]),s(&m["gpu"])));
+                            ui.label(format!("{} · {}",onzy::lang::mac(s(&m["mac"])),tr(s(&m["gpu"]))));
                             if local::memory()>0 && ram>local::memory(){
-                                ui.colored_label(ui.visuals().warn_fg_color,format!("Tomuto počítači chybí {} GB do doporučené RAM.",ram-local::memory()));
+                                ui.colored_label(ui.visuals().warn_fg_color,trf("Tomuto počítači chybí {} GB do doporučené RAM.", &[&(ram-local::memory())]));
                             }
-                            ui.weak(s(&m["use"]));
+                            ui.weak(tr(s(&m["use"])));
                         }
-                        if m["engine"]=="Adaptér" && m["ready"]!=true{ui.small(format!("Ke spuštění potřebujete Local/Runners/{}{}",local::slug(m),std::env::consts::EXE_SUFFIX));}
+                        if m["engine"]=="Adaptér" && m["ready"]!=true{ui.small(trf("Ke spuštění potřebujete Local/Runners/{}{}", &[&(local::slug(m)), &(std::env::consts::EXE_SUFFIX)]));}
                         });
                     });
                 }
@@ -421,27 +422,27 @@ impl Panels {
         {
             action = Some(Action::Profiles);
         }
-        Window::new("Účty a limity").collapsible(false).default_pos(ctx.content_rect().center()-vec2(280.,240.)).open(&mut accounts_open).min_width(390.).default_width(530.).vscroll(true).show(ctx,|ui|{
+        Window::new(tr("Účty a limity")).collapsible(false).default_pos(ctx.content_rect().center()-vec2(280.,240.)).open(&mut accounts_open).min_width(390.).default_width(530.).vscroll(true).show(ctx,|ui|{
             gui::control_spacing(ui);
-            ui.weak("Účet 1 sdílíte s Terminálem. Při vyčerpání 5 hodin nebo týdne dostane práci další dostupný profil stejného modelu.");
-            if ui.button("Free · spravovat modely Groq").clicked(){self.free_catalog=true;}
-            if busy{ui.spinner();if ui.button("Zastavit").clicked(){self.cancel()}}
-            if !self.notice.is_empty(){ui.label(&self.notice);}
+            ui.weak(tr("Účet 1 sdílíte s Terminálem. Při vyčerpání 5 hodin nebo týdne dostane práci další dostupný profil stejného modelu."));
+            if ui.button(tr("Free · spravovat modely Groq")).clicked(){self.free_catalog=true;}
+            if busy{ui.spinner();if ui.button(tr("Zastavit")).clicked(){self.cancel()}}
+            if !self.notice.is_empty(){ui.label(tr(&self.notice));}
             ui.add_enabled_ui(!busy&&!job,|ui|{
-                if ui.button("Obnovit limity").clicked(){action=Some(Action::Profiles)}
+                if ui.button(tr("Obnovit limity")).clicked(){action=Some(Action::Profiles)}
                 for (key,name,tool) in SERVICES.into_iter().take(2){
                     gui::surface(ui,|ui|{ui.heading(name);
                     if find(tool).is_none(){
-                        if ui.button("Nastavit službu").clicked(){self.setup=true;self.install=Some(if key=="claude"{Claude}else{Codex});}
+                        if ui.button(tr("Nastavit službu")).clicked(){self.setup=true;self.install=Some(if key=="claude"{Claude}else{Codex});}
                         return;
                     }
                     let count=self.profiles.iter().filter(|(k,_,_)|*k==key).count().max(1);
                     for n in 0..count{
                         let st=self.profiles.iter().find(|(k,i,_)|*k==key&&*i==n).map(|r|&r.2);
                         ui.horizontal(|ui|{
-                            ui.label(format!("Účet {}",n+1));
+                            ui.label(trf("Účet {}", &[&(n+1)]));
                             if let Some(st)=st {
-                                if st.signed {ui.add(Label::new(RichText::new(st.plan.as_deref().unwrap_or("Tarif neuveden")).strong()).truncate());}
+                                if st.signed {ui.add(Label::new(RichText::new(st.plan.as_deref().unwrap_or(tr("Tarif neuveden"))).strong()).truncate());}
                                 let width=(ui.available_width()-98.).max(20.);
                                 ui.allocate_ui_with_layout(vec2(width,26.),Layout::left_to_right(Align::Center),|ui|{
                                     ui.add(Label::new(&st.label).truncate()).on_hover_text(&st.label);
@@ -449,20 +450,20 @@ impl Panels {
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                                 let signed=st.is_some_and(|x|x.signed);
-                                if ui.add_sized([88.,26.],Button::new(if signed {"Odhlásit"}else{"Přihlásit"})).clicked(){
+                                if ui.add_sized([88.,26.],Button::new(if signed {tr("Odhlásit")}else{tr("Přihlásit")})).clicked(){
                                     if signed{self.confirm=Some((key,n))}else{action=Some(Action::Login(key,n,false,false))}
                                 }
                             });
                         });
                         if let Some(st)=st{
-                            for (label,used,reset,family) in &st.limits{
-                                let time=chrono::DateTime::from_timestamp(*reset,0).map(|d|d.with_timezone(&chrono::Local).format(" · obnova %d.%m. %H:%M").to_string()).unwrap_or_default();
+                            for (label,used,reset,family) in &st.limits{let label=tr(label);
+                                let time=chrono::DateTime::from_timestamp(*reset,0).map(|d|trf(" · obnova {}", &[&d.with_timezone(&chrono::Local).format(onzy::lang::current().date_time())])).unwrap_or_default();
                                 let countdown=accounts::countdown(*reset,chrono::Utc::now().timestamp());
                                 ui.add(ProgressBar::new(*used as f32/100.).text(format!("{label} {family} · {} · {countdown}{time}",accounts::percent(*used))));
                             }
                         }
                     }
-                    if ui.button(format!("Přidat účet · {name}")).clicked(){action=Some(Action::Login(key,0,false,true))}
+                    if ui.button(trf("Přidat účet · {}", &[&(name)])).clicked(){action=Some(Action::Login(key,0,false,true))}
  });
                 }
                 for (key,name,tool) in SERVICES.into_iter().skip(2).take(2){
@@ -470,21 +471,21 @@ impl Panels {
                     gui::surface(ui,|ui|{
                         ui.horizontal(|ui|{
                             ui.heading(name);
-                            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{if ui.add_sized([88.,26.],Button::new("Přihlásit")).clicked(){action=Some(Action::Login(key,0,false,false))}});
+                            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{if ui.add_sized([88.,26.],Button::new(tr("Přihlásit"))).clicked(){action=Some(Action::Login(key,0,false,false))}});
                         });
                         let limits=self.profiles.iter().find(|(k,_,_)|*k==key).map(|(_,_,st)|st.limits.as_slice()).unwrap_or_default();
-                        if limits.is_empty(){ui.weak("Služba neposkytla stav kvóty.");}
-                        for (title,p,reset,_) in limits{
+                        if limits.is_empty(){ui.weak(tr("Služba neposkytla stav kvóty."));}
+                        for (title,p,reset,_) in limits{let title=tr(title);
                             ui.add(ProgressBar::new(*p as f32/100.).text(format!("{title} · {} · {}",accounts::percent(*p),accounts::countdown(*reset,chrono::Utc::now().timestamp()))));
                         }
                     });
                 }
-                if ui.button("Odhlásit Gemini").clicked(){self.confirm=Some(("gemini",0))}
+                if ui.button(tr("Odhlásit Gemini")).clicked(){self.confirm=Some(("gemini",0))}
                 if let Some((key,n))=self.confirm{
-                    ui.separator();ui.label(format!("Odhlásit {key} · účet {}?",n+1));
+                    ui.separator();ui.label(trf("Odhlásit {} · účet {}?", &[&(key), &(n+1)]));
                     ui.horizontal(|ui|{
-                        if ui.button("Ano, odhlásit").clicked(){action=Some(Action::Login(key,n,true,false));self.confirm=None;}
-                        if ui.button("Zrušit").clicked(){self.confirm=None;}
+                        if ui.button(tr("Ano, odhlásit")).clicked(){action=Some(Action::Login(key,n,true,false));self.confirm=None;}
+                        if ui.button(tr("Zrušit")).clicked(){self.confirm=None;}
                     });
                 }
             });
@@ -506,19 +507,19 @@ impl Panels {
             gui::control_spacing(ui);
             ui.set_width(510.);
             ui.add_space(6.);
-            if gui::modal_heading(ui,concat!("OnZy ",env!("CARGO_PKG_VERSION")," · Nastavení služeb")){ui.close(); return;}
-            ui.label("Vyberte si jen to, co chcete používat. K průvodci se můžete kdykoli vrátit v nastavení.");
+            if gui::modal_heading(ui,&format!("OnZy {}{}",env!("CARGO_PKG_VERSION"),tr(" · Nastavení služeb"))){ui.close(); return;}
+            ui.label(tr("Vyberte si jen to, co chcete používat. K průvodci se můžete kdykoli vrátit v nastavení."));
             ui.add_space(6.);
             ScrollArea::vertical().max_height(ctx.content_rect().height()-210.).show(ui,|ui|{
             if let Some(c)=self.install {
                 gui::surface(ui,|ui|{
-                    ui.strong(format!("Nainstalovat {}?",c.title()));
-                    ui.label(if cfg!(windows){"OnZy spustí instalaci vybraného nástroje pomocí WinGet."}else if c==Ollama {"OnZy stáhne balíček, ověří ho v macOS a uloží do ~/Applications. Při prvním spuštění můžete ponechat aplikaci v této složce."}else{"OnZy stáhne a spustí oficiální instalační skript s právy vašeho uživatele. Může upravit nastavení Terminálu. Přihlášení je samostatný krok."});
-                    if let Some(source)=&self.resume {ui.label(format!("Po instalaci bude automaticky pokračovat stahování modelu {source}."));}
+                    ui.strong(trf("Nainstalovat {}?", &[&(tr(c.title()))]));
+                    ui.label(if cfg!(windows){tr("OnZy spustí instalaci vybraného nástroje pomocí WinGet.")}else if c==Ollama {tr("OnZy stáhne balíček, ověří ho v macOS a uloží do ~/Applications. Při prvním spuštění můžete ponechat aplikaci v této složce.")}else{tr("OnZy stáhne a spustí oficiální instalační skript s právy vašeho uživatele. Může upravit nastavení Terminálu. Přihlášení je samostatný krok.")});
+                    if let Some(source)=&self.resume {ui.label(trf("Po instalaci bude automaticky pokračovat stahování modelu {}.", &[&(source)]));}
                     ui.hyperlink(c.url());
                     ui.horizontal(|ui|{
-                        if ui.button("Zpět").clicked(){self.install=None;self.resume=None;}
-                        if ui.add_enabled(!busy&&!job,Button::new("Stáhnout a nainstalovat")).clicked(){
+                        if ui.button(tr("Zpět")).clicked(){self.install=None;self.resume=None;}
+                        if ui.add_enabled(!busy&&!job,Button::new(tr("Stáhnout a nainstalovat"))).clicked(){
                             self.install=None;let resume=self.resume.take();if resume.is_some(){close=true;}
                             *action=Some(Action::Install(c,resume));
                         }
@@ -529,47 +530,47 @@ impl Panels {
                     let installed=c.installed();
                     ui.push_id(c.tool(),|ui|gui::surface(ui,|ui|{
                         ui.horizontal(|ui|{
-                            ui.allocate_ui_with_layout(vec2(104.,26.),Layout::left_to_right(Align::Center),|ui|{ui.set_width(104.);ui.strong(c.title());});
-                            ui.weak(if installed{"Nainstalováno"}else{"Volitelné"});
+                            ui.allocate_ui_with_layout(vec2(104.,26.),Layout::left_to_right(Align::Center),|ui|{ui.set_width(104.);ui.strong(tr(c.title()));});
+                            ui.weak(if installed{tr("Nainstalováno")}else{tr("Volitelné")});
                             ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                                 ui.add_enabled_ui(!busy&&!job,|ui|{
                                     if !installed {
-                                        if ui.button("Nainstalovat…").clicked(){self.install=Some(c);self.notice.clear();}
+                                        if ui.button(tr("Nainstalovat…")).clicked(){self.install=Some(c);self.notice.clear();}
                                     }else if matches!(c,Claude|Codex){
                                         let key=if c==Claude{"claude"}else{"chatgpt"};
                                         if self.profiles.iter().any(|(s,_,st)|*s==key&&st.signed){
-                                            ui.label("Přihlášeno");
-                                        }else if ui.button("Přihlásit").clicked(){
+                                            ui.label(tr("Přihlášeno"));
+                                        }else if ui.button(tr("Přihlásit")).clicked(){
                                             *action=Some(Action::Login(key,0,false,false));
                                         }
                                     }else{
-                                        if c==Ollama && ui.button("Spustit").clicked(){*action=Some(Action::StartOllama)}
-                                        if ui.button("Katalog").clicked(){self.open=true;self.catalog=true;self.group.clear();*action=Some(Action::Inventory);close=true;}
+                                        if c==Ollama && ui.button(tr("Spustit")).clicked(){*action=Some(Action::StartOllama)}
+                                        if ui.button(tr("Katalog")).clicked(){self.open=true;self.catalog=true;self.group.clear();*action=Some(Action::Inventory);close=true;}
                                     }
                                 });
-                                ui.hyperlink_to("Návod ↗",c.help());
+                                ui.hyperlink_to(tr("Návod ↗"),c.help());
                             });
                         });
-                        ui.weak(c.description());
+                        ui.weak(tr(c.description()));
                     }));
                     ui.add_space(4.);
                 }
             }
             });
-            if !self.notice.is_empty(){ui.label(&self.notice);}
+            if !self.notice.is_empty(){ui.label(tr(&self.notice));}
             ui.separator();
             ui.horizontal(|ui|{
                 if busy{
                     ui.spinner();
-                    if ui.button("Zastavit").clicked(){self.cancel()}
+                    if ui.button(tr("Zastavit")).clicked(){self.cancel()}
                     ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                        if ui.button("Pokračovat na pozadí").clicked(){close=true;}
+                        if ui.button(tr("Pokračovat na pozadí")).clicked(){close=true;}
                     });
                 }
                 else{
-                    ui.weak("Služby můžete doplnit i později.");
+                    ui.weak(tr("Služby můžete doplnit i později."));
                     ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                        if ui.button("Pokračovat do OnZy").clicked(){close=true;}
+                        if ui.button(tr("Pokračovat do OnZy")).clicked(){close=true;}
                     });
                 }
             });
@@ -579,7 +580,7 @@ impl Panels {
             self.install = None;
             self.resume = None;
             if let Err(e) = db.save("setup.json", &json!(true)) {
-                self.notice = format!("Nastavení průvodce se nepodařilo uložit. {e}");
+                self.notice = trf("Nastavení průvodce se nepodařilo uložit. {}", &[&(e)]);
             }
             ctx.request_repaint();
         }

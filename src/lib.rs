@@ -52,6 +52,7 @@ mod tests {
 
 pub mod engine;
 pub mod flow;
+pub mod lang;
 mod meter;
 pub mod provider;
 pub mod routing;

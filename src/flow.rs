@@ -36,7 +36,7 @@ pub enum Phase {
 }
 impl Phase {
     pub fn label(self) -> &'static str {
-        match self {
+        crate::lang::tr(match self {
             Self::Plan => "Rozdělení úkolu",
             Self::Work(_, kind) => kind,
             Self::Answer => "Odpověď",
@@ -46,7 +46,7 @@ impl Phase {
             Self::Tool(label) | Self::Approval(label) => label,
             Self::Delay => "Odložený start",
             Self::Restored(_) => "Obnoveno",
-        }
+        })
     }
     pub fn number(self) -> Option<usize> {
         match self {

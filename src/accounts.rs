@@ -305,31 +305,36 @@ pub fn free_status(service: &str, stop: &AtomicBool) -> Result<Status> {
     Ok(st)
 }
 pub fn countdown(reset: i64, now: i64) -> String {
+    use crate::lang::{tr, trf};
     if reset == i64::MAX {
-        return "čas neuveden".into();
+        return tr("čas neuveden").into();
     }
-    let t = reset - now;
+    let t = reset.saturating_sub(now);
     if t <= 0 {
-        return "čekám na obnovu".into();
+        return tr("čekám na obnovu").into();
     }
-    let m = (t + 59) / 60;
+    let m = t.saturating_add(59) / 60;
     match m {
         1 if t < 60 => "< 1 min".into(),
-        1..=59 => format!("za {m} min"),
-        60..=1439 => format!("za {} h {} min", m / 60, m % 60),
-        _ => format!("za {} d {} h {} min", m / 1440, (m / 60) % 24, m % 60),
+        1..=59 => trf("za {} min", &[&m]),
+        60..=1439 => trf("za {} h {} min", &[&(m / 60), &(m % 60)]),
+        _ => trf(
+            "za {} d {} h {} min",
+            &[&(m / 1440), &((m / 60) % 24), &(m % 60)],
+        ),
     }
 }
 pub fn percent(used: f64) -> String {
-    if used > 0. && used < 0.1 {
-        "<0,1 %".into()
+    let n = if used > 0. && used < 0.1 {
+        "<0.1".into()
     } else if used > 99.9 && used < 100. {
-        "<100 %".into()
+        "<100".into()
     } else if used.fract().abs() < 0.00001 {
-        format!("{used:.0} %")
+        format!("{used:.0}")
     } else {
-        format!("{used:.1} %").replace('.', ",")
-    }
+        format!("{used:.1}")
+    };
+    crate::lang::percent(&n)
 }
 
 fn claude_usage(st: &mut Status, text: &str) {

@@ -252,7 +252,7 @@ pub(crate) fn run_observed(
     {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("Codex neodpověděl".into());
+        return Err(crate::lang::tr("Codex neodpověděl").into());
     }
     let mut counter = model
         .map(|(service, name, prompt)| (Live::start(name), meter::Meter::new(prompt), service));
@@ -341,9 +341,13 @@ pub(crate) fn run_observed(
         }
         let detail = String::from_utf8_lossy(&buf);
         if tool == "copilot" && detail.contains("No authentication information") {
-            return Err(
-                "Copilot není přihlášený. Otevřete Účty a u Copilotu zvolte Přihlásit.".into(),
-            );
+            return Err(availability::AccountIssue::SignIn(
+                crate::lang::tr(
+                    "Copilot není přihlášený. Otevřete Účty a u Copilotu zvolte Přihlásit.",
+                )
+                .into(),
+            )
+            .into());
         }
         return Err(format!("{status} {detail}").into());
     }
@@ -472,7 +476,7 @@ pub fn parse(service: &str, raw: &str) -> Result<Reply> {
         text = deltas;
     }
     if text.trim().is_empty() {
-        return Err("Chybí odpověď služby".into());
+        return Err(crate::lang::tr("Chybí odpověď služby").into());
     }
     Ok(Reply {
         text,
@@ -486,13 +490,13 @@ pub fn login(service: &str, index: usize, logout: bool, stop: &AtomicBool) -> Re
         .find(|x| x.0 == service)
         .ok_or("Neznámá služba")?
         .2;
-    let mut cmd = Command::new(find(tool).ok_or("Chybí nástroj")?);
+    let mut cmd = Command::new(find(tool).ok_or(crate::lang::tr("Chybí nástroj"))?);
     accounts::profile(&mut cmd, service, index)?;
     let args: &[&str] = if logout {
         match service {
             "claude" => &["auth", "logout"],
             "chatgpt" | "gemini" => &["logout"],
-            _ => return Err("Odhlášení není dostupné".into()),
+            _ => return Err(crate::lang::tr("Odhlášení není dostupné").into()),
         }
     } else {
         match service {
@@ -500,7 +504,7 @@ pub fn login(service: &str, index: usize, logout: bool, stop: &AtomicBool) -> Re
             "claude" => &["auth", "login", "--claudeai"],
             "gemini" => &["login"],
             "copilot" => &["login", "--web-flow"],
-            _ => return Err("Služba nemá přihlášení".into()),
+            _ => return Err(crate::lang::tr("Služba nemá přihlášení").into()),
         }
     };
     let dir = tempfile::tempdir()?;
@@ -508,16 +512,18 @@ pub fn login(service: &str, index: usize, logout: bool, stop: &AtomicBool) -> Re
         if stop.load(Ordering::Relaxed) {
             "Zastaveno"
         } else if logout {
-            "Odhlášení se nedokončilo. Ověřte stav účtu."
+            crate::lang::tr("Odhlášení se nedokončilo. Ověřte stav účtu.")
         } else {
-            "Přihlášení se nedokončilo. Zkontrolujte potvrzení v prohlížeči a zkuste to znovu."
+            crate::lang::tr(
+                "Přihlášení se nedokončilo. Zkontrolujte potvrzení v prohlížeči a zkuste to znovu.",
+            )
         }
     })?;
     availability::account_changed(service);
     Ok(())
 }
 pub fn subscription(tool: &str, index: usize, stop: &AtomicBool) -> Result<bool> {
-    let mut cmd = Command::new(find(tool).ok_or("Chybí nástroj")?);
+    let mut cmd = Command::new(find(tool).ok_or(crate::lang::tr("Chybí nástroj"))?);
     let dir = tempfile::tempdir()?;
     accounts::profile(
         &mut cmd,
@@ -586,7 +592,12 @@ fn ask_inner(
         return attempt(0, model, effort, prompt, folder, images, stop);
     }
     let count = accounts::count(service);
-    let mut reason = "Žádný přihlášený účet. Otevřete Účty a přihlaste se.".to_owned();
+    use crate::lang::{tr, trf};
+    use availability::AccountIssue;
+    let mut reason = AccountIssue::SignIn(format!(
+        "{service} · {}",
+        tr("Žádný přihlášený účet. Otevřete Účty a přihlaste se.")
+    ));
     let mut last = None;
     for i in 0..count {
         if stop.load(Ordering::Relaxed) {
@@ -604,11 +615,11 @@ fn ask_inner(
                                 && (family.is_empty() || name.contains(family))
                         })
                 {
-                    reason = format!(
-                        "Účet {} · vyčerpaný limit {title} · {}",
-                        i + 1,
-                        accounts::countdown(*reset, now)
+                    let detail = trf(
+                        "Účet {} · vyčerpaný limit {} · {}",
+                        &[&(i + 1), &tr(title), &accounts::countdown(*reset, now)],
                     );
+                    reason = AccountIssue::Limit(format!("{service} · {detail}"));
                 }
                 // model/list may be partial. Explicit diagnostics ask the CLI for the exact ID.
                 if checking {
@@ -639,10 +650,10 @@ fn ask_inner(
         }
     }
     if checking {
-        return Err(last.unwrap_or_else(|| format!("{service} · {reason}").into()));
+        return Err(last.unwrap_or_else(|| reason.into()));
     }
     Err(last
-        .unwrap_or_else(|| format!("{service} · žádný přihlášený účet s volným limitem").into()))
+        .unwrap_or_else(|| trf("{} · žádný přihlášený účet s volným limitem", &[&service]).into()))
 }
 pub(crate) fn attempt(
     index: usize,
@@ -661,7 +672,7 @@ pub(crate) fn attempt(
         .ok_or("Neznámá služba")?
         .2;
     let temp = tempfile::tempdir()?;
-    let mut cmd = Command::new(find(tool).ok_or(format!("Chybí {tool}"))?);
+    let mut cmd = Command::new(find(tool).ok_or_else(|| crate::lang::trf("Chybí {}", &[&tool]))?);
     accounts::profile(&mut cmd, service, index)?;
     let _local_lock;
     let mut input = prompt.to_string();
@@ -695,10 +706,10 @@ pub(crate) fn attempt(
                     || url.query().is_some()
                     || url.fragment().is_some()
                 {
-                    return Err(
-                        "Neplatná adresa MCP. Použijte HTTPS bez přihlašovacích údajů a parametrů."
-                            .into(),
-                    );
+                    return Err(crate::lang::tr(
+                        "Neplatná adresa MCP. Použijte HTTPS bez přihlašovacích údajů a parametrů.",
+                    )
+                    .into());
                 }
                 cmd.args([
                     "-c",
@@ -866,7 +877,7 @@ pub(crate) fn local_models_at(port: u16) -> Vec<String> {
 }
 pub fn graph(folder: &Path, home: &Path, stop: &AtomicBool) -> Result<String> {
     fs::create_dir_all(home)?;
-    let mut cmd = Command::new(find("graphify").ok_or("Chybí graphify")?);
+    let mut cmd = Command::new(find("graphify").ok_or(crate::lang::tr("Chybí graphify"))?);
     cmd.arg("update").arg(folder).arg("--force");
     cmd.env("GRAPHIFY_OUT", home);
     run(&mut cmd, home, "", stop)?;
@@ -958,19 +969,19 @@ pub(crate) fn wait_for_ollama(stop: &AtomicBool, media: bool) -> Result<()> {
             return Ok(());
         }
         if !result.status.success() {
-            return Err("Nelze ověřit stav Ollamy".into());
+            return Err(crate::lang::tr("Nelze ověřit stav Ollamy").into());
         }
         let data: V = serde_json::from_slice(&result.stdout)?;
         if data["models"]
             .as_array()
-            .ok_or("Chybná odpověď Ollamy")?
+            .ok_or(crate::lang::tr("Chybná odpověď Ollamy"))?
             .is_empty()
         {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    Err("V Ollamě je stále načtený jiný model.".into())
+    Err(crate::lang::tr("V Ollamě je stále načtený jiný model.").into())
 }
 
 #[test]
