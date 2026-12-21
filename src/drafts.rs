@@ -1,4 +1,4 @@
-//! Only a user-selected file proposal can be applied. Keep both versions for undo.
+//! Validate file proposals before manual or automatic application. Keep both versions for undo.
 use crate::*;
 use std::{
     fs,
@@ -21,34 +21,72 @@ fn target(root: &Path, name: &str) -> Result<std::path::PathBuf> {
             return Err("Symbolický odkaz".into());
         }
     }
+    if backup::protected(&path) {
+        return Err("Nepovolená cesta".into());
+    }
     if path == root || path.is_dir() {
         return Err("Chybí název souboru".into());
     }
     Ok(path)
 }
 
-pub fn proposals(root: &Path, text: &str) -> Vec<V> {
-    text.split("<<<SOUBOR ")
-        .skip(1)
-        .take(30)
-        .filter_map(|block| {
-            let (name, rest) = block.split_once(">>>\n")?;
-            let (body, _) = rest.split_once("<<<KONEC>>>")?;
-            let path = target(root, name).ok()?;
-            let original = if path.try_exists().ok()? {
-                if !path.is_file() || path.metadata().ok()?.len() > 1024 * 1024 {
-                    return None;
-                }
-                Some(fs::read_to_string(path).ok()?)
-            } else {
-                None
-            };
-            if original.as_deref() == Some(body) {
-                return None;
+/// Keep the surrounding explanation and paths. Call only when the actual
+/// content is available separately (the diff or the same saved project).
+pub(crate) fn file_index(text: &str) -> std::borrow::Cow<'_, str> {
+    let Some((head, rest)) = text.split_once("<<<SOUBOR ") else {
+        return text.into();
+    };
+    let mut out = head.to_owned();
+    for block in rest.split("<<<SOUBOR ") {
+        if let Some((path, body)) = block.split_once(">>>")
+            && !path.contains('\n')
+            && let Some((_, tail)) = body.split_once("<<<KONEC>>>")
+        {
+            out.push_str(&format!("[soubor: {path}]{tail}"));
+        } else {
+            out.push_str("<<<SOUBOR ");
+            out.push_str(block);
+        }
+    }
+    out.into()
+}
+
+fn proposal(root: &Path, block: &str) -> Option<V> {
+    let (name, rest) = block
+        .split_once(">>>\n")
+        .or_else(|| block.split_once(">>>\r\n"))?;
+    let (body, _) = rest.split_once("<<<KONEC>>>")?;
+    let path = target(root, name).ok()?;
+    let original = if path.try_exists().ok()? {
+        if !path.is_file() || path.metadata().ok()?.len() > 1024 * 1024 {
+            return None;
+        }
+        Some(fs::read_to_string(path).ok()?)
+    } else {
+        None
+    };
+    Some(json!({"path":name,"text":body,"before":original,"applied":false}))
+}
+
+// Manual review can inspect individual valid blocks. Never commit a partial
+// set automatically if a path is unsafe or the response was cut short.
+pub(crate) fn checked_proposals(root: &Path, text: &str, strict: bool) -> Result<Vec<V>> {
+    let mut changes = Vec::new();
+    for (index, block) in text.split("<<<SOUBOR ").skip(1).enumerate() {
+        let parsed = (index < 30).then(|| proposal(root, block)).flatten();
+        match parsed {
+            Some(d) if d["before"] != d["text"] => changes.push(d),
+            None if strict => {
+                return Err("Neúplná nebo neplatná sada souborů. Nic se neuložilo.".into());
             }
-            Some(json!({"path":name,"text":body,"before":original,"applied":false}))
-        })
-        .collect()
+            _ => {}
+        }
+    }
+    Ok(changes)
+}
+
+pub fn proposals(root: &Path, text: &str) -> Vec<V> {
+    checked_proposals(root, text, false).unwrap_or_default()
 }
 pub fn apply(root: &Path, draft: &V) -> Result<()> {
     let path = target(root, s(&draft["path"]))?;

@@ -313,6 +313,18 @@ pub fn visible_context(
     folder: &str,
     share: bool,
 ) -> String {
+    project_context(runs, archived, folders, t, folder, share, None)
+}
+pub fn project_context(
+    runs: &[V],
+    archived: &[V],
+    folders: &V,
+    t: &str,
+    folder: &str,
+    share: bool,
+    project: Option<&Path>,
+) -> String {
+    let attached = project.and_then(|path| Url::from_directory_path(path).ok());
     let mut parts = vec![];
     for same in [false, true] {
         let mut left = if same { 48000 } else { 24000 };
@@ -326,10 +338,23 @@ pub fn visible_context(
             if !same && !(share || !folder.is_empty() && group(folders, thread(r)) == folder) {
                 continue;
             }
+            let result = s(&r["result"]);
+            let changes = list(&r["proposals"]);
+            let answer = if attached
+                .as_ref()
+                .is_some_and(|url| url.as_str() == s(&r["folder"]))
+                && list(&r["moreFolders"]).is_empty()
+                && !changes.is_empty()
+                && changes.iter().all(|d| d["applied"] == true)
+            {
+                drafts::file_index(result)
+            } else {
+                result.into()
+            };
             let line = format!(
                 "<uzivatel>\n{}\n</uzivatel>\n<odpoved>\n{}\n</odpoved>",
                 s(&r["task"]),
-                s(&r["result"])
+                answer
             )
             .chars()
             .take(left)
@@ -401,5 +426,33 @@ fn interrupted_usage_does_not_consume_the_next_record() -> Result<()> {
     let second = Store::init(temp.path().join("jiný"), None)?;
     fs::copy(path, second.0.join("usage.jsonl"))?;
     assert_eq!(second.totals()["a"], [17, 17]);
+    Ok(())
+}
+
+#[test]
+fn only_compact_saved_blocks_for_the_attached_project() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut entry = json!({"id":"one","state":"done","task":"Start","result":"Note\n<<<SOUBOR src/main.rs>>>\nfn main() {}\n<<<KONEC>>>\nEnd","proposals":[{"applied":true}],"folder":Url::from_directory_path(dir.path()).unwrap().as_str()});
+    let context = |r: &V, path| {
+        project_context(
+            std::slice::from_ref(r),
+            &[],
+            &V::Null,
+            "one",
+            "",
+            false,
+            path,
+        )
+    };
+    let compact = context(&entry, Some(dir.path()));
+    assert!(
+        compact.contains("Note")
+            && compact.contains("src/main.rs")
+            && compact.contains("End")
+            && !compact.contains("fn main")
+    );
+    assert!(context(&entry, None).contains("fn main"));
+    entry["proposals"][0]["applied"] = json!(false);
+    assert!(context(&entry, Some(dir.path())).contains("fn main"));
     Ok(())
 }

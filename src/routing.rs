@@ -79,6 +79,57 @@ pub fn creates_project(task: &str) -> bool {
     false
 }
 
+/// A direct file command also needs a workspace, including in Custom effort.
+pub fn requests_files(task: &str) -> bool {
+    if creates_project(task) {
+        return true;
+    }
+    let start = task
+        .trim()
+        .chars()
+        .take(180)
+        .collect::<String>()
+        .to_lowercase();
+    let mut words = start
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty());
+    let Some(verb) = words.find(|w| !matches!(*w, "prosím" | "prosim" | "please" | "bitte"))
+    else {
+        return false;
+    };
+    if !matches!(
+        verb,
+        "vytvoř"
+            | "vytvor"
+            | "založ"
+            | "zaloz"
+            | "ulož"
+            | "uloz"
+            | "uprav"
+            | "create"
+            | "save"
+            | "edit"
+            | "erstelle"
+            | "speichere"
+            | "crea"
+            | "guarda"
+            | "crée"
+            | "enregistre"
+    ) {
+        return false;
+    }
+    for word in words.take(8) {
+        match word {
+            "soubor" | "soubory" | "souboru" | "file" | "files" | "datei" | "dateien"
+            | "archivo" | "archivos" | "fichier" | "fichiers" => return true,
+            "návod" | "příklad" | "popis" | "plán" | "návrh" | "guide" | "plan" | "example"
+            | "description" | "proposal" => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 #[test]
 fn project_creation_requires_a_direct_instruction() {
     for task in [
@@ -544,6 +595,16 @@ impl Profile {
     }
 
     pub(crate) fn width(self, job: &Job) -> usize {
+        // Workspace agents have a separate, single writer. These slots only
+        // run independent read-only analyses before the writer starts.
+        if !self.ordered
+            && job.skill == "agent"
+            && job.folder.is_some()
+            && !job.whole_mac
+            && job.photos.is_empty()
+        {
+            return 3;
+        }
         if self.ordered
             || job.folder.is_some()
             || !job.photos.is_empty()
@@ -691,6 +752,9 @@ impl Route {
             && list(&job.settings["routing"][profile.role]).is_empty();
         let limit = if workers.is_empty() || direct {
             0
+        } else if job.skill == "agent" && !job.whole_mac && !profile.ordered {
+            // No repeated rounds of analysis by the same model.
+            workers.len().clamp(1, 3)
         } else if workers.len() == 1 && job.task.len() <= 2048 && job.skill.is_empty() {
             // One coherent request avoids reloading the same local worker for each substep.
             1
@@ -716,7 +780,8 @@ impl Route {
             limit
         };
         // Preserve the original point and its shared heading if the planner omits it.
-        let mut parts = if limit > 1 && width > 1 && job.context.is_empty() {
+        let mut parts = if limit > 1 && width > 1 && job.skill.is_empty() && job.context.is_empty()
+        {
             crate::parallel::parts(&job.task).unwrap_or_default()
         } else {
             Vec::new()
@@ -793,8 +858,25 @@ impl Route {
 
 // One wave cannot contain two local models, even with different worker IDs.
 pub(crate) fn wave(steps: &[V], results: &[V], workers: &[V], width: usize) -> Vec<usize> {
+    ready_steps(steps, results, workers, width, &[])
+}
+
+/// Keep unfinished dependencies null and reserve the workers currently in
+/// flight. A fast branch may advance before unrelated slower work returns.
+pub(crate) fn ready_steps(
+    steps: &[V],
+    results: &[V],
+    workers: &[V],
+    width: usize,
+    running: &[usize],
+) -> Vec<usize> {
     let mut used = std::collections::HashSet::new();
     let mut local = false;
+    for &i in running {
+        let id = steps[i]["assigned"].as_u64().unwrap_or_default() as usize;
+        used.insert(id);
+        local |= workers[id]["provider"] == "local";
+    }
     steps
         .iter()
         .enumerate()
@@ -823,7 +905,7 @@ pub(crate) fn wave(steps: &[V], results: &[V], workers: &[V], width: usize) -> V
             used.insert(id)
         })
         .map(|(i, _)| i)
-        .take(width)
+        .take(width.saturating_sub(running.len()))
         .collect()
 }
 

@@ -245,9 +245,23 @@ if [ "$1" = app-server ]; then
  echo '{"id":3,"result":{}}'
  exit 0
 fi
+case "$(cat)" in
+ *"Rozděl úkol jako koordinátor"*)
+    test ! -e projekt-1 && test ! -e projekt-2 || exit 4
+    case "$*" in *features.shell_tool=false*) ;; *) exit 5 ;; esac
+    echo planning >> "$HOME/phases"
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\"steps\":[{\"worker\":1,\"kind\":\"coding\",\"instructions\":\"Změň oba soubory\"}]}"}}'
+    exit 0 ;;
+esac
 test -f projekt-1/code && test -f projekt-2/code || exit 3
-echo A > projekt-1/code
-echo B > projekt-2/code
+case "$*" in
+ *workspace-write*)
+    echo writing >> "$HOME/phases"
+    echo A > projekt-1/code
+    echo B > projekt-2/code ;;
+ *read-only*) echo reading >> "$HOME/phases" ;;
+ *) exit 6 ;;
+esac
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
 "#,
     )?;
@@ -263,6 +277,10 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
     }
     let result = cmd.args(["--skill", "agent", "test"]).output()?;
     assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(home.path().join("phases"))?,
+        "planning\nwriting\nreading\n"
+    );
     let mut r = db.runs()?.remove(0);
     assert_eq!(list(&r["proposals"]).len(), 2);
     let file = home.path().join("second/code");

@@ -12,6 +12,7 @@ use std::{
 
 pub mod home;
 mod native;
+pub mod playwright;
 pub use native::{Action, Client, Extension, Github, Tool, execute};
 
 pub struct Server {

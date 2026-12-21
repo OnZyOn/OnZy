@@ -1,4 +1,5 @@
 //! Bounded, user-confirmed interaction with a disposable Playwright session.
+use crate::connectors::playwright::{Browser, Plugin};
 use crate::{provider::run, *};
 use std::{
     sync::{
@@ -61,7 +62,7 @@ pub fn browse(
     ask: impl FnMut(&str) -> Result<String>,
 ) -> Result<String> {
     browse_traced(
-        &flow::Trace::default(),
+        (&flow::Trace::default(), None),
         task,
         site,
         approval,
@@ -70,8 +71,13 @@ pub fn browse(
         ask,
     )
 }
+enum Backend {
+    Cli(std::path::PathBuf),
+    Plugin(std::cell::RefCell<Browser>),
+}
+
 pub(crate) fn browse_traced(
-    trace: &flow::Trace,
+    (trace, plugin): (&flow::Trace, Option<&Plugin>),
     task: &str,
     site: &str,
     approval: &mpsc::Sender<Approval>,
@@ -79,11 +85,16 @@ pub(crate) fn browse_traced(
     shots: &std::path::Path,
     ask: impl FnMut(&str) -> Result<String>,
 ) -> Result<String> {
-    let exe = trace.tool("Playwright · dostupnost", web::playwright_path)?;
-    drive((&exe, trace), task, site, approval, stop, shots, ask)
+    let backend = trace.tool("Playwright · dostupnost", || match plugin {
+        Some(plugin) => plugin
+            .take(stop)
+            .map(|browser| Backend::Plugin(browser.into())),
+        None => web::playwright_path().map(Backend::Cli),
+    })?;
+    drive((backend, trace), task, site, approval, stop, shots, ask)
 }
 fn drive(
-    (exe, trace): (&std::path::Path, &flow::Trace),
+    (backend, trace): (Backend, &flow::Trace),
     task: &str,
     site: &str,
     approval: &mpsc::Sender<Approval>,
@@ -110,13 +121,14 @@ fn drive(
             ["resize", ..] => "Playwright · rozměry",
             _ => "Playwright",
         };
-        trace.tool(name, || {
-            run(
+        trace.tool(name, || match &backend {
+            Backend::Plugin(browser) => browser.borrow_mut().command(args, cancel),
+            Backend::Cli(exe) => run(
                 web::playwright_command(exe)?.arg(&session).args(args),
                 dir.path(),
                 "",
                 cancel,
-            )
+            ),
         })
     };
     let verify = || -> Result<Url> {
@@ -202,17 +214,20 @@ Předchozí kroky {history}
                 verify()?;
                 if args[0] == "screenshot" {
                     std::fs::create_dir_all(shots)?;
-                    std::fs::copy(
-                        dir.path().join("onzy.jpg"),
-                        shots.join(format!("{}.jpg", id())),
-                    )?;
+                    let shot = match &backend {
+                        Backend::Plugin(browser) => browser.borrow().dir().join("onzy.jpg"),
+                        Backend::Cli(_) => dir.path().join("onzy.jpg"),
+                    };
+                    std::fs::copy(shot, shots.join(format!("{}.jpg", id())))?;
                 }
             }
             history.push_str(&format!("\n{}", json!(args)));
         }
         Err("Dosažen limit deseti webových kroků".into())
     })();
-    let _ = call(&["close"], &AtomicBool::new(false));
+    if matches!(backend, Backend::Cli(_)) || !stop.load(Ordering::Relaxed) {
+        let _ = call(&["close"], &AtomicBool::new(false));
+    }
     result
 }
 #[test]
@@ -252,7 +267,7 @@ esac
         let mut seen = false;
         let trace = flow::Trace::start();
         let result = drive(
-            (&exe, &trace),
+            (Backend::Cli(exe.clone()), &trace),
             "https://example.org/",
             "example.org",
             &tx,
@@ -285,5 +300,80 @@ esac
         assert!(view.steps.iter().all(|e| e.end.is_some()));
         assert!(!format!("{:?}", view.steps).contains("example.org"));
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Local isolated Chromium + npx @playwright/mcp, loopback only"]
+fn selected_plugin_handles_approved_interactions_in_one_session() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let server = tiny_http::Server::http("127.0.0.1:0")?;
+    let site = server.server_addr().to_string();
+    let plugin = Plugin::start();
+    let stop = AtomicBool::new(false);
+    plugin.wait(&stop)?;
+    assert!(matches!(plugin.status(), Some(Ok(()))));
+    let (tx, rx) = mpsc::channel::<Approval>();
+    let trace = flow::Trace::start();
+    let page = std::thread::spawn(move || {
+        let req = server
+            .recv_timeout(Duration::from_secs(15))
+            .unwrap()
+            .unwrap();
+        req.respond(tiny_http::Response::from_string(r#"<button onclick="this.textContent='clicked'">Start</button><input placeholder="test"><select><option>One</option><option>Two</option></select>"#)
+            .with_header("Content-Type: text/html".parse::<tiny_http::Header>().unwrap())).unwrap();
+    });
+    let approval = std::thread::spawn(move || {
+        for action in ["click", "fill", "select", "screenshot"] {
+            let item = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+            assert!(item.message.contains(action), "{action}");
+            item.reply.send(true).unwrap();
+        }
+    });
+    let mut index = 0;
+    let result = browse_traced(
+        (&trace, Some(&plugin)),
+        &format!("http://{site}/"),
+        &site,
+        &tx,
+        &stop,
+        tmp.path(),
+        |text| {
+            let reference = |kind: &str| {
+                text.lines()
+                    .find(|line| line.contains(kind) && line.contains("[ref="))
+                    .and_then(|line| line.split_once("[ref="))
+                    .unwrap()
+                    .1
+                    .split(']')
+                    .next()
+                    .unwrap()
+            };
+            let reply = match index {
+                0 => json!({"action":"click","ref":reference("button")}),
+                1 => {
+                    assert!(text.contains("clicked"));
+                    json!({"action":"fill","ref":reference("textbox"),"value":"abc"})
+                }
+                2 => {
+                    assert!(text.contains("abc"));
+                    json!({"action":"select","ref":reference("combobox"),"value":"Two"})
+                }
+                3 => {
+                    assert!(text.contains("Two\" [selected]"));
+                    json!({"action":"screenshot"})
+                }
+                _ => return Ok("hotovo".into()),
+            };
+            index += 1;
+            Ok(reply.to_string())
+        },
+    )?;
+    assert_eq!(result, "hotovo");
+    page.join().unwrap();
+    approval.join().unwrap();
+    assert!(plugin.take(&stop).is_err());
+    let shot = std::fs::read(std::fs::read_dir(tmp.path())?.next().unwrap()?.path())?;
+    assert!(shot.starts_with(&[0xff, 0xd8]));
     Ok(())
 }

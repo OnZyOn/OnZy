@@ -1,4 +1,4 @@
-# OnZy 0.6.7 · macOS & Windows
+# OnZy 0.6.8 · macOS & Windows
 
 [**Download · Stáhnout stabilní verzi pro Mac a Windows**](https://github.com/OnZyOn/OnZy/releases/latest) · [Telefon a ZeroTier](docs/telefon.md)
 
@@ -10,7 +10,7 @@
 
 V prohlížeči telefonu můžete pokračovat v chatu, měnit Effort i modely, používat šablony, sledovat průběh úloh a upravovat Bibli projektu. V **Nastavení → Telefon** vyberte Wi-Fi nebo ZeroTier a naskenujte jednorázový QR kód.
 
-**OnZy 0.6.7 je multiplatformní aplikace v Rustu.**
+**OnZy 0.6.8 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
 
@@ -29,9 +29,11 @@ V prostředním videu začíná každých deset sekund další scénář. V čas
 
 ## Chat a vytváření projektů
 
-Odeslané zadání se hned zobrazí nahoře v chatu. Dlouhé zprávy se zalamují podle šířky okna. Práci jednotlivých modelů můžete sledovat v záložce **Průběh**.
+Odeslané zadání se hned zobrazí nahoře v chatu. Pod ním během práce vidíte aktivní modely, aktuální krok a případné čekání. Podrobnosti najdete v záložce **Průběh**.
 
-Při zakládání projektu připojte na počítači cílovou složku a v panelu **Modely** zapněte dostupný model Claude nebo ChatGPT. V režimu **Custom** může OnZy spustit agenta v pracovní kopii. Po kontrole změn klikněte na **Uložit všechny návrhy**. U staršího zadání bez připojené složky použijte **Připojit složku a načíst zadání**, zkontrolujte text a odešlete jej znovu.
+Při zakládání projektu připojte na počítači cílovou složku a v panelu **Modely** zapněte dostupný model Claude nebo ChatGPT. Projektový agent pracuje v dočasné kopii. Po úspěšném dokončení OnZy automaticky zálohuje projekt a uloží změny do připojené složky, a to i v režimu **Custom**. Pod zadáním uvidíte cestu, počet uložených souborů a tlačítko **Ukázat projekt**. Pod odpovědí můžete použít **Vrátit změny úkolu**.
+
+Pokud se některý cílový soubor mezitím změnil, OnZy zápis zastaví a zobrazí chybu. Ruční režim zapnete v nastavení volbou **Navrhovat změny souborů ke schválení**. Dříve vytvořené návrhy zůstávají ke schválení. U staršího zadání bez připojené složky použijte **Připojit složku a načíst zadání**, zkontrolujte text a odešlete jej znovu.
 
 ## Bible projektu
 
@@ -116,7 +118,7 @@ Všechny standardní instalátory a sestavení aplikace zahrnují angličtinu, �
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.7.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.8.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -131,7 +133,7 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Verze 0.6.7 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.6.8 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
 ## Modely a stahování
 
@@ -195,7 +197,9 @@ Nad seznamem modelů můžete zaškrtnout Graphify i Playwright současně. Vybe
 
 V textovém chatu bez projektu, příloh a dovedností zapněte **Souběžně** pro jednu zprávu. V terminálu použijte přepínač --parallel. OnZy využije jen zapnuté modely aktuálního režimu. Vypnuté služby vynechá. Historii konverzace nepřikládá.
 
-V samostatném chatu může OnZy rozeznat nezávislé body automaticky. Napište společný pokyn zakončený dvojtečkou a 2 až 6 odrážek. Nový řádek vložíte pomocí Shift+Enter. Před plánováním OnZy doporučí pracovníka pro každý bod. Současně smějí pracovat až tři různí pracovníci, z toho nejvýše jeden místní model. Závislé kroky čekají na své podklady. Úlohy s projektem, obrázky nebo dovednostmi postupují sériově. Při chybě může bod převzít jiný povolený model. Při výslovném použití volby **Souběžně** u takto rozděleného seznamu dostane pracovník společný pokyn a vlastní bod.
+V samostatném chatu může OnZy rozeznat nezávislé body automaticky. Napište společný pokyn zakončený dvojtečkou a 2 až 6 odrážek. Nový řádek vložíte pomocí Shift+Enter. Před plánováním OnZy doporučí pracovníka pro každý bod. Současně smějí pracovat až tři různí pracovníci, z toho nejvýše jeden místní model. Navazující krok může začít hned, jak má potřebné výsledky a volného pracovníka. Při chybě může bod převzít jiný povolený model. Při výslovném použití volby **Souběžně** u takto rozděleného seznamu dostane pracovník společný pokyn a vlastní bod.
+
+V připojeném projektu může Agent rozdělit analýzu až mezi tři modely, které mají soubory jen pro čtení. U jednoduché úpravy může jeden model projekt prozkoumat i upravit v jediném volání. Změny připravuje vždy jeden agent a výsledek kontroluje model s hvězdou. Výslovně určené pořadí, úlohy s obrázky a ovládání webu nebo počítače zůstávají sériové.
 
 Při zapnutém střídání mají v rámci zvolené služby a úrovně přednost méně využité modely. Zkouška všech modelů ověřuje i jednotlivé varianty GPT. Tlačítko **Test** nahoře v záložce **Modely** spustí kontrolu všech povolených textových modelů a ověří instalaci místních modelů pro média. Zelená fajfka značí úspěch. Kliknutím na červený křížek zjistíte důvod selhání. Značky po minutě od dokončení celé kontroly zmizí.
 

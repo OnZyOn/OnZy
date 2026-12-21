@@ -18,7 +18,6 @@ pub(super) struct Classic {
     pub checks: checks::Checks,
     pub logo: Option<TextureHandle>,
 
-    pub auto_apply: bool,
     pub vision: bool,
     pub naming: Option<String>,
     pub monthly: bool,
@@ -381,6 +380,15 @@ pub(super) fn token_count(saved: u64, live: Option<u64>) -> String {
 }
 
 impl App {
+    fn set_tool(&mut self, key: &str, enabled: bool) {
+        engine::set_tool(&mut self.skill, key, enabled);
+        if !engine::uses_web(&self.skill) {
+            self.playwright = None;
+        } else if key == "playwright" && enabled {
+            self.playwright = Some(connectors::playwright::Plugin::start());
+        }
+    }
+
     pub(super) fn attach(&mut self, path: PathBuf) {
         if self.project.is_none() {
             self.project = Some(path)
@@ -687,7 +695,7 @@ impl App {
                     .on_hover_text(hint)
                     .changed()
                 {
-                    engine::set_tool(&mut self.skill, key, checked);
+                    self.set_tool(key, checked);
                 }
             }
         });
@@ -1273,12 +1281,6 @@ impl App {
                 }
             });
         }
-        if self.skill == "agent" && self.rx.is_none() {
-            ui.checkbox(
-                &mut self.classic.auto_apply,
-                tr("Automaticky uložit změny tohoto úkolu do projektu"),
-            );
-        }
         let old = (
             self.settings["priority"].clone(),
             self.settings["effort"].clone(),
@@ -1379,6 +1381,30 @@ impl App {
             self.save("settings.json")
         }
         if engine::uses_web(&self.skill) {
+            if let Some(plugin) = &self.playwright {
+                let source = "playwright · anthropics/claude-plugins-official";
+                match plugin.status() {
+                    None => {
+                        ui.small(tr("Playwright · Připravuji…"))
+                            .on_hover_text(source);
+                        ui.ctx().request_repaint_after(Duration::from_millis(150));
+                    }
+                    Some(Ok(())) => {
+                        ui.small(tr("Playwright · Připraveno"))
+                            .on_hover_text(source);
+                    }
+                    Some(Err(message)) => {
+                        let error = message.to_owned();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(ui.visuals().error_fg_color, &error)
+                                .on_hover_text(source);
+                            if ui.small_button(tr("Zkusit znovu")).clicked() {
+                                self.set_tool("playwright", true);
+                            }
+                        });
+                    }
+                }
+            }
             ui.horizontal(|ui| {
                 if self.skill == engine::GRAPH_WEB
                     && ui
@@ -1542,7 +1568,7 @@ impl App {
                     engine::uses_web(&self.skill),
                 ) {
                     let enabled=!engine::uses_web(&self.skill);
-                    engine::set_tool(&mut self.skill,"playwright",enabled);
+                    self.set_tool("playwright",enabled);
                 }
                 if self.can_parallel() && self.rx.is_none() && ui.selectable_label(self.classic.parallel,tr("Souběžně"))
                     .on_hover_text(tr("Rozdělí zadání mezi dostupné modely podle režimu. Pro rychlé zpracování napište samostatné body na řádky s odrážkou (Shift+Enter).")).clicked(){

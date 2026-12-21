@@ -151,7 +151,129 @@ fn status_name(state: Status) -> &'static str {
     }
 }
 
+fn quiet_time(
+    view: &Snapshot,
+    running: &[&Step],
+    live: &LiveModels,
+    elapsed: Duration,
+) -> Duration {
+    running
+        .iter()
+        .filter(|e| !matches!(e.phase, Phase::Delay | Phase::Approval(_)))
+        .map(|e| {
+            let changed = e
+                .model
+                .as_ref()
+                .and_then(|m| live.changed.get(&m.name))
+                .map_or(e.start, |t| {
+                    t.saturating_duration_since(view.born).max(e.start)
+                });
+            elapsed.saturating_sub(changed)
+        })
+        .min()
+        .unwrap_or_default()
+}
+
+fn waiting_notice(ui: &mut Ui, quiet: Duration) {
+    let dark = ui.visuals().dark_mode;
+    ui.add(
+        Label::new(
+            RichText::new(trf("Bez nových údajů {} · stále čekám", &[&(clock(quiet))]))
+                .size(12.)
+                .color(color(dark, 0x9d5a0e, 0xffbd59)),
+        )
+        .wrap(),
+    )
+    .on_hover_text(tr(
+        "Model zatím neposlal další údaje. Některé služby je posílají až po dokončení.",
+    ));
+}
+
+fn task_description(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Plan => tr("Rozděluji zadání mezi modely."),
+        Phase::Answer => tr("Připravuji odpověď."),
+        Phase::Work(_, "Programování") => tr("Připravuji kód."),
+        Phase::Work(_, "Psaní") => tr("Píšu text."),
+        Phase::Work(_, "Analýza") => tr("Analyzuji zadání a podklady."),
+        Phase::Review => tr("Kontroluji výsledek podle původního zadání."),
+        Phase::Independent => tr("Ověřuji řešení nezávisle."),
+        Phase::Tool("Projektový agent") => tr("Připravuji změny souborů v pracovní kopii."),
+        Phase::Tool("Úpravy projektu") => tr("Ukládám změny projektu"),
+        Phase::Approval(_) => tr("Čeká na schválení"),
+        _ => phase.label(),
+    }
+}
+
 impl Panel {
+    // The conversation only shows live, structured events from its own job.
+    // Sidebar demos, provider output and planner instructions stay out of chat.
+    pub(super) fn chat_progress(&self, ui: &mut Ui, stopping: bool) {
+        ui.vertical_centered(|ui| {
+            ui.spinner();
+            if stopping {
+                ui.weak(tr("Zastavuji…"));
+                return;
+            }
+            let Some(view) = self.trace.snapshot() else {
+                ui.weak(tr("Připravuji…"));
+                return;
+            };
+            let running = active(&view, None);
+            let elapsed = view.elapsed();
+            let stage = mode(view.status, &running);
+            if running.len() != 1 {
+                ui.label(heading(stage, &running));
+            } else {
+                ui.add(
+                    Label::new(task_description(running[0].phase))
+                        .wrap()
+                        .halign(Align::Center),
+                );
+            }
+            for step in &running {
+                let caption = match (&step.model, step.phase) {
+                    (Some(m), Phase::Work(n, _)) => {
+                        format!("{} · {} {n}", name(m), step.phase.label())
+                    }
+                    (Some(m), _) if running.len() > 1 => {
+                        format!("{} · {}", name(m), step.phase.label())
+                    }
+                    (Some(m), _) => name(m).to_owned(),
+                    (_, Phase::Approval(tool)) => tr(tool).to_owned(),
+                    _ if running.len() > 1 => step.phase.label().to_owned(),
+                    _ => continue,
+                };
+                ui.add(
+                    Label::new(
+                        RichText::new(caption)
+                            .size(13.)
+                            .color(step_color(step, ui.visuals().dark_mode)),
+                    )
+                    .wrap()
+                    .halign(Align::Center),
+                );
+            }
+            let finished = view
+                .steps
+                .iter()
+                .filter(|s| s.status == Status::Done)
+                .count();
+            let mut line = clock(elapsed);
+            if view.steps.len() > 1 {
+                line.push_str(" · ");
+                line.push_str(&trf("Hotovo {}/{}", &[&finished, &view.steps.len()]));
+            }
+            ui.small(line);
+            if stage != Mode::Wait && elapsed.as_secs() >= 45 {
+                let quiet = quiet_time(&view, &running, &live_models(), elapsed);
+                if quiet.as_secs() >= 45 {
+                    waiting_notice(ui, quiet);
+                }
+            }
+        });
+    }
+
     pub fn start(&mut self) -> Trace {
         self.trace = Trace::start();
         self.chosen = None;
@@ -324,33 +446,9 @@ impl Panel {
         );
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, title));
         let wait = stage == Mode::Wait;
-        let quiet = running
-            .iter()
-            .filter(|e| !matches!(e.phase, Phase::Delay | Phase::Approval(_)))
-            .map(|e| {
-                let changed = e
-                    .model
-                    .as_ref()
-                    .and_then(|m| live.changed.get(&m.name))
-                    .map_or(e.start, |t| {
-                        t.saturating_duration_since(view.born).max(e.start)
-                    });
-                elapsed.saturating_sub(changed)
-            })
-            .min()
-            .unwrap_or_default();
+        let quiet = quiet_time(view, &running, &live, elapsed);
         if view.end.is_none() && !wait && !stopping && quiet.as_secs() >= 45 {
-            ui.add(
-                Label::new(
-                    RichText::new(trf("Bez nových údajů {} · stále čekám", &[&(clock(quiet))]))
-                        .size(12.)
-                        .color(color(dark, 0x9d5a0e, 0xffbd59)),
-                )
-                .wrap(),
-            )
-            .on_hover_text(tr(
-                "Model zatím neposlal další údaje. Některé služby je posílají až po dokončení.",
-            ));
+            waiting_notice(ui, quiet);
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
