@@ -36,10 +36,21 @@ pub(crate) fn ordered(text: &str) -> bool {
             "výsledek kroku",
             "z bodu",
             "podle bodu",
+            "v kroku ",
+            "z kroku ",
+            "z prvního",
+            "z druhého",
+            "použij jeho",
+            "použij ji",
+            "použij výsledek",
+            "navazuj",
+            "výsledkem prvního",
+            "use the result",
+            "using the output",
+            "from item ",
+            "from the first",
             "postupně",
             "nejprve",
-            "navazuje",
-            "navazující",
             "závisí",
             "podle času",
             "previous",
@@ -66,6 +77,17 @@ impl Profile {
         let code = token(&[
             "rust",
             "rustu",
+            "rustem",
+            "pythonem",
+            "pythonovské",
+            "csharp",
+            "php",
+            "bash",
+            "powershell",
+            "dockerfile",
+            "regex",
+            "postgresql",
+            "mysql",
             "cargo",
             "clippy",
             "python",
@@ -93,6 +115,14 @@ impl Profile {
             "\x60\x60\x60",
             "src/",
             "kódování",
+            "oprav chybu v aplikaci",
+            "chyba kompilace",
+            "kód v ",
+            "napis kod",
+            "oprav kod",
+            "zkompiluj",
+            "unit tests",
+            "implement a function",
             "zdrojový kód",
             "oprava kódu",
             "oprav kód",
@@ -201,6 +231,12 @@ impl Profile {
             "hloubkov",
             "dokaž ",
             "matematický důkaz",
+            "kritická cesta",
+            "kritickou cestu",
+            "kritické cesty",
+            "rekurence",
+            "neomezenými pracovníky",
+            "asymptotick",
             "regresní",
             "rollback",
             "duplicit",
@@ -589,6 +625,177 @@ pub(crate) fn json_reply(raw: &str) -> Option<&str> {
     json_document(last)
 }
 
+// For a requested array of results, remove redundant input labels only if
+// every integer input is repeated verbatim (including order and repetitions).
+fn ordered_results(task: &str, raw: &str) -> Option<String> {
+    let (prefix, key) = task
+        .trim()
+        .trim_end_matches('.')
+        .rsplit_once("JSON s klíčem ")?;
+    let key = key.strip_suffix(" a polem výsledků v pořadí vstupů")?;
+    if key.is_empty()
+        || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || raw.contains('\\')
+    {
+        return None;
+    }
+    let lower = prefix.to_lowercase();
+    let (_, args) = lower.rsplit_once("pro vstupy ")?;
+    let args = args.trim_end().strip_suffix("vrať pouze")?.trim_end();
+    let expected: Vec<V> = serde_json::from_str(&format!("[{}]", args.replace(" a ", ","))).ok()?;
+    let object = serde_json::from_str::<serde_json::Map<String, V>>(raw).ok()?;
+    let (name, value) = object.iter().next()?;
+    if object.len() != 1 || ascii_key(name) != key {
+        return None;
+    }
+    let rows = value.as_array()?;
+    // Map deserialization collapses duplicate keys. Since our values are
+    // restricted to integers, counting separators also rejects duplicates.
+    if rows.is_empty()
+        || rows.len() != expected.len()
+        || raw.matches(':').count() != 1 + 2 * rows.len()
+    {
+        return None;
+    }
+    let mut results = Vec::with_capacity(rows.len());
+    for (row, input) in rows.iter().zip(expected) {
+        let row = row.as_object()?;
+        if row.len() != 2
+            || row.get("vstup")? != &input
+            || !(input.is_i64() || input.as_array().is_some_and(|a| a.iter().all(V::is_i64)))
+        {
+            return None;
+        }
+        results.push(
+            row.get("výsledek")
+                .or_else(|| row.get("vysledek"))?
+                .as_i64()?,
+        );
+    }
+    Some(json!({(key):results}).to_string())
+}
+
+#[test]
+fn ordered_results_require_exact_correspondence() {
+    let task =
+        "Pro vstupy [1], [] a [1] vrať pouze JSON s klíčem data a polem výsledků v pořadí vstupů.";
+    let raw = r#"{"data":[{"vstup":[1],"výsledek":3},{"vstup":[],"výsledek":0},{"vstup":[1],"výsledek":3}]}"#;
+    assert_eq!(json_keys(task, raw).as_deref(), Some(r#"{"data":[3,0,3]}"#));
+    for bad in [
+        raw.replace("[]", "[1]"),
+        raw.replace(":3", ":3.1"),
+        raw.replace(":0", r#":0,"x":1"#),
+        raw.replace(":0", r#":0,"výsledek":0"#),
+        raw.replace("data", "jine"),
+    ] {
+        assert!(json_keys(task, &bad).is_none());
+    }
+    assert!(json_keys(&task.replace("výsledků", "objektů"), raw).is_none());
+}
+
+fn ascii_key(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            'á' => 'a',
+            'č' => 'c',
+            'ď' => 'd',
+            'é' | 'ě' => 'e',
+            'í' => 'i',
+            'ň' => 'n',
+            'ó' => 'o',
+            'ř' => 'r',
+            'š' => 's',
+            'ť' => 't',
+            'ú' | 'ů' => 'u',
+            'ý' => 'y',
+            'ž' => 'z',
+            _ => c,
+        })
+        .collect::<String>()
+}
+
+// Fix only an unambiguous spelling change in an explicitly enumerated
+// object. Never touch user values, nested keys or a partial field list.
+pub(crate) fn json_keys(task: &str, raw: &str) -> Option<String> {
+    if task.contains("JSON s klíčem ") {
+        return ordered_results(task, raw);
+    }
+    let (_, fields) = task
+        .trim()
+        .trim_end_matches('.')
+        .rsplit_once("JSON s klíči ")?;
+    if fields.len() > 256 || fields.contains(['\n', '\r']) {
+        return None;
+    }
+    let names = fields
+        .split(',')
+        .flat_map(|part| part.split(" a "))
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    if names.len() < 2
+        || names.iter().any(|name| {
+            name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        })
+    {
+        return None;
+    }
+    let object = serde_json::from_str::<serde_json::Map<String, V>>(raw).ok()?;
+    if names.len() != object.len() || names.iter().all(|name| object.contains_key(*name)) {
+        return None;
+    }
+    // Preserve original values and numeric precision by editing only literal
+    // top-level keys, skipping escaped or ambiguous spellings.
+    let mut corrected = std::collections::HashSet::new();
+    let mut edits = Vec::new();
+    for name in object.keys() {
+        let ascii = ascii_key(name);
+        if !names.contains(&ascii.as_str()) || !corrected.insert(ascii.clone()) {
+            return None;
+        }
+        if name == &ascii {
+            continue;
+        }
+        let quoted = format!("\"{name}\"");
+        let mut positions = raw
+            .match_indices(&quoted)
+            .filter(|(index, part)| raw[index + part.len()..].trim_start().starts_with(':'));
+        let (start, _) = positions.next()?;
+        if positions.next().is_some() {
+            return None;
+        }
+        edits.push((start + 1, name.len(), ascii));
+    }
+    edits.sort_unstable_by_key(|item| std::cmp::Reverse(item.0));
+    let mut result = raw.to_owned();
+    for (start, len, ascii) in edits {
+        result.replace_range(start..start + len, &ascii);
+    }
+    let result_keys = serde_json::from_str::<serde_json::Map<String, V>>(&result).ok()?;
+    names
+        .iter()
+        .all(|n| result_keys.contains_key(*n))
+        .then_some(result)
+}
+
+#[test]
+fn explicit_keys_are_restored_only_for_a_complete_mapping() {
+    let task = "Vrať pouze JSON s klíči mezisoucet a vysledek.";
+    let raw = r#"{"mezisoučet":32,"výsledek":352}"#;
+    assert_eq!(
+        json_keys(task, raw).as_deref(),
+        Some(r#"{"mezisoucet":32,"vysledek":352}"#)
+    );
+    assert!(json_keys("Vrať pouze JSON.", raw).is_none());
+    assert!(json_keys("Vrať pouze JSON s klíči mezisoučet a výsledek.", raw).is_none());
+    assert!(json_keys(task, r#"{"mezisoučet":1,"mezisoucet":2}"#).is_none());
+    assert!(json_keys(task, r#"{"mezisoučet":1,"navic":4,"výsledek":2}"#).is_none());
+    let repeated = r#"{"mezisoučet":"kůň","výsledek":{"výsledek":42}}"#;
+    assert!(json_keys(task, repeated).is_none());
+    let nested = r#"{"mezisoučet":"kůň","výsledek":{"uvnitř":42}}"#;
+    let v: V = serde_json::from_str(&json_keys(task, nested).unwrap()).unwrap();
+    assert_eq!(v, json!({"mezisoucet":"kůň","vysledek":{"uvnitř":42}}));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -865,4 +1072,34 @@ mod tests {
         assert_eq!(r.width, 1);
         assert!(!r.direct && r.parts.is_empty());
     }
+}
+
+#[test]
+fn cross_references_override_parallel_even_with_independent_heading() {
+    for second in [
+        "Použij výsledek v kroku 1",
+        "Z prvního odvoď druhý",
+        "Using the output from item 1, translate it",
+    ] {
+        let job = Job {
+            task: format!("Nezávislé úkoly:\n1. Zjisti cenu\n2. {second}"),
+            settings: json!({"parallel":true}),
+            ..Default::default()
+        };
+        assert_eq!(Profile::job(&job).width(&job), 1);
+        assert!(crate::parallel::parts(&job.task).is_none());
+    }
+    for task in [
+        "Uprav Dockerfile",
+        "Oprav kod v PHP",
+        "Vytvoř regex",
+        "Pomoz s Rustem",
+        "PostgreSQL dotaz",
+    ] {
+        assert_eq!(Profile::classify(task).role, "coding", "{task}");
+    }
+    assert_eq!(
+        Profile::classify("Najdi kritickou cestu").difficulty,
+        Difficulty::Hard
+    );
 }

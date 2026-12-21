@@ -11,6 +11,54 @@ static USAGE_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 pub fn usage_revision() -> u64 {
     USAGE_REVISION.load(std::sync::atomic::Ordering::Acquire)
 }
+type Totals = std::collections::BTreeMap<String, [u64; 2]>;
+#[derive(PartialEq)]
+struct UsageKey {
+    file: PathBuf,
+    bytes: u64,
+    changed: std::time::SystemTime,
+    day: chrono::NaiveDate,
+}
+impl UsageKey {
+    fn read(path: &Path) -> Option<Self> {
+        let meta = path.metadata().ok()?;
+        Some(Self {
+            file: path.to_owned(),
+            bytes: meta.len(),
+            changed: meta.modified().ok()?,
+            day: Local::now().date_naive(),
+        })
+    }
+}
+// Only one profile and one day are cached. No prompts or account data.
+static TOTALS: std::sync::Mutex<Option<(UsageKey, Totals)>> = std::sync::Mutex::new(None);
+fn add_usage(out: &mut Totals, row: &V, today: chrono::NaiveDate) {
+    let Some(date) = Local
+        .timestamp_opt(
+            (row["date"].as_f64().unwrap_or_default() + 978307200.) as i64,
+            0,
+        )
+        .single()
+    else {
+        return;
+    };
+    if (date.year(), date.month()) != (today.year(), today.month()) {
+        return;
+    }
+    let id = s(&row["model"]["model"]);
+    if id.is_empty() {
+        return;
+    }
+    let n = row["usage"]["input"]
+        .as_u64()
+        .unwrap_or_default()
+        .saturating_add(row["usage"]["output"].as_u64().unwrap_or_default());
+    let totals = out.entry(id.to_owned()).or_default();
+    totals[1] = totals[1].saturating_add(n);
+    if date.day() == today.day() {
+        totals[0] = totals[0].saturating_add(n)
+    }
+}
 #[derive(Clone)]
 pub struct Store(pub PathBuf);
 
@@ -168,53 +216,72 @@ impl Store {
         Ok(runs)
     }
     pub fn record(&self, model: &V, usage: &V) -> Result<()> {
-        let mut line = serde_json::to_vec(&json!({"date":now(),"model":model,"usage":usage}))?;
+        let row = json!({"date":now(),"model":model,"usage":usage});
+        let mut line = serde_json::to_vec(&row)?;
         line.push(b'\n');
-        fs::OpenOptions::new()
+        let path = self.0.join("usage.jsonl");
+        let mut cache = TOTALS.lock().unwrap_or_else(|e| e.into_inner());
+        let before = UsageKey::read(&path);
+        let mut file = fs::OpenOptions::new()
+            .read(true)
             .append(true)
             .create(true)
-            .open(self.0.join("usage.jsonl"))?
-            .write_all(&line)?;
+            .open(&path)?;
+        // A crash can leave an unterminated record. Keep it intact and
+        // isolate the next record so that later restarts parse the new usage.
+        let len = file.metadata()?.len();
+        let mut last = [0u8];
+        if len > 0 && crate::system::read_at(&file, &mut last, len - 1)? == 1 && last[0] != b'\n' {
+            line.insert(0, b'\n');
+        }
+        file.write_all(&line)?;
+        if let Some((key, values)) = cache.as_mut()
+            && before.as_ref() == Some(key)
+            && let Some(after) = UsageKey::read(&path)
+            && after.day == key.day
+            && after.bytes == key.bytes.saturating_add(line.len() as u64)
+        {
+            add_usage(values, &row, after.day);
+            *key = after;
+        } else {
+            *cache = None;
+        }
         USAGE_REVISION.fetch_add(1, std::sync::atomic::Ordering::Release);
         Ok(())
     }
-    pub fn totals(&self) -> std::collections::BTreeMap<String, [u64; 2]> {
-        let mut out = std::collections::BTreeMap::new();
+    pub fn totals(&self) -> Totals {
+        let path = self.0.join("usage.jsonl");
+        let before = UsageKey::read(&path);
+        if let Some((key, values)) = TOTALS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            && before.as_ref() == Some(key)
+        {
+            return values.clone();
+        }
+        let mut out = Totals::new();
         let today = Local::now().date_naive();
-        let Ok(file) = fs::File::open(self.0.join("usage.jsonl")) else {
+        let Ok(file) = fs::File::open(&path) else {
             return out;
         };
         let mut reader = BufReader::new(file);
         let mut line = Vec::new();
         loop {
             line.clear();
-            if !matches!(reader.read_until(b'\n',&mut line),Ok(n) if n>0) {
-                break;
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if let Ok(v) = serde_json::from_slice::<V>(&line) {
+                        add_usage(&mut out, &v, today)
+                    }
+                }
+                Err(_) => return out,
             }
-            let Ok(v) = serde_json::from_slice::<V>(&line) else {
-                continue;
-            };
-            let Some(date) = Local
-                .timestamp_opt(
-                    (v["date"].as_f64().unwrap_or_default() + 978307200.) as i64,
-                    0,
-                )
-                .single()
-            else {
-                continue;
-            };
-            if (date.year(), date.month()) != (today.year(), today.month()) {
-                continue;
-            }
-            let n = v["usage"]["input"].as_u64().unwrap_or_default()
-                + v["usage"]["output"].as_u64().unwrap_or_default();
-            let row = out
-                .entry(s(&v["model"]["model"]).to_owned())
-                .or_insert([0, 0]);
-            row[1] += n;
-            if date.day() == today.day() {
-                row[0] += n
-            }
+        }
+        let mut cache = TOTALS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(key) = before
+            && UsageKey::read(&path).as_ref() == Some(&key)
+            && today == key.day
+        {
+            *cache = Some((key, out.clone()));
         }
         out
     }
@@ -290,5 +357,49 @@ fn history_excludes_only_marked_diagnostics() -> Result<()> {
         &json!({"id":crate::id(),"task":task,"modelCheck":true}),
     )?;
     assert_eq!(db.runs()?, [normal]);
+    Ok(())
+}
+
+#[test]
+fn usage_cache_keeps_parallel_jobs_profiles_and_external_changes_separate() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = Store::init(temp.path().join("a"), None)?;
+    let other = Store::init(temp.path().join("b"), None)?;
+    let model = json!({"provider":"local","model":"small"});
+    let usage = json!({"input":2,"output":3});
+    db.record(&model, &usage)?;
+    assert_eq!(db.totals()["small"], [5, 5]);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..25 {
+                    db.record(&model, &usage).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(db.totals()["small"], [505, 505]);
+    assert!(other.totals().is_empty());
+    let log = db.0.join("usage.jsonl");
+    let bytes = fs::read(&log)?;
+    fs::write(&log, [bytes.as_slice(), &bytes].concat())?;
+    assert_eq!(db.totals()["small"], [1010, 1010]);
+    fs::write(log, "incomplete")?;
+    assert!(db.totals().is_empty());
+    Ok(())
+}
+
+#[test]
+fn interrupted_usage_does_not_consume_the_next_record() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = Store::init(temp.path().join("po přerušení"), None)?;
+    let path = db.0.join("usage.jsonl");
+    fs::write(&path, b"{\"date\":")?;
+    db.record(&json!({"model":"a"}), &json!({"input":17}))?;
+    assert!(fs::read(&path)?.starts_with(b"{\"date\":\n{"));
+    assert_eq!(db.totals()["a"], [17, 17]);
+    let second = Store::init(temp.path().join("jiný"), None)?;
+    fs::copy(path, second.0.join("usage.jsonl"))?;
+    assert_eq!(second.totals()["a"], [17, 17]);
     Ok(())
 }

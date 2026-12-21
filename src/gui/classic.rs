@@ -1583,3 +1583,50 @@ const SKILLS: [(&str, &str); 4] = [
     ("grilling", "Grilling"),
     ("domainModeling", "Domain Modeling"),
 ];
+
+#[test]
+fn effort_and_limit_text_stays_aligned_at_desktop_scales() {
+    let ctx = Context::default();
+    ctx.set_fonts(czech_fonts());
+    for scale in [1., 1.25, 1.5, 2.] {
+        ctx.set_pixels_per_point(scale);
+        for dark in [true, false] {
+            ctx.set_visuals(if dark {
+                Visuals::dark()
+            } else {
+                Visuals::light()
+            });
+            let out = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(280.);
+                    segment(
+                        ui,
+                        &mut json!("Medium"),
+                        &[
+                            ("Free", "Free"),
+                            ("Medium", "Medium"),
+                            ("High", "High"),
+                            ("Custom", "Custom"),
+                        ],
+                    );
+                    quota_row(ui, "Týden", 99.5, 598800, 0);
+                });
+            });
+            let boxes = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(boxes.len(), 7);
+            for row in [&boxes[..4], &boxes[4..]] {
+                for pair in row.windows(2) {
+                    assert!((pair[0].center().y - pair[1].center().y).abs() <= 1.);
+                    assert!(pair[0].max.x < pair[1].min.x);
+                }
+            }
+        }
+    }
+}

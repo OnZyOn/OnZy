@@ -18,8 +18,12 @@ impl std::fmt::Display for Problem {
 }
 impl std::error::Error for Problem {}
 
-static PAUSES: LazyLock<Mutex<HashMap<String, (Instant, String)>>> =
-    LazyLock::new(Default::default);
+struct Pause {
+    until: Instant,
+    reason: String,
+    service: String,
+}
+static PAUSES: LazyLock<Mutex<HashMap<String, Pause>>> = LazyLock::new(Default::default);
 
 fn reset_seconds(text: &str) -> Option<u64> {
     let mut rest = text.split_once("resets in ")?.1;
@@ -66,9 +70,17 @@ fn classify(service: &str, text: &str) -> Option<Problem> {
 pub(crate) fn clear(id: &str) {
     PAUSES.lock().unwrap().remove(id);
 }
+// Session limits belong to the previous account. A completed login/logout
+// must not clear other providers' throttles or block the new account.
+pub(crate) fn account_changed(service: &str) {
+    PAUSES
+        .lock()
+        .unwrap()
+        .retain(|_, entry| entry.service != service);
+}
 pub fn paused(id: &str) -> Option<String> {
     let mut pauses = PAUSES.lock().unwrap();
-    let (until, reason) = pauses.get(id)?;
+    let Pause { until, reason, .. } = pauses.get(id)?;
     let left = until.saturating_duration_since(Instant::now());
     if left.is_zero() {
         pauses.remove(id);
@@ -106,10 +118,14 @@ pub(crate) fn run<T>(
                 return Err(e);
             };
             let until = Instant::now() + Duration::from_secs(problem.seconds.clamp(1, 31 * 86400));
-            PAUSES
-                .lock()
-                .unwrap()
-                .insert(id.to_owned(), (until, problem.message.clone()));
+            PAUSES.lock().unwrap().insert(
+                id.to_owned(),
+                Pause {
+                    until,
+                    reason: problem.message.clone(),
+                    service: service.to_owned(),
+                },
+            );
             Err(paused(id).unwrap_or(problem.message).into())
         }
     }
@@ -130,6 +146,27 @@ mod tests {
         assert!(paused(id).is_none());
         assert_eq!(reset_seconds("resets in 145h52m10s."), Some(525130));
         assert_eq!(reset_seconds("resets in 9m2s"), Some(542));
+    }
+    #[test]
+    fn new_session_clears_only_the_changed_service() {
+        for (service, id) in [
+            ("test-one", "test-a"),
+            ("test-one", "test-b"),
+            ("test-two", "test-c"),
+        ] {
+            let _ = run::<()>(service, id, false, || {
+                Err(Problem {
+                    message: "rate".into(),
+                    seconds: 600,
+                }
+                .into())
+            });
+            assert!(paused(id).is_some());
+        }
+        account_changed("test-one");
+        assert!(paused("test-a").is_none() && paused("test-b").is_none());
+        assert!(paused("test-c").is_some());
+        account_changed("test-two");
     }
     #[test]
     fn policy_is_not_a_login_failure() {

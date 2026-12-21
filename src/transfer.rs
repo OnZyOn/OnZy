@@ -122,14 +122,38 @@ impl Lines {
 }
 
 fn length(headers: &str) -> u64 {
-    headers
-        .lines()
-        .rev()
-        .take_while(|line| !line.starts_with("HTTP/"))
-        .filter_map(|line| line.split_once(':'))
-        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        .and_then(|(_, v)| v.trim().parse().ok())
-        .unwrap_or_default()
+    // Redirects, proxy handshakes and interrupted responses are not the
+    // payload. Only accept a complete, successful final response.
+    if !headers.ends_with("\r\n\r\n") && !headers.ends_with("\n\n") {
+        return 0;
+    }
+    let last = headers.lines().rev();
+    let mut size = None;
+    for line in last {
+        if line.starts_with("HTTP/") {
+            return if line.split_whitespace().nth(1) == Some("200") {
+                size.unwrap_or(0)
+            } else {
+                0
+            };
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("transfer-encoding") {
+            return 0;
+        }
+        if key.eq_ignore_ascii_case("content-length") {
+            let Ok(bytes) = value.trim().parse::<u64>() else {
+                return 0;
+            };
+            if size.is_some_and(|prev| prev != bytes) {
+                return 0;
+            }
+            size = Some(bytes);
+        }
+    }
+    0
 }
 
 /// Only for HTTPS URLs supplied by the built-in catalog and release checker.
@@ -174,18 +198,27 @@ pub(crate) fn fetch(
     .arg(dest)
     .arg(url);
     let mut total = expected.unwrap_or_default();
+    let mut header_len = 0;
     p.bytes(0, total);
     run_observed(&mut cmd, dir, "", stop, None, |_, _| {
         if let Ok(meta) = fs::metadata(dest) {
-            if total == 0
+            if expected.is_none()
+                && let Ok(info) = fs::metadata(&headers)
+                && info.len() != header_len
                 && let Ok(raw) = fs::read_to_string(&headers)
             {
+                header_len = info.len();
                 total = length(&raw);
             }
             p.bytes(meta.len(), total);
         }
     })?;
     let n = fs::metadata(dest)?.len();
+    if expected.is_none()
+        && let Ok(raw) = fs::read_to_string(&headers)
+    {
+        total = length(&raw);
+    }
     if n == 0 || n > limit || (total > 0 && n != total) {
         return Err("Stažený soubor nemá očekávanou velikost.".into());
     }
@@ -240,7 +273,9 @@ impl Package {
         })
     }
     fn verify(&self, path: &Path, stop: &AtomicBool) -> Result<()> {
-        if fs::symlink_metadata(path)?.len() != self.bytes
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.is_file()
+            || meta.len() != self.bytes
             || !crate::backup::file_sha256(path, stop)?.eq_ignore_ascii_case(&self.sha)
         {
             return Err("Kontrolní součet nesouhlasí. Balíček nelze použít.".into());
@@ -253,20 +288,9 @@ impl Package {
             return Err("Složka aktualizací nesmí být odkaz.".into());
         }
         fs::create_dir_all(&root)?;
-        let dest = root.join(&self.name);
-        if dest.try_exists()? {
-            p.stage("Kontroluji dříve staženou aktualizaci");
-            if self.verify(&dest, stop).is_ok() {
-                return Ok(dest);
-            }
-            if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                return Err("Zastaveno".into());
-            }
-            return Err(format!(
-                "Dříve stažený balíček nelze ověřit. Přesuňte jej ze složky {} a zkuste znovu.",
-                root.display()
-            )
-            .into());
+        let (dest, ready) = self.destination(&root, p, stop)?;
+        if ready {
+            return Ok(dest);
         }
         let dir = tempfile::tempdir_in(&root)?;
         let tmp = dir.path().join("package.part");
@@ -284,8 +308,65 @@ impl Package {
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("Zastaveno".into());
         }
-        fs::hard_link(&tmp, &dest)?;
+        self.publish(&tmp, &dest, stop)?;
         Ok(dest)
+    }
+
+    fn destination(
+        &self,
+        root: &Path,
+        p: &Progress,
+        stop: &AtomicBool,
+    ) -> Result<(std::path::PathBuf, bool)> {
+        // Never overwrite an earlier download. If a local file does not
+        // match the release, use a separate folder and recheck it next time.
+        for n in 0..=8 {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err("Zastaveno".into());
+            }
+            let parent = if n == 0 {
+                root.to_owned()
+            } else {
+                root.join(format!("overeno-{n}"))
+            };
+            if n > 0 {
+                match fs::create_dir(&parent) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        if !fs::symlink_metadata(&parent)?.is_dir() {
+                            continue;
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            let dest = parent.join(&self.name);
+            match fs::symlink_metadata(&dest) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((dest, false)),
+                Err(e) => return Err(e.into()),
+                Ok(m) if m.is_file() => {
+                    p.stage("Kontroluji dříve staženou aktualizaci");
+                    if self.verify(&dest, stop).is_ok() {
+                        return Ok((dest, true));
+                    }
+                }
+                Ok(_) => continue,
+            }
+        }
+        Err(format!(
+            "Nelze uložit ověřený balíček. Zkontrolujte složku {}.",
+            root.display()
+        )
+        .into())
+    }
+
+    fn publish(&self, tmp: &Path, dest: &Path, stop: &AtomicBool) -> Result<()> {
+        match fs::hard_link(tmp, dest) {
+            Ok(()) => Ok(()),
+            // Two windows may have finished the same download together.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => self.verify(dest, stop),
+            Err(e) => Err(e.into()),
+        }
     }
 }
 #[test]
@@ -349,10 +430,52 @@ mod tests {
     }
     #[test]
     fn redirects_do_not_supply_final_size() {
+        for h in [
+            "HTTP/1.1 302\nContent-Length: 9\n\n",
+            "HTTP/2 200\nContent-Length: 7",
+            "HTTP/1.1 503\nContent-Length: 12\n\n",
+            "HTTP/1.1 200\nTransfer-Encoding: chunked\nContent-Length: 50\n\n",
+        ] {
+            assert_eq!(length(h), 0);
+        }
+        assert_eq!(
+            length("HTTP/2 503\nContent-Length: 9\n\nHTTP/2 200\nContent-Length: 44\n\n"),
+            44
+        );
         assert_eq!(
             length("HTTP/1.1 302\nContent-Length: 9\n\nHTTP/2 200\n\n"),
             0
         );
         assert_eq!(length("HTTP/2 200\r\ncontent-length: 77\r\n\r\n"), 77);
     }
+}
+
+#[test]
+fn invalid_cached_update_is_preserved_and_valid_copy_is_reused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let pkg = Package {
+        tag: "v1.0".into(),
+        name: "OnZy-1.0.zip".into(),
+        bytes: 3,
+        sha: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+    };
+    let stop = AtomicBool::new(false);
+    let status = Progress::default();
+    let dest = dir.path().join(&pkg.name);
+    fs::write(&dest, "bad")?;
+    let (fresh, ready) = pkg.destination(dir.path(), &status, &stop)?;
+    assert!(!ready && fresh != dest);
+    let part = dir.path().join("download");
+    fs::write(&part, "abc")?;
+    pkg.verify(&part, &stop)?;
+    pkg.publish(&part, &fresh, &stop)?;
+    pkg.publish(&part, &fresh, &stop)?;
+    assert!(pkg.publish(&part, &dest, &stop).is_err());
+    assert_eq!(pkg.destination(dir.path(), &status, &stop)?, (fresh, true));
+    assert_eq!(fs::read(&dest)?, b"bad");
+    assert!(
+        pkg.destination(dir.path(), &status, &AtomicBool::new(true))
+            .is_err()
+    );
+    Ok(())
 }

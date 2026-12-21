@@ -68,12 +68,20 @@ impl Status {
             && self.has_quota(name, multiple, now)
     }
     pub(crate) fn has_quota(&self, name: &str, multiple: bool, now: i64) -> bool {
-        self.signed
-            && self.limits.iter().all(|(_, used, reset, family)| {
-                *reset <= now
-                    || (!family.is_empty() && !name.to_lowercase().contains(family))
-                    || *used < if multiple { 100. } else { 95. }
+        self.signed && self.blocked_until(name, multiple, now) <= now
+    }
+
+    pub(crate) fn blocked_until(&self, name: &str, multiple: bool, now: i64) -> i64 {
+        let lower = name.to_ascii_lowercase();
+        let ceiling = if multiple { 100. } else { 95. };
+        self.limits
+            .iter()
+            .filter(|(_, used, reset, family)| {
+                *reset > now && (family.is_empty() || lower.contains(family)) && *used >= ceiling
             })
+            .map(|(_, _, until, _)| *until)
+            .max()
+            .unwrap_or(now)
     }
 }
 fn plan(v: &V) -> Option<String> {

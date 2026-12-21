@@ -556,3 +556,74 @@ esac"#,
     assert!(web(&run) && run["map"].is_string());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn fallback_waits_for_busy_worker_and_keeps_finished_points() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    for fail_second in [false, true] {
+        let home = tempdir()?;
+        let bin = home.path().join(".local/bin");
+        fs::create_dir_all(&bin)?;
+        let db = Store::init(home.path().join("data"), None)?;
+        db.save("settings.json",&json!({"off":["claude","local","copilot"],"effort":"Custom","effortModels":{"Custom":{"chatgpt":{"gpt-6.2-sol":true,"gpt-6-luna":true},"gemini":{"gemini-4-hydrogen-medium":true}}}}))?;
+        let codex = r#"#!/bin/sh
+if [ "$1" = app-server ]; then
+ echo '{"id":1,"result":{"account":{"type":"chatgpt"}}}'
+ echo '{"id":2,"result":{}}'
+ echo '{"id":3,"result":{"data":[]}}'
+ exit 0
+fi
+input=$(cat)
+case "$input" in
+ *"Rozděl úkol jako koordinátor"*)
+ echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\"steps\":[{\"worker\":2,\"instructions\":\"první\"},{\"worker\":1,\"instructions\":\"druhý\"}]}"}}'
+ exit 0;;
+ *"Zkontroluj celé původní zadání"*)
+ printf '%s' "$input" > "$HOME/review"
+ echo '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}'
+ exit 0;;
+esac
+mkdir "$HOME/active" || { touch "$HOME/conflict";exit 2; }
+trap 'rmdir "$HOME/active"' EXIT
+case "$input" in
+ *první*) echo first >> "$HOME/calls"; sleep 0.6; value=one;;
+ *druhý*) echo second >> "$HOME/calls"; if test -f "$HOME/fail";then echo unavailable >&2;exit 1;fi; value=two;;
+ *) exit 3;;
+esac
+printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$value"
+"#;
+        for (name, script) in [
+            ("codex", codex),
+            ("agy", "#!/bin/sh\necho unavailable >&2\nexit 1\n"),
+        ] {
+            let path = bin.join(name);
+            fs::write(&path, script)?;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        }
+        if fail_second {
+            fs::write(home.path().join("fail"), "")?;
+        }
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_onzy"))
+            .env("HOME", home.path())
+            .env("ONZY_DATA", &db.0)
+            .args(["--parallel", "Přelož:\n- první\n- druhý"])
+            .output()?;
+        assert_eq!(out.status.success(), !fail_second, "{out:?}");
+        assert!(!home.path().join("conflict").exists());
+        let calls = fs::read_to_string(home.path().join("calls"))?;
+        assert_eq!(calls.lines().filter(|l| *l == "first").count(), 1);
+        assert_eq!(calls.lines().filter(|l| *l == "second").count(), 1);
+        let runs = db.runs()?;
+        let steps = list(&runs[0]["steps"]);
+        assert_eq!(steps[1]["output"], "one");
+        if fail_second {
+            assert_eq!(steps[2]["state"], "failed");
+            assert!(!home.path().join("review").exists());
+        } else {
+            assert_eq!(steps[2]["output"], "two");
+            assert!(fs::read_to_string(home.path().join("review"))?.contains("one\n\ntwo"));
+        }
+    }
+    Ok(())
+}

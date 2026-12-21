@@ -62,24 +62,24 @@
     },
     "copilot/auto": {
       "local/gemma4:e4b": {
-        "n": 2,
-        "pass": 2
+        "n": 3,
+        "pass": 3
       }
     },
     "local/gemma4:e4b": {
       "local/ministral-3:3b": {
-        "n": 5,
-        "pass": 5
+        "n": 12,
+        "pass": 11
       }
     },
     "local/gpt-oss:20b": {
       "local/gemma4:e4b": {
-        "n": 1,
-        "pass": 1
+        "n": 2,
+        "pass": 2
       },
       "local/ministral-3:3b": {
-        "n": 3,
-        "pass": 3
+        "n": 5,
+        "pass": 5
       }
     }
   },
@@ -129,6 +129,10 @@
       }
     },
     "claude/sonnet": {
+      "chatgpt/gpt-6.1-terra": {
+        "n": 1,
+        "pass": 1
+      },
       "chatgpt/gpt-6.2-sol": {
         "n": 1,
         "pass": 1
@@ -148,8 +152,8 @@
     },
     "local/gpt-oss:20b": {
       "local/gemma4:e4b": {
-        "n": 2,
-        "pass": 2
+        "n": 4,
+        "pass": 4
       },
       "local/ministral-3:3b": {
         "n": 2,
@@ -178,6 +182,10 @@
       "claude/sonnet": {
         "n": 1,
         "pass": 1
+      },
+      "copilot/auto": {
+        "n": 1,
+        "pass": 1
       }
     },
     "chatgpt/gpt-6.3-astra": {
@@ -203,6 +211,10 @@
       }
     },
     "local/gpt-oss:20b": {
+      "local/gemma4:e4b": {
+        "n": 3,
+        "pass": 1
+      },
       "local/ministral-3:3b": {
         "n": 2,
         "pass": 0

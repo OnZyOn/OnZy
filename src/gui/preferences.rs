@@ -584,3 +584,33 @@ fn settings_sections_do_not_change_preferences_on_visit() -> onzy::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn czech_settings_sections_fit_the_available_column() -> onzy::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(tmp.path().join("db"), None)?)?;
+    for scale in [1., 1.25, 1.5, 2.] {
+        let ctx = Context::default();
+        ctx.set_fonts(czech_fonts());
+        ctx.set_pixels_per_point(scale);
+        for (i, (_, name)) in SECTIONS.iter().enumerate() {
+            let mut width = 0.0;
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    control_spacing(ui);
+                    ui.set_width(550.);
+                    let rect = Rect::from_min_size(ui.cursor().min, vec2(550., 500.));
+                    let mut child = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(rect)
+                            .layout(Layout::top_down(Align::Min)),
+                    );
+                    app.settings_body(&mut child, i, ctx, &mut Pending::default());
+                    width = child.min_rect().width();
+                });
+            });
+            assert!(width <= 551., "{name} @ {scale} width={width}");
+        }
+    }
+    Ok(())
+}

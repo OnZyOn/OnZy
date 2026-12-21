@@ -489,8 +489,10 @@ impl App {
             self.library = true;
             self.classic.prompts_tab = false;
             self.classic.model_filter = None;
-            self.info =
-                "Vpravo v panelu Modely zapněte alespoň jeden model vhodný pro tuto úlohu.".into();
+            self.info = engine::no_model_message(
+                &self.runtime_settings(),
+                !self.photos.is_empty() && !self.classic.vision,
+            );
             return;
         }
         let paid_only = candidates

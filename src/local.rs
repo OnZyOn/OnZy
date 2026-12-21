@@ -135,7 +135,11 @@ fn adapter(root: &Path, m: &V) -> PathBuf {
     root.join("Runners").join(name)
 }
 fn complete(dir: &Path) -> bool {
-    let Some(V::Object(files)) = fs::read(dir.join(".onzy.json"))
+    let manifest = dir.join(".onzy.json");
+    if dir.is_symlink() || !manifest.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let Some(V::Object(files)) = fs::read(manifest)
         .ok()
         .and_then(|d| serde_json::from_slice(&d).ok())
     else {
@@ -577,9 +581,15 @@ pub fn generate(
         db.record(&model, &reply.usage)?;
         return Ok(reply.text);
     }
+    // Use the same lock order as uninstall. A download may update a shared
+    // Python environment, and another window may remove weights while we wait.
+    let root = model_root(db)?;
+    let _change = reserve_local(&root.join("models.lock"), stop)?;
     let _slot = reserve_local(&local_lock_path()?, stop)?;
+    if !complete(&folder(&root, m)) {
+        return Err("Model už není kompletní. Obnovte seznam a znovu jej stáhněte.".into());
+    }
     wait_for_ollama(stop, true)?;
-    let root = db.0.join("Local");
     let ext = match group {
         "Obrázky" => "png",
         "Video" => "mp4",
@@ -759,6 +769,43 @@ mod tests {
         download_at(&db, source, &stop, port, &Progress::default())?;
         handle.join().unwrap()?;
         let _guard = reserve_local(&lock, &stop)?;
+        Ok(())
+    }
+
+    #[test]
+    fn each_media_model_can_be_installed_removed_and_repaired() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("Příliš dlouhá cesta se složkou médií");
+        let models = catalog()
+            .iter()
+            .filter(|m| m["engine"] != "Ollama")
+            .collect::<Vec<_>>();
+        let mut paths = std::collections::HashSet::new();
+        for m in &models {
+            let path = folder(&root, m);
+            assert!(paths.insert(path.clone()));
+            fs::create_dir_all(path.join("část"))?;
+            fs::write(
+                path.join(".onzy.json"),
+                r#"{"část/model.safetensors":3,"config.json":2}"#,
+            )?;
+            fs::write(path.join("config.json"), b"{}")?;
+            fs::write(path.join("část/model.safetensors"), b"ab")?;
+            assert!(!complete(&path));
+            fs::write(path.join("část/model.safetensors"), b"abc")?;
+            assert!(complete(&path));
+        }
+        let outputs = root.join("Outputs");
+        fs::create_dir_all(&outputs)?;
+        fs::write(outputs.join("keep.wav"), b"test")?;
+        for m in models {
+            let path = folder(&root, m);
+            remove_weights(&root, m)?;
+            assert!(!path.exists() && paths.remove(&path));
+            assert!(remove_weights(&root, m).is_err());
+            assert!(paths.iter().all(|other| complete(other)));
+        }
+        assert_eq!(fs::read(outputs.join("keep.wav"))?, b"test");
         Ok(())
     }
 

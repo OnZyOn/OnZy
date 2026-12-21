@@ -57,6 +57,7 @@ pub mod routing;
 mod routing_memory;
 pub mod setup;
 pub mod store;
+mod structured;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub use serde_json::{Value as V, json};
 pub fn id() -> String {

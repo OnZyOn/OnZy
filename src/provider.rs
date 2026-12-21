@@ -493,7 +493,16 @@ pub fn login(service: &str, index: usize, logout: bool, stop: &AtomicBool) -> Re
         }
     };
     let dir = tempfile::tempdir()?;
-    run(cmd.args(args), dir.path(), "", stop).map_err(|_| "Změna přihlášení se nedokončila")?;
+    run(cmd.args(args), dir.path(), "", stop).map_err(|_| {
+        if stop.load(Ordering::Relaxed) {
+            "Zastaveno"
+        } else if logout {
+            "Odhlášení se nedokončilo. Ověřte stav účtu."
+        } else {
+            "Přihlášení se nedokončilo. Zkontrolujte potvrzení v prohlížeči a zkuste to znovu."
+        }
+    })?;
+    availability::account_changed(service);
     Ok(())
 }
 pub fn subscription(tool: &str, index: usize, stop: &AtomicBool) -> Result<bool> {
@@ -779,8 +788,15 @@ fn attempt(
             ]);
             let mut request = json!({"model":name,"prompt":prompt,"stream":true,"keep_alive":0});
             if model["jsonOutput"] == true {
-                request["format"] = json!("json");
+                request["format"] = if model["jsonSchema"].is_object() {
+                    model["jsonSchema"].clone()
+                } else {
+                    json!("json")
+                };
                 request["options"] = json!({"temperature":0});
+            }
+            if model["briefWorker"] == true && name.starts_with("gemma4:") {
+                request["think"] = json!(false);
             }
             if name.starts_with("gpt-oss:")
                 && (model["planning"] == true

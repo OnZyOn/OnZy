@@ -80,6 +80,8 @@ pub const MODEL_GROUPS: [(&str, &[&str]); 4] = [
 pub fn runtime_settings(settings: &V, profiles: &[(&str, usize, accounts::Status)]) -> V {
     let mut cfg = settings.clone();
     cfg["_available"] = json!({});
+    cfg["_held"] = json!({});
+    let now = chrono::Utc::now().timestamp();
     for (service, known) in MODEL_GROUPS {
         let mut ids = Vec::new();
         if permitted(settings, service) {
@@ -112,6 +114,29 @@ pub fn runtime_settings(settings: &V, profiles: &[(&str, usize, accounts::Status
             }
         }
         ids.sort_by_key(|id| known.iter().position(|k| k == id).unwrap_or(usize::MAX));
+        // Preserve the full diagnostic list. Only sideline a model when
+        // every profile that offers it has a known, active restriction.
+        if matches!(service, "claude" | "chatgpt") {
+            let multiple = profiles.iter().filter(|(k, _, _)| *k == service).count() > 1;
+            for &id in &ids {
+                let mut matching = profiles
+                    .iter()
+                    .filter(|(key, _, st)| {
+                        *key == service
+                            && st.signed
+                            && (service == "claude"
+                                || st.models.is_empty()
+                                || st.models.iter().any(|m| m == id))
+                    })
+                    .map(|(_, _, st)| st.blocked_until(id, multiple, now));
+                if let Some(first) = matching.next() {
+                    let until = matching.fold(first, i64::min);
+                    if until > now {
+                        cfg["_held"][service][id] = json!(until);
+                    }
+                }
+            }
+        }
         cfg["_available"][service] = json!(ids);
     }
     cfg["onlineFree"] = json!(
@@ -186,8 +211,43 @@ pub fn reviewer(settings: &V, project: bool, photos: bool, local: &[String]) -> 
     lead_model(settings, &candidates, local)
 }
 
+fn held(settings: &V, provider: &str, id: &str) -> bool {
+    settings["_held"][provider][id]
+        .as_i64()
+        .is_some_and(|until| until > chrono::Utc::now().timestamp())
+}
+
+pub fn no_model_message(cfg: &V, photos: bool) -> String {
+    let now = chrono::Utc::now().timestamp();
+    let mut next = None;
+    for service in ["claude", "chatgpt"] {
+        if photos && service != "chatgpt" {
+            continue;
+        }
+        for id in names_for(cfg, service) {
+            if selected(cfg, service, id)
+                && let Some(until) = cfg["_held"][service][id].as_i64()
+                && until > now
+                && next.is_none_or(|(ts, _)| until < ts)
+            {
+                next = Some((until, id));
+            }
+        }
+    }
+    if let Some((until, id)) = next {
+        return format!(
+            "Zapnuté modely nemají volnou kvótu. Nejbližší obnova pro {id} · {}. Můžete zapnout jiný model.",
+            accounts::countdown(until, now)
+        );
+    }
+    "V panelu Modely zapněte alespoň jeden model vhodný pro tuto úlohu.".into()
+}
+
 pub fn lead_model(settings: &V, candidates: &[V], local: &[String]) -> Option<V> {
     let find = |provider: &str, id: &str| {
+        if held(settings, provider, id) {
+            return None;
+        }
         if matches!(provider, "groq" | "copilot" | "gemini") && availability::paused(id).is_some() {
             return None;
         }
@@ -252,7 +312,8 @@ pub fn pool(settings: &V, role: &str, project: bool, photos: bool, local: &[Stri
             };
             candidates.sort_by_key(|name| name != preferred);
         }
-        candidates.retain(|name| selected(settings, service, name));
+        candidates
+            .retain(|name| selected(settings, service, name) && !held(settings, service, name));
         candidates.sort_by_key(|name| {
             (
                 !list(&settings["routing"][role])
@@ -672,7 +733,7 @@ impl Job {
             self.folder.is_some() || matches!(self.skill.as_str(), "playwright" | "agent");
         let photos = !self.photos.is_empty() && self.settings["localVision"] != true;
         let model = reviewer(&self.settings, project, photos, &local)
-            .ok_or("V panelu Modely zapněte alespoň jeden model vhodný pro tuto úlohu.")?;
+            .ok_or_else(|| no_model_message(&self.settings, photos))?;
         let profile = Profile::job(self);
         let mut workers = pool(&self.settings, profile.role, project, photos, &local);
         workers.retain(|m| {
@@ -753,6 +814,9 @@ impl Job {
             "domainModeling" => question.push_str(include_str!("domainText.txt")),
             _ => {}
         }
+        if profile.role == "analysis" {
+            question.push_str("\nU číselných výsledků ověř význam položek, jednotky a mezní případy. Zkontroluj výpočet opačnou operací. Rozlišuj zbývající množství od volné kapacity.");
+        }
         if self.rust_task() {
             question.push_str("\nU kódu v Rustu ověř prázdné vstupy, mezní hodnoty typů a přetečení mezivýpočtů. Když je konečný výsledek reprezentovatelný, použij dostatečně široký typ před operací a zachovej platný výsledek.");
         }
@@ -775,6 +839,15 @@ impl Job {
         if json_only {
             if model["provider"] == "local" {
                 request_model["jsonOutput"] = json!(true);
+                if self.plain_text()
+                    && let Some(schema) = crate::structured::schema(&self.task)
+                {
+                    request_model["jsonSchema"] = schema;
+                }
+            }
+            if self.plain_text() {
+                question.push('\n');
+                question.push_str(&crate::structured::hints(&self.task));
             }
             question.push_str("\nZkontroluj výpočty a zachovej správné hodnoty. Použij přesně názvy klíčů ze zadání, bez překladu a skloňování. Pokud má pole obsahovat hodnoty, vlož přímo hodnoty, nikoli objekty s podrobnostmi. Vrať pouze platný JSON bez komentářů a Markdownu.");
         }
@@ -797,9 +870,26 @@ impl Job {
                     Some(reply.text.as_str())
                 };
                 if let Some(text) = output {
+                    let text = if json_only {
+                        routing::json_keys(&self.task, text).unwrap_or_else(|| text.to_owned())
+                    } else {
+                        text.to_owned()
+                    };
+                    let text = if json_only
+                        && self.plain_text()
+                        && let Some(verified) = crate::structured::correction(&self.task, &text)
+                    {
+                        record["modelOutput"] = json!(text);
+                        record["notes"] =
+                            json!(["OnZy opravilo výsledek nezávislým přepočtem ze zadání."]);
+                        progress("OnZy · Opraveno podle kontrolního přepočtu".into());
+                        verified.to_string()
+                    } else {
+                        text
+                    };
                     record["state"] = json!("done");
                     record["output"] = json!(text);
-                    Ok(text.to_owned())
+                    Ok(text)
                 } else {
                     record["state"] = json!("failed");
                     record["output"] = json!(reply.text);
@@ -970,6 +1060,12 @@ impl Job {
         } else {
             self.agent_read_copy(stop)?
         };
+        // A retry can select a worker already busy on another point. Limit
+        // concurrency per worker for this job, without blocking other models.
+        let slots = workers
+            .iter()
+            .map(|_| std::sync::Mutex::new(()))
+            .collect::<Vec<_>>();
         let step = |role: &str,
                     instructions: &str,
                     question: &str,
@@ -980,12 +1076,32 @@ impl Job {
                 if stop.load(Ordering::Relaxed) {
                     return Err("Zastaveno".into());
                 }
+                let _permit = workers
+                    .iter()
+                    .position(|m| m == model)
+                    .map(|index| slots[index].lock().unwrap_or_else(|e| e.into_inner()));
+                if stop.load(Ordering::Relaxed) {
+                    return Err("Zastaveno".into());
+                }
+                if model != leader
+                    && let Some(message) = availability::paused(s(&model["model"]))
+                {
+                    notes.push(message);
+                    continue;
+                }
                 let name = s(&model["model"]);
                 progress(format!("{instructions} · {name}"));
                 let mut planner;
-                let request = if role == "planning" && model["provider"] == "local" {
+                let request = if model["provider"] == "local"
+                    && (role == "planning"
+                        || (model != leader
+                            && self.plain_text()
+                            && route.profile.json
+                            && self.task.len() < 2048))
+                {
                     planner = model.clone();
-                    planner["planning"] = json!(true);
+                    planner["planning"] = json!(role == "planning");
+                    planner["briefWorker"] = json!(role != "planning");
                     &planner
                 } else {
                     model
@@ -1150,19 +1266,35 @@ impl Job {
                         })
                         .collect::<Vec<_>>()
                 });
-                let mut failure = None;
+                let mut failures = Vec::new();
                 for (i, result) in batch {
                     match result {
                         Ok(mut record) => {
                             record["dependsOn"] = steps[i]["dependsOn"].clone();
                             results[i] = record;
                         }
-                        Err(err) => failure = Some(err),
+                        Err(err) => {
+                            let node = &steps[i];
+                            let worker =
+                                &workers[node["assigned"].as_u64().unwrap_or_default() as usize];
+                            let title = if quick {
+                                s(&route.parts[i]["instructions"])
+                            } else {
+                                s(&node["instructions"])
+                            };
+                            let state = if stop.load(Ordering::Relaxed) {
+                                "cancelled"
+                            } else {
+                                "failed"
+                            };
+                            results[i] = json!({"id":id(),"role":node["kind"],"title":title,"instructions":title,"model":worker,"dependsOn":node["dependsOn"],"state":state,"output":err.to_string(),"notes":[]});
+                            failures.push(format!("Krok {} · {err}", i + 1));
+                        }
                     }
                 }
-                if let Some(err) = failure {
+                if !failures.is_empty() {
                     records.extend(results.into_iter().filter(|v| !v.is_null()));
-                    return Err(err);
+                    return Err(failures.join("\n").into());
                 }
             }
             delegated = results
@@ -1261,6 +1393,8 @@ impl Job {
             return result;
         }
         if leader["provider"] == "local" && self.plain_text() && route.profile.json {
+            prompt.push('\n');
+            prompt.push_str(&crate::structured::hints(&self.task));
             prompt.push_str("\nPro následnou kontrolu připrav podklady včetně mezivýsledků a aritmetických operací. Zkontroluj každou hodnotu. Finální formát JSON vytvoří až kontrolor.");
         }
         let item = if self.direct_translation(leader, workers) {
@@ -1887,4 +2021,120 @@ fn local_shortcuts_respect_context_and_team() {
     assert!(!job.direct_translation(&local, &[paid]));
     job.context = "dřívější zadání".into();
     assert!(!job.direct_translation(&local, &[]));
+}
+
+#[test]
+fn quota_aware_leader_does_not_hide_models_from_diagnostics() {
+    let settings = json!({"priority":"claude","effort":"Custom","effortModels":{"Custom":{"claude":{"opus":true,"sonnet":true},"chatgpt":{"gpt-6.2-sol":true}}}});
+    let future = chrono::Utc::now().timestamp() + 3600;
+    let st = |family: &str, until: i64, usage: f64| accounts::Status {
+        signed: true,
+        limits: vec![("Týden".into(), usage, until, family.into())],
+        ..Default::default()
+    };
+    let gpt = accounts::Status {
+        signed: true,
+        models: vec!["gpt-6.2-sol".into()],
+        ..Default::default()
+    };
+    for (a, b, leader) in [
+        (st("opus", future, 100.), None, "sonnet"),
+        (st("", future, 100.), None, "gpt-6.2-sol"),
+        (st("", future, 100.), Some(st("", future, 0.)), "opus"),
+        (
+            st("", future, 100.),
+            Some(st("opus", future, 100.)),
+            "sonnet",
+        ),
+        (st("", future, 97.), Some(st("", future, 100.)), "opus"),
+        (st("", 1, 100.), None, "opus"),
+    ] {
+        let mut profiles = vec![("claude", 0, a), ("chatgpt", 0, gpt.clone())];
+        if let Some(second) = b {
+            profiles.push(("claude", 1, second))
+        }
+        let cfg = runtime_settings(&settings, &profiles);
+        assert_eq!(reviewer(&cfg, false, false, &[]).unwrap()["model"], leader);
+        assert!(
+            check_models(&cfg, &[])
+                .iter()
+                .any(|(m, _)| m["model"] == "opus")
+        );
+        assert!(selected(&cfg, "claude", "opus"));
+    }
+    assert!(settings.get("_held").is_none());
+}
+
+// Exhaustive offline validation of model selection. No external process,
+// prompts or provider requests. The ordinary suite exercises smaller examples.
+#[test]
+#[ignore = "full routing matrix"]
+fn all_text_selections_and_leaders() {
+    let local = vec![
+        "ministral-3:3b".to_string(),
+        "gemma4:e4b".to_string(),
+        "gpt-oss:20b".to_string(),
+    ];
+    let mut ids = MODEL_GROUPS
+        .into_iter()
+        .flat_map(|(service, names)| names.iter().map(move |&name| (service, name)))
+        .collect::<Vec<_>>();
+    ids.extend(local.iter().map(|name| ("local", name.as_str())));
+    let size = ids.len();
+    assert!(size <= 20);
+    let mut checks = 0usize;
+    for mode in ["Free", "Medium", "High", "Custom"] {
+        let mut cfg = json!({"effort":mode});
+        for (service, name) in &ids {
+            cfg["effortModels"][mode][*service][*name] = json!(false);
+        }
+        let mut previous = 0;
+        for i in 0..(1usize << size) {
+            let mask = i ^ (i >> 1);
+            if i > 0 {
+                let (service, name) = ids[(mask ^ previous).trailing_zeros() as usize];
+                toggle_model(&mut cfg, service, name);
+            }
+            previous = mask;
+            let expected = ids
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| mask & (1usize << j) != 0)
+                .map(|(_, m)| *m)
+                .collect::<Vec<_>>();
+            let role = ["analysis", "writing", "quick", "coding"][i % 4];
+            let workers = pool(&cfg, role, false, false, &local);
+            assert_eq!(workers.len(), expected.len());
+            assert!(
+                workers
+                    .iter()
+                    .all(|m| expected.contains(&(s(&m["provider"]), s(&m["model"]))))
+            );
+            for priority in ["claude", "chatgpt"] {
+                cfg["priority"] = json!(priority);
+                let top = lead_model(&cfg, &workers, &local);
+                let first = expected
+                    .iter()
+                    .find(|(k, _)| *k == priority)
+                    .or_else(|| expected.iter().find(|(k, _)| *k != "local"))
+                    .or_else(|| expected.last());
+                assert_eq!(
+                    top.as_ref().map(|m| (s(&m["provider"]), s(&m["model"]))),
+                    first.copied(),
+                    "{mode} {priority} {mask}"
+                );
+                checks += 1;
+            }
+        }
+        println!("{mode}: {checks} cumulative checks");
+    }
+}
+
+#[test]
+fn quota_message_only_refers_to_selected_compatible_models() {
+    let now = chrono::Utc::now().timestamp();
+    let cfg = json!({"effort":"Custom","effortModels":{"Custom":{"claude":{"opus":true},"chatgpt":{"gpt-6.2-sol":true}}},"_held":{"claude":{"opus":now+300,"sonnet":now+1},"chatgpt":{"gpt-6.2-sol":now+400}}});
+    assert!(no_model_message(&cfg, false).contains("opus"));
+    assert!(no_model_message(&cfg, true).contains("gpt-6.2-sol"));
+    assert!(!no_model_message(&json!({"effort":"Custom"}), false).contains("kvótu"));
 }
