@@ -10,7 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod home;
+mod native;
+pub use native::{Action, Client, Extension, Github, Tool, execute};
+
 pub struct Server {
+    pub details: Vec<Tool>,
     pub name: String,
     pub status: String,
     pub tools: Vec<String>,
@@ -22,6 +27,7 @@ impl Server {
             return None;
         }
         Some(Self {
+            details: vec![],
             name,
             status: s(&v["status"]).into(),
             tools: list(&v["tools"])
@@ -51,6 +57,9 @@ impl Server {
 }
 pub enum Update {
     Servers(Vec<Server>),
+    Extensions(Vec<Extension>),
+    Changed(String),
+    Prepared(String),
     Confirm(interactive::Approval),
     Answer(String),
     Error(String),
@@ -68,22 +77,13 @@ impl Drop for Session {
 }
 impl Session {
     fn start(profile: usize) -> Result<Self> {
-        let mut cmd =
-            Command::new(provider::find("claude").ok_or("Claude Code není nainstalovaný.")?);
-        cmd.env_clear().env("PATH", provider::paths());
-        for k in [
-            "HOME",
-            "USER",
-            "TMPDIR",
-            "LANG",
-            "LOGNAME",
-            "CLAUDE_CONFIG_DIR",
-        ] {
-            if let Some(val) = std::env::var_os(k) {
-                cmd.env(k, val);
-            }
+        Self::claude(profile, false)
+    }
+    fn claude(profile: usize, commands: bool) -> Result<Self> {
+        let mut cmd = Client::Claude.command(profile)?;
+        if !commands {
+            cmd.arg("--disable-slash-commands");
         }
-        accounts::profile(&mut cmd, "claude", profile)?;
         cmd.args([
             "-p",
             "--input-format",
@@ -99,7 +99,6 @@ impl Session {
             "--setting-sources",
             "user",
             "--no-session-persistence",
-            "--disable-slash-commands",
             "--permission-mode",
             "manual",
             "--no-chrome",
@@ -117,7 +116,7 @@ impl Session {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        let out = child.stdout.take().ok_or("Chybí výstup Claude Code")?;
+        let out = child.stdout.take().ok_or("Chybí výstup služby")?;
         let (tx, lines) = mpsc::sync_channel(32);
         std::thread::spawn(move || {
             for line in BufReader::new(out)
@@ -138,7 +137,7 @@ impl Session {
         })
     }
     fn send(&mut self, v: V) -> Result<()> {
-        let pipe = self.child.stdin.as_mut().ok_or("Chybí vstup Claude Code")?;
+        let pipe = self.child.stdin.as_mut().ok_or("Chybí vstup služby")?;
         writeln!(pipe, "{v}")?;
         pipe.flush()?;
         Ok(())
@@ -149,14 +148,12 @@ impl Session {
                 return Err("Zastaveno".into());
             }
             if Instant::now() >= end {
-                return Err("Claude Code neodpověděl včas.".into());
+                return Err("Služba neodpověděla včas.".into());
             }
             match self.lines.recv_timeout(Duration::from_millis(150)) {
                 Ok(v) => return Ok(v),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(
-                        "Claude Code ukončil spojení. Zkontrolujte přihlášení a verzi.".into(),
-                    );
+                    return Err("Klient ukončil spojení. Zkontrolujte přihlášení a verzi.".into());
                 }
                 Err(_) => {}
             }

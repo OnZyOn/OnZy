@@ -380,6 +380,7 @@ impl App {
                 group(ui, "Data z počítače", |ui| {
                     ui.weak("Vyberte zdroj dat. Před vložením do zadání uvidíte náhled.");
                     if ui.button("Otevřít konektory").clicked() {
+                        self.tools.connectors.show = true;
                         self.tools.open = true;
                         pending.leave = true;
                     }

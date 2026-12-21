@@ -13,8 +13,8 @@ if [[ -n "${ONZY_SANDBOX:-}" && -z "${ONZY_OUTPUT:-}" ]]; then
 fi
 out="${ONZY_OUTPUT:-$HOME/Library/Caches/onzy-05-build}"
 mkdir -p "$out"
-if [[ -e "$out/OnZy 0.5.4.app" ]]; then out=$(mktemp -d "$out/build-XXXXXX"); fi
-app="$out/OnZy 0.5.4.app"
+if [[ -e "$out/OnZy 0.5.5.app" ]]; then out=$(mktemp -d "$out/build-XXXXXX"); fi
+app="$out/OnZy 0.5.5.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -X "${CARGO_TARGET_DIR:-target}/release/onzy" "$app/Contents/MacOS/OnZy"
 cp -X "${CARGO_TARGET_DIR:-media/target}/release/libonzy_media.dylib" "$app/Contents/MacOS/onzy_media.so"
@@ -37,13 +37,13 @@ fi
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>OnZy 0.5.4</string>
-<key>CFBundleDisplayName</key><string>OnZy 0.5.4</string>
+<key>CFBundleName</key><string>OnZy 0.5.5</string>
+<key>CFBundleDisplayName</key><string>OnZy 0.5.5</string>
 <key>CFBundleIdentifier</key><string>local.onzy.app.v04</string>
 <key>CFBundleExecutable</key><string>OnZy</string>
 <key>CFBundleIconFile</key><string>OnZy.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.5.4</string>
+<key>CFBundleShortVersionString</key><string>0.5.5</string>
 <key>CFBundleVersion</key><string>2</string>
 <key>CFBundleDevelopmentRegion</key><string>cs</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
@@ -70,7 +70,7 @@ codesign --verify --deep --strict "$app"
 if [[ -z "${ONZY_OUTPUT:-}" ]]; then
     mkdir -p dist
     stage=$(mktemp -d "${TMPDIR:-/private/tmp}/onzy05-dist.XXXXXXXX")
-    ditto -c -k --keepParent --norsrc "$app" "$stage/OnZy-0.5.4.zip"
-    mv "$stage/OnZy-0.5.4.zip" dist/OnZy-0.5.4.zip
+    ditto -c -k --keepParent --norsrc "$app" "$stage/OnZy-0.5.5.zip"
+    mv "$stage/OnZy-0.5.5.zip" dist/OnZy-0.5.5.zip
 fi
 echo "Hotovo: $app"

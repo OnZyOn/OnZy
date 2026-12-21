@@ -140,7 +140,7 @@ impl Tools {
                 }
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.connectors.show, false, "Počítač a web");
-                    ui.selectable_value(&mut self.connectors.show, true, "Konektory Claude");
+                    ui.selectable_value(&mut self.connectors.show, true, "Konektory a pluginy");
                 });
                 if !self.preview.is_empty() {
                     ui.label("Náhled před vložením");

@@ -633,7 +633,7 @@ fn ask_inner(
     Err(last
         .unwrap_or_else(|| format!("{service} · žádný přihlášený účet s volným limitem").into()))
 }
-fn attempt(
+pub(crate) fn attempt(
     index: usize,
     model: &V,
     effort: Effort,
