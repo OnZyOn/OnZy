@@ -60,11 +60,30 @@ pub fn browse(
     shots: &std::path::Path,
     ask: impl FnMut(&str) -> Result<String>,
 ) -> Result<String> {
-    let exe = web::playwright_path()?;
-    drive(&exe, task, site, approval, stop, shots, ask)
+    browse_traced(
+        &flow::Trace::default(),
+        task,
+        site,
+        approval,
+        stop,
+        shots,
+        ask,
+    )
+}
+pub(crate) fn browse_traced(
+    trace: &flow::Trace,
+    task: &str,
+    site: &str,
+    approval: &mpsc::Sender<Approval>,
+    stop: &AtomicBool,
+    shots: &std::path::Path,
+    ask: impl FnMut(&str) -> Result<String>,
+) -> Result<String> {
+    let exe = trace.tool("Playwright · dostupnost", web::playwright_path)?;
+    drive((&exe, trace), task, site, approval, stop, shots, ask)
 }
 fn drive(
-    exe: &std::path::Path,
+    (exe, trace): (&std::path::Path, &flow::Trace),
     task: &str,
     site: &str,
     approval: &mpsc::Sender<Approval>,
@@ -76,12 +95,29 @@ fn drive(
     let dir = tempfile::tempdir()?;
     let session = format!("-s=onzy-{}", id());
     let call = |args: &[&str], cancel: &AtomicBool| {
-        run(
-            web::playwright_command(exe)?.arg(&session).args(args),
-            dir.path(),
-            "",
-            cancel,
-        )
+        let name = match args {
+            ["--raw", "eval", ..] => "Playwright · ověření stránky",
+            ["--raw", "snapshot", ..] => "Playwright · čtení",
+            ["open", ..] => "Playwright · spuštění",
+            ["goto", ..] => "Playwright · načtení",
+            ["close", ..] => "Playwright · ukončení",
+            ["click", ..] => "Playwright · kliknutí",
+            ["fill", ..] => "Playwright · vyplnění",
+            ["screenshot", ..] => "Playwright · snímek",
+            ["select", ..] => "Playwright · výběr",
+            ["press", ..] => "Playwright · klávesa",
+            ["go-back", ..] => "Playwright · zpět",
+            ["resize", ..] => "Playwright · rozměry",
+            _ => "Playwright",
+        };
+        trace.tool(name, || {
+            run(
+                web::playwright_command(exe)?.arg(&session).args(args),
+                dir.path(),
+                "",
+                cancel,
+            )
+        })
     };
     let verify = || -> Result<Url> {
         let here = call(&["--raw", "eval", "() => location.href"], stop)?;
@@ -138,6 +174,7 @@ Předchozí kroky {history}
                     serde_json::to_string(&args)?
                 );
                 let (tx, rx) = mpsc::channel();
+                let wait = trace.begin(flow::Phase::Approval("Playwright"), &V::Null);
                 approval
                     .send(Approval {
                         message: description,
@@ -151,9 +188,13 @@ Předchozí kroky {history}
                     match rx.recv_timeout(Duration::from_millis(150)) {
                         Ok(true) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                        _ => return Err("Webový krok byl zamítnut".into()),
+                        _ => {
+                            wait.finish(false);
+                            return Err("Webový krok byl zamítnut".into());
+                        }
                     }
                 }
+                wait.finish(true);
                 if verify()? != here {
                     return Err("Stránka se změnila během potvrzování".into());
                 }
@@ -209,8 +250,9 @@ esac
             a.reply.send(yes).unwrap()
         });
         let mut seen = false;
+        let trace = flow::Trace::start();
         let result = drive(
-            &exe,
+            (&exe, &trace),
             "https://example.org/",
             "example.org",
             &tx,
@@ -227,6 +269,21 @@ esac
         handler.join().unwrap();
         assert_eq!(tmp.path().join("ran").exists(), yes);
         assert_eq!(result.is_ok(), yes);
+        let view = trace.snapshot().unwrap();
+        assert_eq!(
+            view.steps
+                .iter()
+                .any(|e| e.phase == flow::Phase::Tool("Playwright · kliknutí")),
+            yes
+        );
+        assert!(
+            view.steps
+                .iter()
+                .any(|e| matches!(e.phase, flow::Phase::Approval(_))
+                    && (e.status == flow::Status::Done) == yes)
+        );
+        assert!(view.steps.iter().all(|e| e.end.is_some()));
+        assert!(!format!("{:?}", view.steps).contains("example.org"));
     }
     Ok(())
 }

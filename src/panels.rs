@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Panels {
+    pub trace: flow::Trace,
     pub setup: bool,
     pub generating: bool,
     install: Option<Component>,
@@ -73,6 +74,19 @@ impl Panels {
     }
     fn start(&mut self, action: Action, ctx: &Context, db: &Store) {
         self.generating = matches!(action, Action::Generate(..));
+        let tool = match &action {
+            Action::Install(..) => Some("Instalace nástrojů"),
+            Action::StartOllama => Some("Spuštění Ollamy"),
+            Action::Download(..) => Some("Stažení modelu"),
+            Action::Remove(..) => Some("Odinstalace modelu"),
+            _ => None,
+        };
+        let trace = if self.generating || tool.is_some() {
+            self.trace = flow::Trace::start();
+            self.trace.clone()
+        } else {
+            flow::Trace::default()
+        };
         let status = match &action {
             Action::Install(..) => "Stahuji a instaluji vybraný nástroj…",
             Action::StartOllama => "Spouštím Ollamu…",
@@ -158,6 +172,7 @@ impl Panels {
                 local::download_with_progress(&db, &source, &stop, &progress)?;
                 Ok(Update::Inventory(local::inventory(&db)))
             };
+            let request = tool.map(|name| trace.begin(flow::Phase::Tool(name), &V::Null));
             let answer = (|| -> onzy::Result<Update> {
                 Ok(match action {
                     Action::Install(c, resume) => {
@@ -185,13 +200,16 @@ impl Panels {
                         Update::Inventory(local::inventory(&db))
                     }
                     Action::Download(source) => download(source)?,
-                    Action::Generate(group, prompt, file) => Update::Result(local::generate(
-                        &db,
-                        &group,
-                        &prompt,
-                        file.as_deref(),
-                        &stop,
-                    )?),
+                    Action::Generate(group, prompt, file) => {
+                        Update::Result(local::generate_traced(
+                            &trace,
+                            &db,
+                            &group,
+                            &prompt,
+                            file.as_deref(),
+                            &stop,
+                        )?)
+                    }
                     Action::Login(key, index, out, add) => {
                         let n = if add { accounts::add(key)? } else { index };
                         login(key, n, out, &stop)?;
@@ -202,10 +220,19 @@ impl Panels {
                 })
             })();
             let answer = if stop.load(Ordering::Relaxed) {
+                trace.finish(flow::Status::Stopped);
                 Err("Zastaveno".into())
             } else {
                 answer
             };
+            if let Some(request) = request {
+                request.finish(answer.is_ok());
+            }
+            trace.finish(if answer.is_ok() {
+                flow::Status::Done
+            } else {
+                flow::Status::Failed
+            });
             let _ = tx.send(answer.unwrap_or_else(|e| Update::Message(e.to_string())));
             ctx.request_repaint();
         });
@@ -240,6 +267,8 @@ impl Panels {
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    self.trace.finish(flow::Status::Failed);
+                    self.generating = false;
                     self.rx = None;
                     self.notice = "Úloha přerušena".into()
                 }

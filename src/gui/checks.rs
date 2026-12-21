@@ -108,7 +108,7 @@ impl App {
         self.prefs = false;
         self.library = true;
         self.tools.browser.open = false;
-        self.classic.prompts_tab = false;
+        self.classic.tab = Tab::Models;
         self.classic.model_filter = None;
         self.features.report = None;
         self.features.last_report.clear();
@@ -122,9 +122,10 @@ impl App {
         let stop = self.stop.clone();
         let db = self.db.clone();
         let settings = self.runtime_settings();
+        let trace = self.classic.flow.start();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = engine::check_with_results(
+            let result = engine::check_traced(
                 &db,
                 &settings,
                 &stop,
@@ -136,6 +137,7 @@ impl App {
                     let _ = tx.send(Event::Checked(model.into(), ok, reason));
                     ctx.request_repaint();
                 },
+                &trace,
             );
             let _ = tx.send(Event::Done(result.map_err(|e| e.to_string())));
             ctx.request_repaint();

@@ -2,6 +2,7 @@ use eframe::egui::*;
 use onzy::{
     accounts,
     connectors::{self, Action, Client, Extension, Server, Update},
+    flow::{Phase, Span, Status, Trace},
     interactive::Approval,
     store::Store,
 };
@@ -13,6 +14,8 @@ use std::sync::{
 
 #[derive(Default)]
 pub struct Panel {
+    pub trace: Trace,
+    waiting: Option<Span>,
     pub show: bool,
     pub setup: bool,
     pub catalog: bool,
@@ -56,6 +59,23 @@ impl Panel {
         let ctx = ctx.clone();
         let profile = self.profile;
         let client = self.client;
+        let tool = match &action {
+            Action::Home(..) | Action::TestHome(..) => Some("Home Assistant"),
+            Action::Github(..) => Some("GitHub"),
+            Action::Call(..) => Some("MCP · volání nástroje"),
+            Action::Prepare(..) => Some("MCP · příprava"),
+            Action::Ask(..) => Some("MCP · dotaz"),
+            Action::Discover | Action::Apps | Action::Plugins | Action::Skills => None,
+            Action::Plugin(..) | Action::TogglePlugin(..) => Some("Plugin"),
+            Action::Skill(..) => Some("Dovednost"),
+            _ => Some("Konektor"),
+        };
+        let trace = if tool.is_some() {
+            self.trace = Trace::start();
+            self.trace.clone()
+        } else {
+            Trace::default()
+        };
         self.notice = match action {
             Action::Ask(..) | Action::Call(..) | Action::Prepare(..) | Action::Github(..) => {
                 "Zpracovávám požadavek…"
@@ -71,8 +91,22 @@ impl Panel {
         self.stop = Arc::default();
         let stop = self.stop.clone();
         std::thread::spawn(move || {
+            let request = tool.map(|name| trace.begin(Phase::Tool(name), &onzy::V::Null));
             let update = connectors::execute(client, profile, action, &db, &tx, &stop)
                 .unwrap_or_else(|e| Update::Error(e.to_string()));
+            let success = !matches!(update, Update::Error(_));
+            if let Some(request) = request {
+                if stop.load(Ordering::Relaxed) {
+                    trace.finish(Status::Stopped);
+                } else {
+                    request.finish(success);
+                    trace.finish(if success {
+                        Status::Done
+                    } else {
+                        Status::Failed
+                    });
+                }
+            }
             let _ = tx.send(update);
             ctx.request_repaint();
         });
@@ -86,8 +120,13 @@ impl Panel {
                 Err(_) => Update::Error("Spojení bylo ukončeno.".into()),
             };
             self.confirmation = None;
+            self.waiting = None;
             match update {
                 Update::Confirm(req) => {
+                    self.waiting = Some(
+                        self.trace
+                            .begin(Phase::Approval("Konektor"), &onzy::V::Null),
+                    );
                     self.confirmation = Some(req);
                     self.show = true;
                     *open = true;
@@ -162,6 +201,7 @@ impl Panel {
                     *open = true;
                 }
                 Update::Error(text) => {
+                    self.trace.finish(Status::Failed);
                     self.loaded = false;
                     self.notice = text;
                 }
@@ -173,6 +213,8 @@ impl Panel {
         self.confirmation.is_some()
     }
     pub fn closed(&mut self) {
+        self.trace.finish(Status::Stopped);
+        self.waiting = None;
         self.confirmation = None;
         self.stop.store(true, Ordering::Relaxed);
         self.rx = None;
@@ -221,6 +263,9 @@ impl Panel {
                 }
             });
             if let Some(ok) = choice {
+                if let Some(wait) = self.waiting.take() {
+                    wait.finish(ok);
+                }
                 let _ = req.reply.send(ok);
                 self.confirmation = None;
             }

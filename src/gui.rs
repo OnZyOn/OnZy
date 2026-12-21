@@ -1,4 +1,5 @@
 use super::*;
+mod activity;
 mod checks;
 pub(crate) mod classic;
 mod counter;
@@ -516,7 +517,7 @@ impl App {
                 return;
             }
             self.library = true;
-            self.classic.prompts_tab = false;
+            self.classic.tab = Tab::Models;
             self.classic.model_filter = None;
             self.info = engine::no_model_message(
                 &self.runtime_settings(),
@@ -568,6 +569,7 @@ impl App {
         self.approvals = Some(receiver);
         let full = self.whole_mac && self.skill == "agent" && self.photos.is_empty();
         let mut job = Job {
+            trace: self.classic.flow.start(),
             whole_mac: full,
             approval: (full || engine::uses_web(&self.skill)).then_some(sender),
             task: std::mem::take(&mut self.input),
@@ -643,6 +645,7 @@ impl App {
         let db = self.db.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            let waiting = (delay > 0).then(|| job.trace.begin(flow::Phase::Delay, &V::Null));
             if delay >= 13 {
                 let _ = tx.send(Event::Progress(
                     if delay == 13 {
@@ -708,6 +711,9 @@ impl App {
                     std::thread::sleep(std::time::Duration::from_millis(250));
                 }
             }
+            if let Some(wait) = waiting {
+                wait.finish(true)
+            }
             if !job.whole_mac
                 && !parallel
                 && !candidates.iter().all(|m| m["provider"] == "local")
@@ -719,7 +725,10 @@ impl App {
                 if terms.split_whitespace().count() >= 2 {
                     let _ = tx.send(Event::Progress("Stack Overflow · ".to_owned() + &terms));
                     ctx.request_repaint();
-                    if let Ok(refs) = answers::search(&terms, &stop) {
+                    if let Ok(refs) = job
+                        .trace
+                        .tool("Stack Overflow", || answers::search(&terms, &stop))
+                    {
                         job.settings["stackResult"] = json!(refs);
                     }
                 }
@@ -731,7 +740,7 @@ impl App {
                     if stop.load(Ordering::Relaxed) {
                         break;
                     }
-                    if let Ok(data) = platform::recognize(p) {
+                    if let Ok(data) = job.trace.tool("Čtení fotky", || platform::recognize(p)) {
                         job.context.push_str(&format!(
                             "\n<fotka_{}>{}</fotka_{}>",
                             i + 1,
@@ -791,6 +800,7 @@ impl App {
                 }
                 let thread_id = if t.is_empty() { id() } else { t };
                 let mut job = Job {
+                    trace: self.classic.flow.start(),
                     thread: thread_id.clone(),
                     settings: self.runtime_settings(),
                     task: text,
@@ -826,6 +836,7 @@ impl App {
         while let Some(rx) = &self.rx {
             match rx.try_recv() {
                 Ok(Event::Deferred(task, photos, mut docs, all)) => {
+                    self.classic.flow.trace.finish(flow::Status::Stopped);
                     if !docs.is_empty() {
                         docs.append(&mut self.features.docs);
                         self.features.docs = docs;
@@ -860,6 +871,13 @@ impl App {
                     self.info = msg
                 }
                 Ok(Event::Done(result)) => {
+                    let status = match result.as_ref().map(|r| s(&r["state"])) {
+                        Ok("done") => flow::Status::Done,
+                        Ok("cancelled") => flow::Status::Stopped,
+                        _ if self.stop.load(Ordering::Relaxed) => flow::Status::Stopped,
+                        _ => flow::Status::Failed,
+                    };
+                    self.classic.flow.trace.finish(status);
                     self.classic.checks.finish(std::time::Instant::now());
                     let remote = self.remote.take().is_some();
                     self.rx = None;
@@ -899,6 +917,7 @@ impl App {
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    self.classic.flow.trace.finish(flow::Status::Failed);
                     self.classic.checks.finish(std::time::Instant::now());
                     self.rx = None;
                     self.remote = None;
@@ -1604,7 +1623,15 @@ impl eframe::App for App {
                 if std::env::var_os("ONZY_ACCOUNTS_TEST").is_some() {
                     self.panels.accounts = true;
                 }
-                self.classic.prompts_tab = std::env::var_os("ONZY_PROMPT_TEST").is_some();
+                if std::env::var_os("ONZY_PROMPT_TEST").is_some() {
+                    self.classic.tab = Tab::Prompts;
+                }
+                if std::env::var_os("ONZY_OFFLINE").is_some()
+                    && let Ok(mode) = std::env::var("ONZY_FLOW_TEST")
+                {
+                    self.classic.tab = Tab::Flow;
+                    self.classic.flow.preview(&mode);
+                }
                 self.library = !self.tools.browser.open;
                 if std::env::var_os("ONZY_USAGE_TEST").is_some()
                     && std::env::var_os("ONZY_OFFLINE").is_some()

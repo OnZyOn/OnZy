@@ -81,6 +81,12 @@ impl App {
             0 => {
                 group(ui, "Chování aplikace", |ui| {
                     toggle(ui, &mut self.settings, "whip", "Zvuk při odeslání zadání");
+                    toggle(
+                        ui,
+                        &mut self.settings,
+                        "reduceMotion",
+                        "Omezit pohyb paprsků, kruhů a počítadel",
+                    );
                     let mut awake = self.wake.is_some();
                     if switch(ui, &mut awake, "Neuspávat počítač při nečinnosti") {
                         if awake {
@@ -208,6 +214,15 @@ impl App {
                         "multi",
                         "Zpracovat nezávislé kroky souběžně",
                     );
+                    toggle(
+                        ui,
+                        &mut self.settings,
+                        "economyWorkers",
+                        "Pro dílčí kroky přednostně používat Local a Free",
+                    );
+                    if self.settings["economyWorkers"] == true {
+                        ui.weak("U krátkých dotazů omezí počet dílčích kroků. Bez vhodného pomocníka zůstává původní výběr. Řízení, kontrola, agent i Test mohou čerpat předplatné.");
+                    }
                     toggle(
                         ui,
                         &mut self.settings,
@@ -437,7 +452,7 @@ impl App {
                 ui.weak("Kliknutím na šablonu ji vložíte do zadání. Vlastní prompt odeberete pravým tlačítkem.");
                 if ui.button("Otevřít prompty").clicked() {
                     self.library = true;
-                    self.classic.prompts_tab = true;
+                    self.classic.tab = Tab::Prompts;
                     self.tools.browser.open = false;
                     pending.leave = true;
                 }

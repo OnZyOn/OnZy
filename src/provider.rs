@@ -68,6 +68,7 @@ pub(crate) fn run(cmd: &mut Command, dir: &Path, input: &str, stop: &AtomicBool)
     run_counted(cmd, dir, input, stop, None)
 }
 struct Activity {
+    changed: Instant,
     paused: bool,
     model: String,
     tokens: Option<u64>,
@@ -76,6 +77,7 @@ static LIVE: std::sync::Mutex<std::collections::BTreeMap<u64, Activity>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 #[derive(Default)]
 pub struct LiveModels {
+    pub changed: std::collections::BTreeMap<String, Instant>,
     pub tokens: std::collections::BTreeMap<String, u64>,
     pub active: std::collections::BTreeSet<String>,
 }
@@ -85,6 +87,11 @@ pub fn live_models() -> LiveModels {
         for activity in rows.values() {
             if !activity.paused {
                 snapshot.active.insert(activity.model.clone());
+                snapshot
+                    .changed
+                    .entry(activity.model.clone())
+                    .and_modify(|t| *t = (*t).max(activity.changed))
+                    .or_insert(activity.changed);
             }
             if let Some(n) = activity.tokens {
                 *snapshot.tokens.entry(activity.model.clone()).or_default() += n;
@@ -102,6 +109,9 @@ impl Live {
         if let Ok(mut rows) = LIVE.lock()
             && let Some(activity) = rows.get_mut(&self.0)
         {
+            if activity.tokens != Some(tokens) {
+                activity.changed = Instant::now();
+            }
             activity.tokens = Some(tokens);
             activity.paused = paused;
         }
@@ -113,6 +123,7 @@ impl Live {
             rows.insert(
                 id,
                 Activity {
+                    changed: Instant::now(),
                     model: model.to_owned(),
                     tokens: None,
                     paused: false,

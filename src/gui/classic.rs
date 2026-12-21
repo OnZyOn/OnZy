@@ -2,6 +2,13 @@ use super::*;
 #[cfg(unix)]
 use eframe::egui::emath::GuiRounding;
 use std::time::{Duration, Instant};
+#[derive(Default, Copy, Clone, PartialEq, Eq)]
+pub(super) enum Tab {
+    #[default]
+    Models,
+    Prompts,
+    Flow,
+}
 #[derive(Default)]
 pub(super) struct Classic {
     pub focus: bool,
@@ -13,7 +20,8 @@ pub(super) struct Classic {
     pub vision: bool,
     pub naming: Option<String>,
     pub monthly: bool,
-    pub prompts_tab: bool,
+    pub tab: Tab,
+    pub flow: activity::Panel,
     pub preview_thinking: bool,
     pub orbit: orbit::Orbit,
     pub(super) confirm_model: Option<(&'static str, String, String)>,
@@ -23,6 +31,31 @@ pub(super) struct Classic {
     pub thumbs: HashMap<PathBuf, TextureHandle>,
     pub refresh: Option<Instant>,
     pub template: bool,
+}
+pub(super) fn model_label<'a>(
+    id: &'a str,
+    local: bool,
+    local_name: impl FnOnce() -> &'a str,
+) -> &'a str {
+    match id {
+        "auto" => "Copilot",
+        "gpt-6.3-astra" => "GPT-6.3 Astra",
+        "gpt-6.2-sol" => "GPT-6.2 Sol",
+        "gpt-6.1-terra" => "GPT-6.1 Terra",
+        "gpt-6-luna" => "GPT-6 Luna",
+        "gpt-5.6-luna" => "GPT-5.6 Luna",
+        "gpt-6-astra" => "GPT-6 Astra",
+        "gpt-6-sol" => "GPT-6 Sol",
+        "gpt-6.1-sol" => "GPT-6.1 Sol",
+        "gpt-6.2-astra" => "GPT-6.2 Astra",
+        "gemini-4-hydrogen-medium" => "Gemini 4 Hydrogen",
+        "gemini-helium-medium" => "Gemini Helium",
+        "opus" => "Opus",
+        "sonnet" => "Sonnet",
+        "haiku" => "Haiku",
+        _ if local => local_name(),
+        _ => online::lookup(id).map_or(id, |m| m.name),
+    }
 }
 pub(super) fn local_path(v: &V) -> Option<PathBuf> {
     url::Url::parse(s(v)).ok()?.to_file_path().ok()
@@ -484,13 +517,17 @@ impl App {
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
-                let w = (ui.available_width() - 33.) / 2.;
-                for (tab, label) in [(false, "Modely"), (true, "Prompty")] {
+                let w = (ui.available_width() - 36.) / 3.;
+                for (tab, label) in [
+                    (Tab::Models, "Modely"),
+                    (Tab::Prompts, "Prompty"),
+                    (Tab::Flow, "Průběh"),
+                ] {
                     let (r, response) = ui.allocate_exact_size(vec2(w, 32.), Sense::click());
                     if response.clicked() {
-                        self.classic.prompts_tab = tab;
+                        self.classic.tab = tab;
                     }
-                    let selected = self.classic.prompts_tab == tab;
+                    let selected = self.classic.tab == tab;
                     if selected || response.hovered() {
                         ui.painter().rect_filled(
                             r,
@@ -521,10 +558,18 @@ impl App {
             },
         );
         ui.add_space(6.);
-        if self.classic.prompts_tab {
-            ui.add_enabled_ui(self.rx.is_none(), |ui| self.prompts(ui));
-        } else {
-            self.usage(ui);
+        match self.classic.tab {
+            Tab::Prompts => {
+                ui.add_enabled_ui(self.rx.is_none(), |ui| self.prompts(ui));
+            }
+            Tab::Models => self.usage(ui),
+            Tab::Flow => self.classic.flow.show(
+                ui,
+                &self.tools.connectors.trace,
+                &self.panels.trace,
+                &self.settings,
+                &self.stop,
+            ),
         }
     }
     fn usage(&mut self, ui: &mut Ui) {
@@ -542,7 +587,7 @@ impl App {
             ui.spacing_mut().interact_size.y=height;
             let test=Button::new(RichText::new("Test").strong()).min_size(vec2(test_width,height));
             start=ui.add_enabled(self.rx.is_none() && !self.panels.busy(),test)
-                .on_hover_text("Ověří i sedm funkcí na vlastních zkušebních datech. Otestuje všechny modely povolených služeb bez ohledu na Effort. Čerpá i placené kvóty. U médií ověří instalaci.")
+                .on_hover_text("Ověří i funkce aplikace včetně průběhu úloh na zkušebních datech. Otestuje všechny modely povolených služeb bez ohledu na Effort. Čerpá i placené kvóty. U médií ověří instalaci.")
                 .clicked();
             ComboBox::from_id_salt("model_filter")
                 .width(service_width)
@@ -612,6 +657,7 @@ impl App {
         let LiveModels {
             tokens: mut live,
             mut active,
+            ..
         } = live_models();
         if self.classic.preview_thinking {
             live.insert("sonnet".into(), 1238);
@@ -716,7 +762,7 @@ impl App {
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let total=historical[i]+rows[i].iter().map(|(key,n)| n+live.get(*key).copied().unwrap_or_default()).sum::<u64>();
-                            let response=counter::draw(ui,("service",period,i),total,bold(12.));
+                            let response=counter::draw(ui,("service",period,i),total,bold(12.), self.settings["reduceMotion"]==true);
                             if rows[i].iter().any(|(key,_)|live.contains_key(*key)){
                                 response.on_hover_text("Spotřeba zahrnuje průběžný odhad.");
                             }
@@ -800,25 +846,7 @@ impl App {
                                     .map(|item| s(&item["name"]))
                                     .unwrap_or(model)
                             };
-                            let label = match *model {
-                                "auto" => "Copilot",
-                                "gpt-6.3-astra" => "GPT-6.3 Astra",
-                                "gpt-6.2-sol" => "GPT-6.2 Sol",
-                                "gpt-6.1-terra" => "GPT-6.1 Terra",
-                                "gpt-6-luna" => "GPT-6 Luna",
-                                "gpt-5.6-luna" => "GPT-5.6 Luna",
-                                "gpt-6-astra" => "GPT-6 Astra",
-                                "gpt-6-sol" => "GPT-6 Sol",
-                                "gpt-6.1-sol" => "GPT-6.1 Sol",
-                                "gpt-6.2-astra" => "GPT-6.2 Astra",
-                                "gemini-4-hydrogen-medium" => "Gemini 4 Hydrogen",
-                                "gemini-helium-medium" => "Gemini Helium",
-                                "opus" => "Opus",
-                                "sonnet" => "Sonnet",
-                                "haiku" => "Haiku",
-                                _ if i == 3 => local_name(),
-                                _ => online::lookup(model).map_or(*model,|m|m.name),
-                            };
+                            let label = model_label(model, i==3, local_name);
                             ui.allocate_ui_with_layout(
                                 vec2((ui.available_width()-78.).max(60.),16.),
                                 Layout::left_to_right(Align::Center),
@@ -843,7 +871,7 @@ impl App {
                                         bold(11.5)
                                     } else {
                                         FontId::proportional(11.5)
-                                    },
+                                    }, self.settings["reduceMotion"]==true,
                                 );
                                 if extra.is_some(){
                                     response.on_hover_text("Průběžný odhad spotřeby. Po dokončení se zobrazí údaj služby.");
@@ -858,11 +886,13 @@ impl App {
             || self.tools.connectors.running()
             || self.panels.generating
             || self.classic.preview_thinking;
-        if self
-            .classic
-            .orbit
-            .draw(ui, &rings, busy, self.tools.voice.is_some())
-            && !busy
+        if self.classic.orbit.draw(
+            ui,
+            &rings,
+            busy,
+            self.tools.voice.is_some(),
+            self.settings["reduceMotion"] == true,
+        ) && !busy
         {
             self.tools.dictate()
         }
@@ -1250,7 +1280,7 @@ impl App {
         }
         if old.1 != self.settings["effort"] && self.settings["effort"] == "Custom" {
             self.library = true;
-            self.classic.prompts_tab = false;
+            self.classic.tab = Tab::Models;
             self.classic.model_filter = None;
         }
         if old.0 != self.settings["priority"] || old.1 != self.settings["effort"] {
@@ -1674,10 +1704,18 @@ fn effort_and_limit_text_stays_aligned_at_desktop_scales() {
 }
 
 #[cfg(test)]
-fn exercise_button(live: bool) -> onzy::Result<()> {
+#[derive(PartialEq, Eq)]
+enum TestProfile {
+    Offline,
+    Local,
+    SignedIn,
+}
+#[cfg(test)]
+fn exercise_button(profile: TestProfile) -> onzy::Result<()> {
+    let live = profile != TestProfile::Offline;
     let ctx = Context::default();
     let tmp = tempfile::tempdir()?;
-    let db = if live {
+    let db = if profile == TestProfile::SignedIn {
         Store::open()?
     } else {
         Store::init(tmp.path().into(), None)?
@@ -1688,7 +1726,10 @@ fn exercise_button(live: bool) -> onzy::Result<()> {
     app.settings["effort"] = json!("Custom");
     let history = app.runs.len();
     let start = Instant::now();
-    if live {
+    if profile == TestProfile::Local {
+        app.settings["off"] = json!(["claude", "chatgpt", "gemini", "groq", "copilot"]);
+        app.panels.models = local::inventory(&app.db);
+    } else if live {
         assert!(std::env::var_os("ONZY_OFFLINE").is_none());
         app.panels.refresh(&ctx, &app.db);
         while app.panels.busy() {
@@ -1765,7 +1806,24 @@ fn exercise_button(live: bool) -> onzy::Result<()> {
     if live {
         eprintln!("{report}")
     }
-    assert!(report.contains("Funkce 7/7"), "{report}");
+    assert!(report.contains("Funkce 8/8"), "{report}");
+    let trace = app
+        .classic
+        .flow
+        .trace
+        .snapshot()
+        .expect("Chybí průběh testu");
+    assert!(trace.end.is_some() && trace.steps.iter().all(|e| e.end.is_some()));
+    if profile == TestProfile::Local {
+        let model_steps = trace
+            .steps
+            .iter()
+            .filter_map(|e| e.model.as_ref())
+            .collect::<Vec<_>>();
+        assert!(!model_steps.is_empty());
+        assert!(model_steps.iter().all(|m| m.provider == "local"));
+        assert_eq!(trace.status, flow::Status::Done, "{report}");
+    }
     assert_eq!(app.runs.len(), history);
     assert_eq!(app.db.runs()?.len(), history);
     let _ = ctx.run(RawInput::default(), |ctx| app.feature_windows(ctx));
@@ -1773,10 +1831,16 @@ fn exercise_button(live: bool) -> onzy::Result<()> {
 }
 #[test]
 fn test_button_checks_features_without_profiles() -> onzy::Result<()> {
-    exercise_button(false)
+    exercise_button(TestProfile::Offline)
 }
 #[test]
 #[ignore = "Uses signed-in accounts and live model quotas"]
 fn live_test_button() -> onzy::Result<()> {
-    exercise_button(true)
+    exercise_button(TestProfile::SignedIn)
+}
+
+#[test]
+#[ignore = "Uses only installed local models and a disposable profile"]
+fn live_local_test_button() -> onzy::Result<()> {
+    exercise_button(TestProfile::Local)
 }

@@ -476,6 +476,21 @@ impl Route {
         } else {
             workers.len().clamp(2, 6)
         };
+        // A short request need not reload the same local worker for six
+        // fragments. Explicit independent points and ordered plans still win.
+        let limit = if job.settings["economyWorkers"] == true
+            && job.task.len() <= 2048
+            && job.skill.is_empty()
+            && !profile.ordered
+            && job.folder.is_none()
+            && workers
+                .iter()
+                .all(|m| matches!(s(&m["provider"]), "local" | "groq" | "gemini" | "copilot"))
+        {
+            limit.min(workers.len().min(3))
+        } else {
+            limit
+        };
         // Preserve the original point and its shared heading if the planner omits it.
         let mut parts = if limit > 1 && width > 1 && job.context.is_empty() {
             crate::parallel::parts(&job.task).unwrap_or_default()
@@ -856,6 +871,26 @@ mod tests {
         assert!(Profile::classify("Oprav v projektu načítání konfigurace").project_action);
     }
 
+    #[test]
+    fn short_economy_plan_bounds_reloads_without_dropping_points() {
+        let mut job = Job {
+            task: "Navrhni regresní test časovače.".into(),
+            settings: json!({"multi":true}),
+            ..Default::default()
+        };
+        let workers = [
+            json!({"provider":"local","model":"tiny"}),
+            json!({"provider":"local","model":"larger"}),
+        ];
+        let main = json!({"provider":"local","model":"main"});
+        let route = |j: &Job| Route::new(j, Profile::job(j), &workers, &main, &V::Null);
+        assert_eq!(route(&job).limit, 6);
+        job.settings["economyWorkers"] = json!(true);
+        assert_eq!(route(&job).limit, 2);
+        job.task="Pro novou kavárnu v Brně napiš:\n- Krátký slogan\n- Pozvánku na otevření\n- Popisek na Instagram".into();
+        assert_eq!(route(&job).parts.len(), 3);
+        assert!(route(&job).limit >= 3);
+    }
     #[test]
     fn single_call_is_only_for_standalone_text() {
         let job = Job {

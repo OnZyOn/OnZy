@@ -92,8 +92,20 @@ pub(crate) fn learn(db: &Store, kind: &str, usage: &V) {
 }
 
 pub(crate) fn budget(db: &Store, kind: &str, cfg: &V, leader: &V, workers: &mut Vec<V>) -> String {
-    if !matches!(s(&leader["provider"]), "claude" | "chatgpt") {
-        return String::new();
+    let paid = |m: &V| matches!(s(&m["provider"]), "claude" | "chatgpt");
+    let used = cfg["_used"][s(&leader["provider"])][s(&leader["model"])].as_f64();
+    let prefer = cfg["economyWorkers"] == true || (paid(leader) && used.is_some_and(|p| p >= 80.));
+    let mut preparation = "";
+    if prefer && !workers.is_empty() {
+        preparation = if workers.iter().any(|m| !paid(m)) {
+            workers.retain(|m| !paid(m));
+            "Příprava přes zapnuté Free / Local"
+        } else {
+            "Bez dostupných pomocníků Local a Free"
+        };
+    }
+    if !paid(leader) {
+        return preparation.to_owned();
     }
     let history = db.load(COSTS, json!({})).unwrap_or_default();
     let mut costs = list(&history[kind])
@@ -110,18 +122,13 @@ pub(crate) fn budget(db: &Store, kind: &str, cfg: &V, leader: &V, workers: &mut 
             costs[(costs.len() * 3) / 4]
         )
     };
-    let used = cfg["_used"][s(&leader["provider"])][s(&leader["model"])].as_f64();
     let mut note = used.map_or_else(
         || "kvóta neznámá".to_owned(),
         |p| format!("využito {p:.0} %"),
     );
-    if used.is_some_and(|p| p >= 80.)
-        && workers
-            .iter()
-            .any(|m| !matches!(s(&m["provider"]), "claude" | "chatgpt"))
-    {
-        workers.retain(|m| !matches!(s(&m["provider"]), "claude" | "chatgpt"));
-        note.push_str(" · příprava přes zapnuté Free / Local");
+    if !preparation.is_empty() {
+        note.push_str(" · ");
+        note.push_str(preparation);
     }
     format!("Závěrečná kontrola · {estimate} · {note}")
 }

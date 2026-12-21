@@ -68,7 +68,13 @@ impl Counter {
     }
 }
 
-pub(super) fn draw(ui: &mut Ui, key: impl std::hash::Hash, value: u64, font: FontId) -> Response {
+pub(super) fn draw(
+    ui: &mut Ui,
+    key: impl std::hash::Hash,
+    value: u64,
+    font: FontId,
+    reduced: bool,
+) -> Response {
     let id = Id::new(("rolling-token-count", key));
     let now = ui.input(|i| i.time);
     let mut counter = ui.data(|d| d.get_temp::<Counter>(id)).unwrap_or_default();
@@ -87,7 +93,11 @@ pub(super) fn draw(ui: &mut Ui, key: impl std::hash::Hash, value: u64, font: Fon
     let color = ui.visuals().text_color();
     for (i, wheel) in counter.wheels.iter().enumerate() {
         let x = r.right() - (i as f32 + 0.5) * stride;
-        let position = wheel.position(now);
+        let position = if reduced {
+            wheel.to
+        } else {
+            wheel.position(now)
+        };
         let base = position.floor() as i32;
         let offset = position.fract();
         let digit = |n: i32, y: f32| {
@@ -103,7 +113,7 @@ pub(super) fn draw(ui: &mut Ui, key: impl std::hash::Hash, value: u64, font: Fon
         if offset > 0. {
             digit(base + 1, 1. - offset);
         }
-        if now < wheel.start + wheel.duration as f64 {
+        if !reduced && now < wheel.start + wheel.duration as f64 {
             ui.ctx().request_repaint();
         }
     }

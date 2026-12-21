@@ -68,8 +68,11 @@ impl App {
         self.stop = Arc::default();
         let stop = self.stop.clone();
         let ctx = ctx.clone();
+        let trace = self.classic.flow.start();
         self.info = "Obnovuji dokončené kroky…".into();
         std::thread::spawn(move || {
+            let wait = (chrono::Utc::now().timestamp() < until)
+                .then(|| trace.begin(flow::Phase::Delay, &V::Null));
             let mut last = -1;
             while chrono::Utc::now().timestamp() < until {
                 if stop.load(Ordering::Relaxed) {
@@ -88,10 +91,20 @@ impl App {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));
             }
-            let result = Job::resume(&db, &run, settings, &stop, |message| {
-                let _ = tx.send(Event::Progress(message));
-                ctx.request_repaint();
-            });
+            if let Some(wait) = wait {
+                wait.finish(true)
+            }
+            let result = Job::resume_traced(
+                &db,
+                &run,
+                settings,
+                &stop,
+                |message| {
+                    let _ = tx.send(Event::Progress(message));
+                    ctx.request_repaint();
+                },
+                trace,
+            );
             let _ = tx.send(Event::Done(result.map_err(|e| e.to_string())));
             ctx.request_repaint();
         });

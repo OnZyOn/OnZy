@@ -1,0 +1,710 @@
+//! Right sidebar. Timings are real. Replay steps through the recorded events,
+//! never rerunning a job, spending quota or reopening a tool.
+use super::*;
+use onzy::flow::{Model, Phase, Snapshot, Status, Step, Trace};
+use std::time::{Duration, Instant};
+mod beams;
+use beams::Mode;
+
+#[derive(Default)]
+pub(super) struct Panel {
+    pub trace: Trace,
+    animation: beams::Animation,
+    details: bool,
+    demo: bool,
+    chosen: Option<Instant>,
+    viewed: Option<Instant>,
+    selected: Option<u64>,
+    advance: Option<f64>,
+    preview: Option<Snapshot>,
+}
+fn clock(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+fn tint(model: &Model, dark: bool) -> Color32 {
+    let service = match model.provider.as_str() {
+        "claude" => 0,
+        "chatgpt" => 1,
+        "local" => 3,
+        _ => 2,
+    };
+    orbit::color_for(service, &model.name, dark)
+}
+fn name(m: &Model) -> &str {
+    model_label(&m.name, m.provider == "local", || {
+        local::catalog()
+            .iter()
+            .find(|row| row["source"] == m.name)
+            .map(|row| s(&row["name"]))
+            .unwrap_or(&m.name)
+    })
+}
+fn step_color(row: &Step, dark: bool) -> Color32 {
+    if let Some(model) = &row.model {
+        return tint(model, dark);
+    }
+    match row.phase {
+        Phase::Approval(_) | Phase::Delay => color(dark, 0xa65e08, 0xffbd59),
+        _ => color(dark, 0x7650cd, 0xb99afa),
+    }
+}
+fn active(view: &Snapshot, selected: Option<u64>) -> Vec<&Step> {
+    let time = selected
+        .and_then(|id| view.steps.iter().find(|e| e.id == id))
+        .map(|e| e.start);
+    view.steps
+        .iter()
+        .filter(|e| match time {
+            None => e.status == Status::Running,
+            Some(t) => {
+                Some(e.id) == selected
+                    || (e.status != Status::Skipped
+                        && e.start <= t
+                        && e.end.is_some_and(|end| end > t))
+            }
+        })
+        .collect()
+}
+fn mode(status: Status, running: &[&Step]) -> Mode {
+    if running
+        .iter()
+        .any(|e| matches!(e.phase, Phase::Approval(_) | Phase::Delay))
+    {
+        return Mode::Wait;
+    }
+    let Some(top) = running.iter().max_by_key(|s| s.start) else {
+        return match status {
+            Status::Done => Mode::Done,
+            Status::Stopped => Mode::Stopped,
+            Status::Failed => Mode::Failed,
+            _ => Mode::Idle,
+        };
+    };
+    match top.phase {
+        Phase::Plan => Mode::Plan,
+        Phase::Work(_, kind)
+            if running.len() > 1
+                && running.iter().all(|s| {
+                    matches!(s.phase,Phase::Work(_,k) if k==kind) && s.after == top.after
+                }) =>
+        {
+            Mode::Parallel
+        }
+        Phase::Work(..) => Mode::Branch,
+        Phase::Independent => Mode::Verify,
+        Phase::Review => Mode::Merge,
+        Phase::Tool(_) => Mode::Request,
+        _ => Mode::Single,
+    }
+}
+fn dependencies(e: &Step) -> String {
+    e.after
+        .iter()
+        .map(|n| format!("#{n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+fn heading(mode: Mode, running: &[&Step]) -> &'static str {
+    match mode {
+        Mode::Idle => "Příprava",
+        Mode::Plan => "Rozdělení úkolu",
+        Mode::Branch if running.len() > 1 => "Rozdělená práce",
+        Mode::Branch => "Dílčí úkol",
+        Mode::Parallel => "Souběžná práce",
+        Mode::Verify => "Nezávislé řešení",
+        Mode::Merge => "Závěrečná kontrola",
+        Mode::Wait if running.iter().any(|s| s.phase == Phase::Delay) => "Odložený start",
+        Mode::Wait => "Čeká na schválení",
+        Mode::Done => "Dokončeno",
+        Mode::Stopped => "Zastaveno",
+        Mode::Failed => "Chyba",
+        _ => running
+            .iter()
+            .max_by_key(|e| e.start)
+            .map_or("Příprava", |e| e.phase.label()),
+    }
+}
+fn status_name(state: Status) -> &'static str {
+    match state {
+        Status::Pending => "Čeká",
+        Status::Running => "Probíhá",
+        Status::Done => "Hotovo",
+        Status::Failed => "Chyba",
+        Status::Stopped => "Zastaveno",
+        Status::Skipped => "Vynecháno",
+    }
+}
+
+impl Panel {
+    pub fn start(&mut self) -> Trace {
+        self.trace = Trace::start();
+        self.chosen = None;
+        self.selected = None;
+        self.advance = None;
+        self.preview = None;
+        self.demo = false;
+        self.trace.clone()
+    }
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        connections: &Trace,
+        local: &Trace,
+        settings: &V,
+        stop: &AtomicBool,
+    ) {
+        let dark = ui.visuals().dark_mode;
+        let reduced = settings["reduceMotion"] == true;
+        let mut views = [
+            (
+                "Úloha",
+                self.preview.clone().or_else(|| self.trace.snapshot()),
+            ),
+            ("Konektory", connections.snapshot()),
+            ("Local", local.snapshot()),
+        ]
+        .into_iter()
+        .filter_map(|(label, snapshot)| snapshot.map(|snap| (label, snap)))
+        .collect::<Vec<_>>();
+        views.sort_by_key(|(_, s)| std::cmp::Reverse((s.end.is_none(), s.born)));
+        if views.is_empty() {
+            ui.add_space(ui.available_height() * 0.31);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("Zatím žádná úloha").font(bold(15.)));
+                ui.add_space(4.);
+                ui.weak("Po odeslání zadání tu uvidíte, jak si modely rozdělí práci.");
+                ui.add_space(10.);
+                if ui.button("Přehrát ukázku").clicked() {
+                    self.preview("demo");
+                    self.viewed = self.preview.as_ref().map(|view| view.born);
+                    self.demo = true;
+                    self.details = false;
+                    self.selected = Some(1);
+                    self.advance = Some(ui.input(|i| i.time) + 1.55);
+                    ui.ctx().request_repaint();
+                }
+                ui.small("Bez volání modelů a spotřeby tokenů.");
+            });
+            return;
+        }
+        if self.demo {
+            let close = ui
+                .horizontal(|ui| {
+                    ui.strong("Ukázka · zkušební data");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.small_button("Zavřít").clicked()
+                    })
+                    .inner
+                })
+                .inner;
+            if close || views.len() > 1 {
+                self.demo = false;
+                self.preview = None;
+                self.advance = None;
+                self.selected = None;
+                ui.ctx().request_repaint();
+                return;
+            }
+        }
+        if views.len() > 1 {
+            ui.horizontal(|ui| {
+                for (title, v) in &views {
+                    let caption = if v.end.is_none() {
+                        format!("• {title}")
+                    } else {
+                        title.to_string()
+                    };
+                    let on = self.chosen.unwrap_or(views[0].1.born) == v.born;
+                    if ui
+                        .selectable_label(on, RichText::new(caption).size(12.))
+                        .clicked()
+                    {
+                        self.chosen = Some(v.born);
+                        self.selected = None;
+                        self.advance = None;
+                    }
+                }
+            });
+        }
+        let (source, view) = views
+            .iter()
+            .find(|(_, s)| self.chosen == Some(s.born))
+            .unwrap_or(&views[0]);
+        if self.chosen.is_some_and(|id| id != view.born) {
+            self.chosen = None;
+        }
+        // Step numbers start at one in every trace. An automatic source
+        // switch must never transfer a replay position to a different run.
+        if self.viewed.replace(view.born) != Some(view.born) {
+            self.selected = None;
+            self.advance = None;
+        }
+        let time = ui.input(|i| i.time);
+        let mut rows: Vec<_> = view.steps.iter().collect();
+        rows.sort_by_key(|s| (s.start, s.id));
+        let replayable = |e: &Step| !matches!(e.status, Status::Skipped | Status::Pending);
+        if view.end.is_none() {
+            self.advance = None;
+            self.selected = None;
+        }
+        if let Some(until) = self.advance {
+            if time >= until {
+                self.selected = rows
+                    .iter()
+                    .filter(|e| replayable(e))
+                    .skip_while(|e| Some(e.id) != self.selected)
+                    .nth(1)
+                    .map(|e| e.id);
+                self.advance = self.selected.map(|_| time + 1.55);
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
+        let running = active(view, self.selected);
+        let stage = mode(view.status, &running);
+        let is_main = *source == "Úloha";
+        let stopping = is_main && view.end.is_none() && stop.load(Ordering::Relaxed);
+        let muted = color(dark, 0x575958, 0xbdbdb7);
+        let title = if stopping {
+            "Zastavuji…"
+        } else {
+            heading(stage, &running)
+        };
+        let live = if view.end.is_none() {
+            live_models()
+        } else {
+            LiveModels::default()
+        };
+        if view.end.is_none() {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+        let elapsed = view.elapsed();
+        ui.add_space(4.);
+        let (header, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 21.), Sense::hover());
+        let p = ui.painter_at(header);
+        let stamp = p.text(
+            header.right_center(),
+            Align2::RIGHT_CENTER,
+            clock(elapsed),
+            FontId::proportional(12.5),
+            muted,
+        );
+        let mut line = text::LayoutJob::simple_singleline(
+            title.to_owned(),
+            bold(15.),
+            ui.visuals().text_color(),
+        );
+        line.wrap =
+            text::TextWrapping::truncate_at_width((stamp.left() - header.left() - 8.).max(1.));
+        let g = p.layout_job(line);
+        p.galley(
+            header.left_center() - vec2(0., g.size().y * 0.5),
+            g,
+            ui.visuals().text_color(),
+        );
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, title));
+        let wait = stage == Mode::Wait;
+        let quiet = running
+            .iter()
+            .filter(|e| !matches!(e.phase, Phase::Delay | Phase::Approval(_)))
+            .map(|e| {
+                let changed = e
+                    .model
+                    .as_ref()
+                    .and_then(|m| live.changed.get(&m.name))
+                    .map_or(e.start, |t| {
+                        t.saturating_duration_since(view.born).max(e.start)
+                    });
+                elapsed.saturating_sub(changed)
+            })
+            .min()
+            .unwrap_or_default();
+        if view.end.is_none() && !wait && !stopping && quiet.as_secs() >= 45 {
+            ui.add(
+                Label::new(
+                    RichText::new(format!("Bez nových údajů {} · stále čekám", clock(quiet)))
+                        .size(12.)
+                        .color(color(dark, 0x9d5a0e, 0xffbd59)),
+                )
+                .wrap(),
+            )
+            .on_hover_text(
+                "Model zatím neposlal další údaje. Některé služby je posílají až po dokončení.",
+            );
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            if ui
+                .selectable_label(!self.details, RichText::new("Mapa").size(12.))
+                .clicked()
+            {
+                self.details = false;
+            }
+            if ui
+                .selectable_label(
+                    self.details,
+                    RichText::new(format!("Kroky · {}", rows.len())).size(12.),
+                )
+                .clicked()
+            {
+                self.details = true;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if view.end.is_some() && rows.iter().any(|e| replayable(e)) {
+                    if self.selected.is_some() {
+                        if ui.small_button("Zpět").clicked() {
+                            self.selected = None;
+                            self.advance = None;
+                        } else if self.advance.is_some() {
+                            if ui.small_button("Pauza").clicked() {
+                                self.advance = None;
+                            }
+                        } else if ui.small_button("Dál").clicked() {
+                            self.advance = Some(time);
+                        }
+                    } else if ui
+                        .small_button("Přehrát")
+                        .on_hover_text("Pouze přehraje kroky bez volání modelů.")
+                        .clicked()
+                    {
+                        self.selected = rows.iter().find(|e| replayable(e)).map(|s| s.id);
+                        self.advance = Some(time + 1.55);
+                    }
+                } else if view.end.is_none()
+                    && is_main
+                    && !stopping
+                    && self.preview.is_none()
+                    && ui.small_button("Zastavit").clicked()
+                {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            });
+        });
+        ui.separator();
+        if self.selected.is_some() && !self.demo {
+            ui.small("Záznam · bez nových dotazů");
+        }
+        if !self.details {
+            if let Some(id) = self.animation.draw(
+                ui,
+                view,
+                self.selected,
+                reduced || stopping || self.selected.is_some() && self.advance.is_none(),
+            ) {
+                self.selected = (self.selected != Some(id)).then_some(id);
+                self.advance = None;
+            }
+            return;
+        }
+        if view.dropped > 0 {
+            ui.small(format!("Zobrazeno posledních {} kroků", rows.len()));
+        }
+        if view.end.is_none() {
+            rows.sort_by_key(|e| {
+                (
+                    match e.status {
+                        Status::Running if matches!(e.phase, Phase::Approval(_)) => 0,
+                        Status::Running => 1,
+                        Status::Pending => 2,
+                        _ => 3,
+                    },
+                    if e.end.is_some() {
+                        Duration::MAX - e.start
+                    } else {
+                        e.start
+                    },
+                )
+            });
+        }
+        ScrollArea::vertical()
+            .id_salt(("flow-timeline", view.born))
+            .auto_shrink([false, false])
+            .show_rows(ui, 43., rows.len(), |ui, range| {
+                for index in range {
+                    let step = rows[index];
+                    let selected = Some(step.id) == self.selected;
+                    let playable = view.end.is_some() && replayable(step);
+                    if row(
+                        ui,
+                        step,
+                        elapsed,
+                        selected,
+                        playable,
+                        live.tokens
+                            .get(step.model.as_ref().map_or("", |m| m.name.as_str()))
+                            .copied(),
+                    ) {
+                        self.selected = (!selected).then_some(step.id);
+                        self.advance = None;
+                    }
+                }
+            });
+    }
+}
+fn row(
+    ui: &mut Ui,
+    s: &Step,
+    elapsed: Duration,
+    selected: bool,
+    playable: bool,
+    tokens: Option<u64>,
+) -> bool {
+    let (r, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), 43.),
+        if playable {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let p = ui.painter_at(r);
+    let dark = ui.visuals().dark_mode;
+    let accent = step_color(s, dark);
+    let muted = color(dark, 0x575958, 0xbdbdb7);
+    let fg = ui.visuals().text_color();
+    let state = s.status;
+    let active = state == Status::Running;
+    if active || selected || (response.hovered() && playable) {
+        p.rect_filled(
+            r,
+            7,
+            if active || selected {
+                accent.gamma_multiply(if dark { 0.12 } else { 0.09 })
+            } else {
+                raised(ui)
+            },
+        );
+    }
+    let dot = r.left_center() + vec2(12., 0.);
+    let col = match state {
+        Status::Failed => color(dark, 0xc3362c, 0xff6863),
+        Status::Stopped | Status::Skipped => muted,
+        _ => accent,
+    };
+    p.circle_stroke(dot, 5., Stroke::new(1.3_f32, col));
+    if active || state == Status::Done {
+        p.circle_filled(dot, if active { 3.4 } else { 2.1 }, col);
+    }
+    if matches!(state, Status::Failed | Status::Stopped | Status::Skipped) {
+        p.line_segment(
+            [dot - vec2(2.4, 0.), dot + vec2(2.4, 0.)],
+            Stroke::new(1.4_f32, col),
+        );
+    }
+    let left = r.left() + 25.;
+    let right = r.right() - 7.;
+    let title = s.model.as_ref().map_or(s.phase.label(), name);
+    let kind = match s.phase {
+        Phase::Delay => "Časovač",
+        Phase::Approval(_) => "Schválení",
+        Phase::Tool(_) if s.model.is_none() => "Nástroj",
+        _ => s.phase.label(),
+    };
+    let state_label = if matches!(s.phase, Phase::Approval(_)) && active {
+        "Čeká na povolení"
+    } else {
+        status_name(state)
+    };
+    let after = if s.after.is_empty() {
+        String::new()
+    } else {
+        format!(" · po {}", dependencies(s))
+    };
+    let label = if let Some(n) = s.phase.number() {
+        format!("#{n} {kind}{after} · {state_label}")
+    } else {
+        format!("{kind} · {state_label}")
+    };
+    let d = s.end.unwrap_or(elapsed).saturating_sub(s.start);
+    let value = if matches!(state, Status::Pending | Status::Skipped) {
+        "—".to_string()
+    } else if d.as_secs() == 0 && !active {
+        "< 1 s".into()
+    } else {
+        clock(d)
+    };
+    let stamp = p.text(
+        pos2(right, r.top() + 13.),
+        Align2::RIGHT_CENTER,
+        value,
+        FontId::monospace(11.5),
+        muted,
+    );
+    let put = |text: &str, font: FontId, y, ink, width: f32| {
+        let mut line = text::LayoutJob::simple_singleline(text.to_owned(), font, ink);
+        line.wrap = text::TextWrapping::truncate_at_width(width.max(1.));
+        let g = p.layout_job(line);
+        p.galley(pos2(left, r.top() + y - g.size().y * 0.5), g, ink);
+    };
+    put(
+        title,
+        bold(13.),
+        13.,
+        if state == Status::Pending { muted } else { fg },
+        stamp.left() - left - 4.,
+    );
+    let mut width = right - left;
+    if active && let Some(n) = tokens {
+        let b = p.text(
+            pos2(right, r.top() + 30.),
+            Align2::RIGHT_CENTER,
+            format!("≈{n} tok."),
+            FontId::proportional(11.),
+            muted,
+        );
+        width = b.left() - left - 4.;
+    }
+    put(
+        &label,
+        FontId::proportional(11.5),
+        30.,
+        if state == Status::Failed { col } else { muted },
+        width,
+    );
+    let response = response.on_hover_text(format!("{title}\n{label}\nZačátek +{}", clock(s.start)));
+    playable && response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
+impl Panel {
+    // Self-contained example for the empty state and offline screenshot tests.
+    pub fn preview(&mut self, mode: &str) {
+        if mode == "idle" {
+            return;
+        }
+        let mut view = Trace::start().snapshot().unwrap();
+        let m = |provider: &str, name: &str| Model {
+            provider: provider.into(),
+            name: name.into(),
+        };
+        let leader = m("claude", "opus");
+        view.leader = Some(leader.clone());
+        let mut steps = Vec::new();
+        let mut add = |phase, model, start, end: Option<u64>, status| {
+            steps.push(Step {
+                id: steps.len() as u64 + 1,
+                phase,
+                model,
+                start: Duration::from_secs(start),
+                end: end.map(Duration::from_secs),
+                status,
+                after: vec![],
+                batch: usize::from(phase.number().is_some()),
+            });
+        };
+        let open = mode == "plan";
+        add(
+            Phase::Plan,
+            Some(leader.clone()),
+            0,
+            (!open).then_some(4),
+            if open { Status::Running } else { Status::Done },
+        );
+        if !open {
+            let working = matches!(mode, "branch" | "parallel" | "quiet");
+            for (i, model) in [
+                m("chatgpt", "gpt-6.2-sol"),
+                m("gemini", "gemini-helium-medium"),
+                m("local", "gpt-oss:20b"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let kind = if matches!(mode, "branch" | "demo") {
+                    ["Programování", "Analýza", "Psaní"][i]
+                } else {
+                    "Analýza"
+                };
+                add(
+                    Phase::Work(i + 1, kind),
+                    Some(model),
+                    4,
+                    (!working).then_some(8 + i as u64),
+                    if working {
+                        Status::Running
+                    } else {
+                        Status::Done
+                    },
+                );
+            }
+            if matches!(mode, "branch" | "demo") {
+                let demo = mode == "demo";
+                add(
+                    Phase::Work(4, "Kontrola"),
+                    Some(m("local", "ministral-3:3b")),
+                    if demo { 11 } else { 4 },
+                    demo.then_some(13),
+                    if demo { Status::Done } else { Status::Pending },
+                );
+            }
+            if matches!(mode, "verify" | "review" | "done" | "error") {
+                add(
+                    Phase::Independent,
+                    Some(m("claude", "sonnet")),
+                    11,
+                    (mode != "verify").then_some(14),
+                    if mode == "verify" {
+                        Status::Running
+                    } else {
+                        Status::Done
+                    },
+                );
+            }
+            if matches!(mode, "review" | "done" | "error" | "demo") {
+                let end = mode != "review";
+                view.status = if mode == "error" {
+                    Status::Failed
+                } else if end {
+                    Status::Done
+                } else {
+                    Status::Running
+                };
+                add(
+                    Phase::Review,
+                    Some(leader),
+                    14,
+                    end.then_some(17),
+                    view.status,
+                );
+                view.end = end.then_some(Duration::from_secs(17));
+            }
+            if mode == "tool" {
+                add(
+                    Phase::Tool("Playwright · čtení"),
+                    None,
+                    12,
+                    None,
+                    Status::Running,
+                );
+            }
+            if mode == "wait" {
+                add(
+                    Phase::Approval("Playwright"),
+                    None,
+                    12,
+                    None,
+                    Status::Running,
+                );
+            }
+        }
+        if matches!(mode, "branch" | "demo") {
+            steps[4].after = vec![1, 2];
+            steps[4].batch = 2;
+        }
+        view.steps = Arc::new(steps);
+        view.born -= Duration::from_secs(match mode {
+            "plan" => 3,
+            "quiet" => 65,
+            "verify" => 13,
+            _ => 17,
+        });
+        self.preview = Some(view);
+    }
+}
+
+#[cfg(test)]
+mod tests;

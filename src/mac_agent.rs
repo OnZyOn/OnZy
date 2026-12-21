@@ -30,6 +30,7 @@ fn consent(
         } else {
             "Potvrďte znovu · změny mohou být nevratné"
         };
+        let wait = job.trace.begin(flow::Phase::Approval("Agent"), &V::Null);
         tx.send(interactive::Approval {
             message: format!("{title}\n{kind}\n{message}"),
             reply,
@@ -44,6 +45,7 @@ fn consent(
                 Err(_) => {}
             }
         };
+        wait.finish(ok);
         let mut audit = system::regular_file(&db.0.join("agent-audit.jsonl"), true)?;
         writeln!(
             audit,
@@ -233,7 +235,9 @@ pub fn execute(
     r["proposals"] = json!([]);
     r["wholeMac"] = json!(true);
     progress("Zálohuji projekty".into());
-    let snap = backup::Snapshot::capture(db, r, stop)?;
+    let snap = job.trace.tool("Záloha projektu", || {
+        backup::Snapshot::capture(db, r, stop)
+    })?;
     let result = (|| -> Result<String> {
         let mut prompt = crate::reliability::header(&job.settings)
             + &format!(
@@ -259,14 +263,16 @@ pub fn execute(
                 if stop.load(Ordering::Relaxed) {
                     return Err("Zastaveno".into());
                 }
-                match provider::ask(
-                    model,
-                    engine::effort(&job.settings),
-                    &prompt,
-                    None,
-                    &[],
-                    stop,
-                ) {
+                match job.trace.measure(flow::Phase::Answer, model, || {
+                    provider::ask(
+                        model,
+                        engine::effort(&job.settings),
+                        &prompt,
+                        None,
+                        &[],
+                        stop,
+                    )
+                }) {
                     Ok(reply) => {
                         db.record(model, &reply.usage)?;
                         next = Some((model, reply));
@@ -289,7 +295,14 @@ pub fn execute(
             if kind == "finish" {
                 return Ok(s(&v["text"]).to_owned());
             }
-            let output = action(job, db, &root, &v, stop)?;
+            let label = match kind {
+                "list_directory" => "Agent · obsah složky",
+                "read_text" => "Agent · čtení",
+                "write_text" => "Agent · zápis",
+                "terminal" => "Agent · terminál",
+                _ => "Agent",
+            };
+            let output = job.trace.tool(label, || action(job, db, &root, &v, stop))?;
             prompt.push_str(&format!(
                 "\nAkce {v}\nVýstup {:?}",
                 output.chars().take(24000).collect::<String>()

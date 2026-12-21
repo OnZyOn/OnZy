@@ -131,8 +131,24 @@ impl Orbit {
                 .advance(ring.active, dt);
         }
     }
-    pub fn draw(&mut self, ui: &mut Ui, rings: &[Ring], busy: bool, listening: bool) -> bool {
+    pub fn draw(
+        &mut self,
+        ui: &mut Ui,
+        rings: &[Ring],
+        busy: bool,
+        listening: bool,
+        reduced: bool,
+    ) -> bool {
         self.sync(rings, ui.input(|i| i.time));
+        if reduced {
+            for ring in rings {
+                if let Some(m) = self.motions.get_mut(ring.name) {
+                    m.phase = 0.;
+                    m.energy = if ring.active { 1. } else { 0. };
+                    m.velocity = 0.;
+                }
+            }
+        }
         let size = (ui.available_height() - 25.).clamp(115., 166.);
         let radius = size * 0.36;
         let peak = self.motions.values().map(|m| m.energy).fold(0., f32::max);
@@ -200,13 +216,15 @@ impl Orbit {
                 response
             })
             .inner;
-        ui.ctx().request_repaint_after(Duration::from_millis(
-            if peak > 0.01 || rings.iter().any(|r| r.active) {
-                16
-            } else {
-                33
-            },
-        ));
+        if !reduced && !rings.is_empty() && ui.input(|i| i.focused) {
+            ui.ctx().request_repaint_after(Duration::from_millis(
+                if peak > 0.01 || rings.iter().any(|r| r.active) {
+                    16
+                } else {
+                    50
+                },
+            ));
+        }
         if busy {
             false
         } else {

@@ -156,6 +156,26 @@ fn quotas(db: &Store) -> Result<()> {
         reliability::budget(db, "test", &cfg(status), &leader, &mut workers).contains("neznámá"),
         "Neznámá kvóta",
     )?;
+    let paid = json!({"provider":"chatgpt","model":"test"});
+    let free = json!({"provider":"gemini","model":"test"});
+    let mut group = vec![paid.clone(), free.clone(), local.clone()];
+    let economy = json!({"economyWorkers":true});
+    reliability::budget(db, "test", &json!({}), &leader, &mut group);
+    require(group.len() == 3, "Změna pracovníků bez požadavku")?;
+    reliability::budget(db, "test", &economy, &leader, &mut group);
+    require(
+        group == [free.clone(), local.clone()],
+        "Úsporná příprava zapojila placený model",
+    )?;
+    group = vec![paid.clone(), local.clone()];
+    reliability::budget(db, "test", &economy, &free, &mut group);
+    require(
+        group == [local.clone()],
+        "Volba Free nezachovala úspornou přípravu",
+    )?;
+    group = vec![paid.clone()];
+    reliability::budget(db, "test", &economy, &leader, &mut group);
+    require(group == [paid], "Úsporná příprava rozšířila výběr")?;
     let restricted = json!({"effort":"High","_resumeModels":[local]});
     require(
         !engine::selected(&restricted, "claude", "opus"),
@@ -275,8 +295,76 @@ fn connectors_check(_: &Store) -> Result<()> {
         "Nejednoznačná diagnostika",
     )
 }
+fn flow_check(db: &Store) -> Result<()> {
+    use flow::{Phase, Status, Trace};
+    let mut job = sample();
+    job.trace = Trace::start();
+    let mut run = start(&job);
+    let trace = &job.trace;
+    job.work_using(
+        db,
+        &AtomicBool::new(false),
+        &|_| {},
+        &mut run,
+        Some(&|model, q| {
+            let snapshot = trace.snapshot().ok_or("Chybí živý přehled")?;
+            let active = snapshot
+                .steps
+                .iter()
+                .find(|e| e.status == Status::Running)
+                .ok_or("Prázdný přehled aktivních modelů")?;
+            require(
+                active
+                    .model
+                    .as_ref()
+                    .is_some_and(|who| who.name == model["model"]),
+                "Nesprávný model v přehledu",
+            )?;
+            if q.contains("Rozděl úkol jako koordinátor") {
+                require(active.phase == Phase::Plan, "Chybí rozdělení")?;
+                return reply(&plan(2));
+            }
+            if q.contains("Proveď tento krok: Úsek 1") {
+                require(
+                    snapshot.steps.iter().any(|e| {
+                        e.phase.number() == Some(2) && e.status == Status::Pending && e.after == [1]
+                    }),
+                    "Chybí návaznost druhého kroku",
+                )?;
+            }
+            reply("zkušební odpověď")
+        }),
+    )?;
+    trace.finish(Status::Done);
+    let view = trace.snapshot().ok_or("Chybí záznam")?;
+    require(
+        view.leader.is_some()
+            && view.steps.len() == 5
+            && view.steps[3].phase == Phase::Independent
+            && view.steps[4].phase == Phase::Review
+            && view
+                .steps
+                .iter()
+                .all(|s| s.status == Status::Done && s.end.is_some()),
+        "Nedokončený průběh",
+    )?;
+    let interrupted = Trace::start();
+    let tool = interrupted.begin(Phase::Tool("Playwright · čtení"), &V::Null);
+    let approval = interrupted.begin(Phase::Approval("Playwright"), &V::Null);
+    interrupted.finish(Status::Stopped);
+    tool.finish(true);
+    drop(approval);
+    require(
+        interrupted.snapshot().is_some_and(|v| {
+            v.status == Status::Stopped && v.steps.iter().all(|s| s.status == Status::Stopped)
+        }),
+        "Pozdní odpověď přepsala zastavení",
+    )
+}
+
 type Check = (&'static str, fn(&Store) -> Result<()>);
-const CASES: [Check; 7] = [
+const CASES: &[Check] = &[
+    ("Průběh · rozdělení, ověření a zastavení", flow_check),
     ("Obnova po čtyřech krocích", recovery),
     ("Připojení · místní test HTTP a oprávnění", connectors_check),
     ("5 h a týdenní limit · rezerva", quotas),
@@ -285,6 +373,7 @@ const CASES: [Check; 7] = [
     ("Dokument · 150 snímků a změna obsahu", documents::exercise),
     ("Diktát · české úseky a koncept bez mikrofonu", speech),
 ];
+pub(crate) const COUNT: usize = CASES.len();
 pub(crate) fn run(stop: &AtomicBool, progress: &impl Fn(String)) -> Vec<V> {
     let mut rows = Vec::new();
     for (name, check) in CASES {
@@ -305,8 +394,8 @@ pub(crate) fn run(stop: &AtomicBool, progress: &impl Fn(String)) -> Vec<V> {
     rows
 }
 #[test]
-fn seven_production_checks() {
+fn production_checks() {
     let rows = run(&AtomicBool::new(false), &|_| {});
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), CASES.len());
     assert!(rows.iter().all(|v| v["ok"] == true), "{rows:#?}");
 }

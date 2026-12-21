@@ -566,6 +566,16 @@ pub fn generate(
     input: Option<&Path>,
     stop: &AtomicBool,
 ) -> Result<String> {
+    generate_traced(&flow::Trace::default(), db, group, prompt, input, stop)
+}
+pub fn generate_traced(
+    trace: &flow::Trace,
+    db: &Store,
+    group: &str,
+    prompt: &str,
+    input: Option<&Path>,
+    stop: &AtomicBool,
+) -> Result<String> {
     if matches!(group, "3D" | "Řeč na text") && !input.is_some_and(Path::is_file) {
         return Err("Vyberte vstupní soubor".into());
     }
@@ -575,8 +585,9 @@ pub fn generate(
     let items = inventory(db);
     let m = select(&items, group, prompt, input.is_some(), memory())
         .ok_or("Chybí stažený model s kompatibilním prostředím.")?;
+    let model = json!({"provider":"local","model":m["source"]});
+    trace.measure(flow::Phase::Tool("Local · generování"),&model,||{
     if group == "Text" {
-        let model = json!({"provider":"local","model":m["source"]});
         let reply = ask(&model, Effort::Free, prompt, None, &[], stop)?;
         db.record(&model, &reply.usage)?;
         return Ok(reply.text);
@@ -626,6 +637,7 @@ pub fn generate(
         return Ok(fs::read_to_string(output)?);
     }
     Ok(output.display().to_string())
+    })
 }
 
 #[cfg(test)]
