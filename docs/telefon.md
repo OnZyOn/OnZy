@@ -2,6 +2,12 @@
 
 Telefon ovládá běžící OnZy na počítači. Otevřete odkaz z QR kódu v běžném okně Safari nebo Chromu. Modely i historie zůstávají na počítači, online služby dostávají zadání stejně jako u úkolu z počítače.
 
+| Chaty | Modely | Průběh |
+| :---: | :---: | :---: |
+| ![Výběr chatu a složky](telefon-chats.png) | ![Řídicí model, kvóty a tokeny](telefon-models.png) | ![Tři souběžné úlohy](telefon-flow.png) |
+
+Snímky obrazovky používají ukázková data.
+
 ## Vzdáleně přes ZeroTier
 
 1. V [ZeroTieru](https://docs.zerotier.com/start/) připojte a schvalte telefon i počítač v jedné soukromé síti. Oba musí mít soukromou IPv4 ve stejné podsíti. Pro první párování musí OnZy najít na počítači právě jednu vyhovující adresu ZeroTieru.

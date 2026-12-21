@@ -1,12 +1,16 @@
-# OnZy 0.6.3 · macOS & Windows
+# OnZy 0.6.5 Preview · macOS & Windows
 
-**English** · OnZy is a Rust desktop app for working with multiple AI models. A new profile starts with English selected. Pick **English (EN)** or **Čeština (CZ)** before connecting any services. Change it anytime in **Settings → General → App language**. The paired phone follows your desktop. Switching languages keeps your chats, custom prompts and project rules intact.
+[**Download · Stáhnout 0.6.5 Preview**](https://github.com/OnZyOn/OnZy/releases/tag/v0.6.5) · [Stable · Stabilní vydání](https://github.com/OnZyOn/OnZy/releases/latest) · [Telefon a ZeroTier](docs/telefon.md)
+
+**English** · OnZy is a Rust desktop app for working with multiple AI models. A new profile starts with English selected. Choose your language before connecting services. This preview includes English, Czech, German, Spanish and French. Change it anytime in **Settings → General → App language**. The paired phone follows your desktop. Switching languages keeps your chats, custom prompts and project rules intact.
 
 **Čeština** · Před připojením služeb si u nového profilu vyberete jazyk. Výchozí volbou je angličtina. Starší české profily si zachovají češtinu. Jazyk změníte v **Nastavení → Obecné → Jazyk aplikace**. Připojený telefon přepne jazyk spolu s počítačem.
 
 **Phone · Telefon** · Pair one browser in **Settings → Phone** on trusted Wi-Fi or a private ZeroTier network. Optional 30-day remote access reconnects when OnZy starts. Keep the computer awake and the desktop app running. [Návod pro telefon, vzdálený přístup a kontrolu spojení](docs/telefon.md)
 
-**OnZy 0.6.3 je multiplatformní aplikace v Rustu.**
+V prohlížeči telefonu můžete pokračovat v chatu, měnit Effort i modely, používat šablony, sledovat průběh úloh a upravovat Bibli projektu. V **Nastavení → Telefon** vyberte Wi-Fi nebo ZeroTier a naskenujte jednorázový QR kód.
+
+**OnZy 0.6.5 Preview je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
 
@@ -72,7 +76,7 @@ OnZy pracuje se službami a oprávněními, které [Claude Code](https://code.cl
 
 ## Instalace na Macu
 
-Pro macOS 26 a novější na čipech Apple Silicon si v [posledním vydání](https://github.com/OnZyOn/OnZy/releases/latest) vyberte jednu z následujících možností podle dostupných souborů.
+Pro macOS 26 a novější na čipech Apple Silicon si ve [vydání 0.6.5 Preview](https://github.com/OnZyOn/OnZy/releases/tag/v0.6.5) vyberte jednu z následujících možností podle dostupných souborů.
 
 - **macOS-Installer.zip** – rozbalte archiv. Nejdříve otevřete **1 – Začněte zde** a poté přiložený PKG.
 - **PKG** – otevřete instalační balíček a zvolte **Pokračovat → Instalovat**. Instalátor umístí OnZy do Aplikací. Může vyžadovat potvrzení správce.
@@ -94,7 +98,7 @@ Pokud systém hlásí škodlivý kód nebo poškozený soubor, zastavte instalac
 
 ## Windows 10 a 11
 
-Spusťte `OnZy-0.6.3-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
+Spusťte `OnZy-0.6.5-Windows-x64-Setup.exe` nebo rozbalte přenosný ZIP a spusťte `OnZy.exe`. [Návod, požadavky a rozdíly oproti Macu](WINDOWS.md).
 
 Na Windows s Rustem a Microsoft C++ Build Tools sestavíte vývojovou verzi pomocí `cargo build --locked --release`. Pro média spusťte také `cargo build --manifest-path media/Cargo.toml --locked --release` a zkopírujte `media/target/release/onzy_media.dll` jako `target/release/onzy_media.pyd`. Testy spustíte přes `cargo test --locked --release`.
 
@@ -102,11 +106,11 @@ Pro vytvoření instalátoru a ZIPu na Macu potřebujete MinGW-w64, NSIS, Python
 
 ## Zkušební jazyky
 
-Příští verze přidá němčinu, španělštinu a francouzštinu. Náhled všech pěti jazyků spustíte příkazem `cargo run --release --locked --features preview-languages`. Pro sestavení náhledu nastavte před spuštěním skriptu `scripts/build-app.sh` nebo `scripts/build-windows.sh` proměnnou `ONZY_PREVIEW_LANGUAGES=1`. Náhled otestujete přes `cargo test --release --locked --features preview-languages`. Jazykový balíček funguje bez připojení k internetu. Vlastní texty a hlášení externích služeb zůstávají v původním jazyce.
+Instalátory 0.6.5 Preview obsahují vedle angličtiny a češtiny i němčinu, španělštinu a francouzštinu. Náhled všech pěti jazyků spustíte příkazem `cargo run --release --locked --features preview-languages`. Pro sestavení náhledu nastavte před spuštěním skriptu `scripts/build-app.sh` nebo `scripts/build-windows.sh` proměnnou `ONZY_PREVIEW_LANGUAGES=1`. Náhled otestujete přes `cargo test --release --locked --features preview-languages`. Jazykový balíček funguje bez připojení k internetu. Vlastní texty a hlášení externích služeb zůstávají v původním jazyce.
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.3.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.5.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -121,7 +125,7 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Verze 0.6.3 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.6.5 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
 ## Modely a stahování
 
