@@ -6,6 +6,17 @@ OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální mo
 
 ![Hlavní okno OnZy](docs/onzy.png)
 
+## Videa ze záložky Průběh
+
+Kliknutím na náhled stáhnete celé video ve formátu MP4. První dvě ukázky používají zkušební data. Třetí přehrává skutečný průběh úlohy na třech místních modelech, zrychlený 3×.
+
+| Souběžná práce | Pět způsobů spolupráce | Tři místní modely |
+| :---: | :---: | :---: |
+| [![Opus rozdělí úkol mezi tři modely a na konci zkontroluje výsledek](docs/prubeh-soubeh.gif)](https://github.com/OnZyOn/OnZy/releases/download/v0.6.2/OnZy-0.6.2-prubeh.mp4) | [![Sonnet a Gemini nejprve odpoví samostatně a potom si navzájem zkontrolují odpovědi](docs/prubeh-kontrola.gif)](https://github.com/OnZyOn/OnZy/releases/download/v0.6.2/OnZy-0.6.2-ukazky.mp4) | [![Gemma a Ministral se vystřídají při práci a gpt-oss převezme závěrečnou kontrolu](docs/prubeh-local.gif)](https://github.com/OnZyOn/OnZy/releases/download/v0.6.2/OnZy-0.6.2-Local.mp4) |
+| [Rozdělení úkolu · 11 s](https://github.com/OnZyOn/OnZy/releases/download/v0.6.2/OnZy-0.6.2-prubeh.mp4) | [Všechny scénáře · 50 s](https://github.com/OnZyOn/OnZy/releases/download/v0.6.2/OnZy-0.6.2-ukazky.mp4) | [Záznam testu · 27 s](https://github.com/OnZyOn/OnZy/releases/download/v0.6.2/OnZy-0.6.2-Local.mp4) |
+
+V prostředním videu začíná každých deset sekund další scénář. V čase **0:10** si dva modely kontrolují odpovědi, v **0:20** se zapojí Playwright a Graphify, v **0:30** přichází nezávislý druhý názor a v **0:40** přebírá úkol náhradní model.
+
 ## Bible projektu
 
 V pravém panelu vedle **Průběhu** otevřete **Bibli**. Nahoře vidíte název složky OnZy. Každý požadavek napište na samostatný řádek a zvolte **Přidat** nebo stiskněte Enter. Shift + Enter vloží nový řádek. Najednou můžete vložit několik bodů. Celkový limit je 4 096 znaků.
@@ -17,7 +28,7 @@ V pravém panelu vedle **Průběhu** otevřete **Bibli**. Nahoře vidíte název
 
 ## Průběh úlohy v OnZy 0.6.2
 
-V pravém panelu zvolte **Průběh → Mapa**. V prázdném panelu klikněte na **Přehrát ukázku**, po dokončení úlohy na **Ukázka**. V horní nabídce si vyberte rozdělení práce, vzájemnou kontrolu dvou modelů, použití nástrojů, druhý názor nebo převzetí úkolu náhradním modelem. [Prohlédněte si všech pět ukázek ve videu](https://github.com/OnZyOn/OnZy/releases/download/v0.6.2/OnZy-0.6.2-ukazky.mp4).
+V pravém panelu zvolte **Průběh → Mapa**. V prázdném panelu klikněte na **Přehrát ukázku**, po dokončení úlohy na **Ukázka**. V horní nabídce si vyberte jeden z pěti scénářů z [videa](#videa-ze-záložky-průběh).
 
 Ukázky přehrávají připravené události a nemění výběr modelů ani nastavení. **Zavřít** vás vrátí k vlastnímu záznamu. Když odešlete nový úkol, ukázku nahradí skutečné události. Počet modelů a postup při práci určuje plán úlohy a dostupné služby.
 
