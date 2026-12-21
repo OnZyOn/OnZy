@@ -12,7 +12,7 @@ Snímky obrazovky používají ukázková data.
 
 1. V [ZeroTieru](https://docs.zerotier.com/start/) připojte a schvalte telefon i počítač v jedné soukromé síti. Oba musí mít soukromou IPv4 ve stejné podsíti. Pro první párování musí OnZy najít na počítači právě jednu vyhovující adresu ZeroTieru.
 2. V OnZy otevřete ikonu telefonu nebo **Nastavení → Telefon**. Zvolte **ZeroTier**. Pokud má přístup přežít restart aplikace, ještě před párováním zaškrtněte **Přístup 24/7 na 30 dní**.
-3. Vyberte **Spárovat telefon na 5 minut**. Pět minut platí pro jednorázový QR kód. **Otestovat spojení** ověří server z počítače. Příchozí spojení povolujte pouze aplikaci OnZy. [Nastavení firewallu na Macu](https://support.apple.com/en-euro/guide/mac-help/mh34041/mac)
+3. Vyberte **Zobrazit QR kód pro párování**. Jednorázový kód platí pět minut. **Otestovat spojení** ověří server z počítače. Příchozí spojení povolujte pouze aplikaci OnZy. [Nastavení firewallu na Macu](https://support.apple.com/en-euro/guide/mac-help/mh34041/mac)
 4. Naskenujte QR kód telefonem. Po zobrazení chatů si ve stejném prohlížeči uložte záložku na zobrazenou adresu končící `:47304/`. Párovací odkaz s kódem za znakem `#` nikomu neposílejte.
 5. Ověřte vzdálený přístup. Vypněte v telefonu Wi-Fi, ponechte mobilní data a ZeroTier zapnuté a otevřete záložku. V **Modelech** přepněte zobrazení z dneška na měsíc. Počítač má v nastavení telefonu zobrazit připojení. Pro ověření obousměrného přenosu změňte Effort, ověřte volbu na počítači a vraťte ji zpět. Test nevyžaduje odeslání placeného zadání.
 

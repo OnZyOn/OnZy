@@ -22,6 +22,7 @@ select{font-size:15px;max-width:100%;padding:0 6px;border-radius:12px;background
 main{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 16px}
 h1{font-size:clamp(23px,6.6vw,29px);line-height:1.2;letter-spacing:-.7px;margin:20px 0 14px;font-weight:680;overflow-wrap:anywhere}
 h2{font-size:16px;margin:18px 0 7px}.heading{justify-content:space-between;flex-wrap:wrap}
+section>.heading{margin:12px 0 9px}section>.heading h1{margin:0}
 small,.hint,.note,.steps,.explain,#clock,#rulesHint{font-size:14px;color:var(--soft)}
 .hint{text-align:center;margin:15% auto;max-width:340px}
 .search{padding:0 12px;background:var(--tint);border-radius:13px;color:var(--soft);margin-bottom:10px}.search input{color:var(--ink);flex:1;height:44px}.search svg{width:19px}
@@ -42,7 +43,10 @@ pre,code{font-family:ui-monospace,Menlo,Consolas,monospace}code{font-size:.92em}
 [aria-pressed=true] .tick{background:var(--blue);color:var(--bg)}.tokens,#clock,#length{font-variant-numeric:tabular-nums;font-size:14px;color:var(--soft)}
 .limits{padding:8px 0;font-size:13px;overflow-wrap:anywhere;color:var(--soft)}progress{display:block;width:100%;height:6px;margin:6px 0 10px}
 #rulesText{display:block;resize:vertical;border-radius:10px;background:var(--bg);width:100%;padding:10px}
-#rules .heading{margin-top:10px}#length{margin-right:auto}.primary,.minor{padding:0 12px;color:var(--blue);font-weight:600;border-radius:12px}.primary{background:var(--focus)}
+@media(max-height:680px){#rulesText{height:clamp(96px,calc(100dvh - 460px),200px)}}
+#rules .heading{display:grid;grid-template-columns:1fr auto auto;margin-top:10px}
+@media(max-width:430px){#rules .heading{grid-template-columns:1fr 1fr;gap:6px}#length{grid-column:1/-1}#rules .heading button{padding-inline:6px;overflow-wrap:anywhere}}
+.primary,.minor{padding:0 12px;color:var(--blue);font-weight:600;border-radius:12px}.primary{background:var(--focus)}
 #timeline{margin-top:12px}.step small{margin-left:auto;text-align:right}.step.running{font-weight:650}
 #diagram svg{width:100%;height:auto;max-height:50dvh;overflow:visible}
 #diagram text{fill:var(--ink);stroke:none;font-size:12px;font-weight:550}

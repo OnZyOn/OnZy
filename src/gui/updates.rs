@@ -323,7 +323,7 @@ impl Updates {
                             });
                         }
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button(tr("Později")).clicked() {
                             close = true;
                         }

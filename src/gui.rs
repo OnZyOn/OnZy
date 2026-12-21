@@ -113,10 +113,14 @@ pub(crate) fn control_spacing(ui: &mut Ui) {
 pub(crate) fn modal_heading(ui: &mut Ui, title: &str) -> bool {
     ui.horizontal_top(|ui| {
         let width = (ui.available_width() - ui.spacing().item_spacing.x - 30.).max(1.);
-        ui.allocate_ui_with_layout(vec2(width, 30.), Layout::top_down(Align::Min), |ui| {
-            ui.set_width(width);
-            ui.add(Label::new(RichText::new(title).heading()).wrap());
-        });
+        ui.allocate_ui_with_layout(
+            vec2(width, 30.),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_width(width);
+                ui.add(Label::new(RichText::new(title).heading()).wrap());
+            },
+        );
         ui.add_sized(
             [30., 30.],
             Button::new(RichText::new("×").size(22.)).frame(false),

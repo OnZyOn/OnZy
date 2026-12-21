@@ -8,13 +8,8 @@ export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:-${RUSTFLAGS// /$'\x1f
 CARGO_ENCODED_RUSTFLAGS+="--remap-path-prefix=$HOME=/build/home"$'\x1f'"--remap-path-prefix=$PWD=/build/onzy"
 version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
 [[ "$version" =~ '^[0-9]+\.[0-9]+\.[0-9]+$' ]]
-features=()
-regions=(en cs)
-if [[ "${ONZY_PREVIEW_LANGUAGES:-}" == 1 ]]; then
-    features=(--features preview-languages)
-    regions+=(de es fr)
-fi
-cargo build --release --locked "${features[@]}"
+regions=(en cs de es fr)
+cargo build --release --locked
 cargo build --manifest-path media/Cargo.toml --release --locked
 if [[ -n "${ONZY_SANDBOX:-}" && -z "${ONZY_OUTPUT:-}" ]]; then
     ONZY_OUTPUT=$(mktemp -d "${TMPDIR:-/private/tmp}/onzy05-output.XXXXXXXX")

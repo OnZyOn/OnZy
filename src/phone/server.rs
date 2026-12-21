@@ -577,7 +577,7 @@ impl Phone {
             if self.link.remember {
                 let left = (session.until - timestamp()).max(0);
                 ui.label(onzy::lang::trf(
-                    "Přístup 24/7 · zbývá {} dní",
+                    "Přístup 24/7 · {} d do vypršení",
                     &[&((left + 86399) / 86400)],
                 ));
             }
@@ -651,7 +651,7 @@ impl Preferences {
             ui.weak(tr("Pouze na důvěryhodné Wi-Fi. HTTP není šifrované. Spárovaný telefon může číst konverzace a spouštět textové úlohy."));
         }
         ui.weak(tr("Telefon uvidí historii, prompty a pravidla. Může upravit Bibli, měnit modely a spouštět placené úlohy."));
-        if ui.button(tr("Spárovat telefon na 5 minut")).clicked() {
+        if ui.button(tr("Zobrazit QR kód pro párování")).clicked() {
             *phone = Some(Phone::start(ctx, db, self.zero, self.remember, None))
         }
     }

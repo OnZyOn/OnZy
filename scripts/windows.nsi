@@ -21,14 +21,12 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 !insertmacro MUI_LANGUAGE "Czech"
 LangString Require64 ${LANG_ENGLISH} "OnZy requires 64-bit Windows."
 LangString Require64 ${LANG_CZECH} "OnZy vyžaduje 64bitové Windows."
-!ifdef PREVIEW_LANGUAGES
 !insertmacro MUI_LANGUAGE "German"
 !insertmacro MUI_LANGUAGE "Spanish"
 !insertmacro MUI_LANGUAGE "French"
 LangString Require64 ${LANG_GERMAN} "OnZy benötigt eine 64-Bit-Version von Windows."
 LangString Require64 ${LANG_SPANISH} "OnZy requiere Windows de 64 bits."
 LangString Require64 ${LANG_FRENCH} "OnZy nécessite Windows 64 bits."
-!endif
 
 Function .onInit
   ${IfNot} ${RunningX64}

@@ -1,10 +1,10 @@
-# OnZy 0.6.5 pro Windows x64
+# OnZy 0.6.6 pro Windows x64
 
-Určeno pro Windows 10 22H2 a Windows 11 na procesorech Intel nebo AMD x64. Grafické rozhraní vyžaduje ovladač s podporou OpenGL 3.3. Vývojové sestavení nemá podpis Authenticode.
+Určeno pro Windows 10 22H2 a Windows 11 na procesorech Intel nebo AMD x64. Grafické rozhraní vyžaduje ovladač s podporou OpenGL 3.3. Toto vydání nemá podpis Authenticode.
 
 ## Instalace
 
-- Spusťte `OnZy-0.6.5-Windows-x64-Setup.exe`. Instalátor uloží program do `%LOCALAPPDATA%\Programs\OnZy` a přidá zástupce do nabídky Start. Před aktualizací aplikaci ukončete.
+- Spusťte `OnZy-0.6.6-Windows-x64-Setup.exe`. Instalátor uloží program do `%LOCALAPPDATA%\Programs\OnZy` a přidá zástupce do nabídky Start. Před aktualizací aplikaci ukončete.
 - Nebo rozbalte celý přenosný ZIP do samostatné složky a spusťte `OnZy.exe`. Ponechte u něj WebView2Loader.dll i onzy_media.pyd.
 - Uživatelská data jsou pro obě varianty v `%LOCALAPPDATA%\OnZy`. Odinstalace v Nastavení → Aplikace je zachová. Pro vlastní profil nastavte proměnnou ONZY_DATA.
 - Prohlížeč vyžaduje [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Pokud chybí, použijte instalátor Evergreen pro x64.

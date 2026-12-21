@@ -14,24 +14,12 @@ use std::{
 pub enum Language {
     Czech,
     English,
-    #[cfg(feature = "preview-languages")]
     German,
-    #[cfg(feature = "preview-languages")]
     Spanish,
-    #[cfg(feature = "preview-languages")]
     French,
 }
 use Language::*;
-pub const LANGUAGES: &[Language] = &[
-    English,
-    Czech,
-    #[cfg(feature = "preview-languages")]
-    German,
-    #[cfg(feature = "preview-languages")]
-    Spanish,
-    #[cfg(feature = "preview-languages")]
-    French,
-];
+pub const LANGUAGES: &[Language] = &[English, Czech, German, Spanish, French];
 type Dictionary = HashMap<String, String>;
 fn load(cell: &'static OnceLock<Dictionary>, data: &str) -> &'static Dictionary {
     cell.get_or_init(|| serde_json::from_str(data).expect("Invalid embedded translations"))
@@ -44,11 +32,8 @@ impl Language {
         match self {
             Czech => "cs",
             English => "en",
-            #[cfg(feature = "preview-languages")]
             German => "de",
-            #[cfg(feature = "preview-languages")]
             Spanish => "es",
-            #[cfg(feature = "preview-languages")]
             French => "fr",
         }
     }
@@ -56,11 +41,8 @@ impl Language {
         match self {
             Czech => "Čeština (CZ)",
             English => "English (EN)",
-            #[cfg(feature = "preview-languages")]
             German => "Deutsch (DE)",
-            #[cfg(feature = "preview-languages")]
             Spanish => "Español (ES)",
-            #[cfg(feature = "preview-languages")]
             French => "Français (FR)",
         }
     }
@@ -68,11 +50,8 @@ impl Language {
         match self {
             Czech => "cs-CZ",
             English => "en-US",
-            #[cfg(feature = "preview-languages")]
             German => "de-DE",
-            #[cfg(feature = "preview-languages")]
             Spanish => "es-ES",
-            #[cfg(feature = "preview-languages")]
             French => "fr-FR",
         }
     }
@@ -97,17 +76,14 @@ impl Language {
         match self {
             Czech => load(&EN, include_str!("lang/en.json")),
             English => load(&EN, include_str!("lang/en.json")),
-            #[cfg(feature = "preview-languages")]
             German => {
                 static DE: OnceLock<Dictionary> = OnceLock::new();
                 load(&DE, include_str!("lang/de.json"))
             }
-            #[cfg(feature = "preview-languages")]
             Spanish => {
                 static ES: OnceLock<Dictionary> = OnceLock::new();
                 load(&ES, include_str!("lang/es.json"))
             }
-            #[cfg(feature = "preview-languages")]
             French => {
                 static FR: OnceLock<Dictionary> = OnceLock::new();
                 load(&FR, include_str!("lang/fr.json"))

@@ -63,7 +63,7 @@ async function exercise(browser) {
   await wait('#diagram svg');
   assert.equal(await page.locator('#diagram .beam').count(),3);
   await shot('flow');
-  for(const [width,height,colorScheme] of [[320,568,'light'],[430,932,'dark'],[844,390,'light']]){
+  for(const [width,height,colorScheme] of [[320,568,'light'],[390,844,'dark'],[430,932,'dark'],[844,390,'light']]){
     await page.setViewportSize({width,height});
     await page.emulateMedia({colorScheme,reducedMotion:'reduce'});
     for(const name of ['models','prompts','flow','rules','tasks']){
@@ -73,6 +73,27 @@ async function exercise(browser) {
         return el.scrollWidth>el.clientWidth+1;
       }));
       assert.deepEqual(overflow,[],name+' '+width+' '+overflow);
+      if(name==='rules' && height>=568){
+        const save=await page.locator('#save').boundingBox();
+        const nav=await page.locator('#tabs').boundingBox();
+        assert.ok(save.y+save.height<=nav.y,lang+' '+width+' save button behind tab bar');
+      }
+      const groups={
+        models:['#modelsTitle,#period','#priority button'],
+        flow:['#flowTitle,#clock'],
+        rules:['#reload,#save'],
+        tasks:['#folder,#context .check'],
+      };
+      for(const row of ['#link,#model,#new','#tabs button',...(groups[name]||[])]){
+        const aligned=await page.locator(row).evaluateAll(nodes=>{
+          const rects=nodes.map(node=>node.getBoundingClientRect());
+          const center=rects[0].top+rects[0].height/2;
+          return rects.length>1&&rects.every((r,i)=>r.width>0&&
+            Math.abs(r.top+r.height/2-center)<1.5&&
+            (!i||r.left>=rects[i-1].right-1));
+        });
+        assert.ok(aligned,lang+' '+width+' '+name+' misaligned: '+row);
+      }
       if(width===320)await shot(name+'-narrow');
     }
   }
