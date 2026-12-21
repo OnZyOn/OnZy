@@ -187,13 +187,25 @@ fn memory(db: &Store) -> Result<()> {
         "slozky.json",
         &json!([{"id":"a","rules":"Použij pouze Rust."},{"id":"b"}]),
     )?;
-    let folders = db.load("slozky.json", json!([]))?;
+    let mut folders = db.load("slozky.json", json!([]))?;
+    let mut settings = json!({});
     require(
-        reliability::rules(&folders, "b").is_empty(),
+        reliability::bible(&folders, &settings, "a") == "Použij pouze Rust.",
+        "Chybí stará pravidla",
+    )?;
+    let requirements = "Použij pouze Rust.\nPiš česky.";
+    reliability::save_bible(db, &mut folders, &mut settings, "a", requirements)?;
+    reliability::save_bible(db, &mut folders, &mut settings, "", "Mimo projekt")?;
+    let folders = db.load("slozky.json", json!([]))?;
+    let settings = db.load("settings.json", json!({}))?;
+    require(
+        reliability::bible(&folders, &settings, "b").is_empty()
+            && reliability::bible(&folders, &settings, "") == "Mimo projekt",
         "Přenos pravidel do jiné složky",
     )?;
     let mut job = sample();
-    job.settings["_rules"] = json!(reliability::rules(&folders, "a"));
+    job.settings["unfiledRules"] = settings["unfiledRules"].clone();
+    reliability::bind_bible(&mut job.settings, &folders, "a", false);
     let mut run = start(&job);
     job.work_using(
         db,
@@ -202,7 +214,7 @@ fn memory(db: &Store) -> Result<()> {
         &mut run,
         Some(&|_, q| {
             require(
-                q.contains("Použij pouze Rust."),
+                q.matches(requirements).count() == 1 && !q.contains("Mimo projekt"),
                 "Ztracené pravidlo projektu",
             )?;
             if q.contains("Rozděl úkol") {
@@ -368,7 +380,7 @@ const CASES: &[Check] = &[
     ("Obnova po čtyřech krocích", recovery),
     ("Připojení · místní test HTTP a oprávnění", connectors_check),
     ("5 h a týdenní limit · rezerva", quotas),
-    ("Izolace a předávání pravidel projektu", memory),
+    ("Bible · uložení a oddělení pravidel projektů", memory),
     ("Nezávislá řešení a přepočet", verify),
     ("Dokument · 150 snímků a změna obsahu", documents::exercise),
     ("Diktát · české úseky a koncept bez mikrofonu", speech),

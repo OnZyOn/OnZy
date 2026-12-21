@@ -4,41 +4,26 @@ use onzy::reliability;
 pub(super) struct Features {
     pub docs: Vec<PathBuf>,
     pub all_pages: bool,
-    pub editing: Option<(String, String)>,
+    pub editing: Option<String>,
+    pub bibles: HashMap<String, bible::Editor>,
     pub skip_rules: bool,
     pub report: Option<String>,
     pub last_report: String,
 }
 impl App {
-    pub(super) fn project_rules(&self) -> String {
-        if self.features.skip_rules {
-            String::new()
-        } else {
-            reliability::rules(&self.folders, &self.folder)
-        }
-    }
     pub(super) fn feature_windows(&mut self, ctx: &Context) {
-        if let Some((id, draft)) = &mut self.features.editing {
+        if let Some(id) = self.features.editing.clone() {
             let mut open = true;
-            let mut save = false;
-            Window::new("Paměť projektu").collapsible(false).open(&mut open).default_width(430.).show(ctx,|ui|{
-                ui.label("Vaše pravidla pro všechny modely v této složce. Vymazáním textu a uložením pravidla odstraníte.");
-                ui.add(TextEdit::multiline(draft).desired_rows(7).desired_width(f32::INFINITY).char_limit(4096));
-                save=ui.button("Uložit pravidla").clicked();
-            });
-            if save
-                && let Some(f) = self
-                    .folders
-                    .as_array_mut()
-                    .and_then(|a| a.iter_mut().find(|f| f["id"] == *id))
-            {
-                f["rules"] = json!(draft.trim());
-                self.save("slozky.json");
-                self.features.skip_rules = false;
-                open = false;
-            }
+            Window::new("Bible projektu")
+                .collapsible(false)
+                .open(&mut open)
+                .default_width(345.)
+                .show(ctx, |ui| {
+                    ui.set_height(ui.available_height().clamp(345., 470.));
+                    self.bible_panel(ui, &id);
+                });
             if !open {
-                self.features.editing = None
+                self.features.editing = None;
             }
         }
         if let Some(text) = &self.features.report {
@@ -60,8 +45,7 @@ impl App {
     pub(super) fn resume_run(&mut self, ctx: &Context, index: usize, until: i64) {
         let run = self.runs[index].clone();
         let mut settings = self.runtime_settings();
-        settings["_folderId"] = json!(self.folder);
-        settings["_rules"] = json!(reliability::rules(&self.folders, &self.folder));
+        reliability::bind_bible(&mut settings, &self.folders, &self.folder, false);
         let db = self.db.clone();
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);

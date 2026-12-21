@@ -181,6 +181,9 @@ fn start() -> Result<()> {
         return Ok(());
     }
     job.task = task.join(" ");
+    if job.folder.is_none() {
+        reliability::bind_bible(&mut job.settings, &V::Null, "", false);
+    }
     let run = job.execute(&db, &AtomicBool::new(false), |p| eprintln!("{p}"))?;
     if let Some(error) = run["error"].as_str() {
         return Err(error.to_owned().into());

@@ -8,6 +8,7 @@ pub(super) enum Tab {
     Models,
     Prompts,
     Flow,
+    Bible,
 }
 #[derive(Default)]
 pub(super) struct Classic {
@@ -481,7 +482,7 @@ impl App {
                 ui.visuals().text_color(),
             );
             if res.clicked() {
-                self.select(String::new())
+                self.new_chat()
             }
             if icon(ui, "folder.badge.plus", "Nová složka", false) {
                 self.classic.naming = Some(String::new());
@@ -511,17 +512,18 @@ impl App {
  });
         }
     }
-    fn library_panel(&mut self, ui: &mut Ui) {
+    pub(super) fn library_panel(&mut self, ui: &mut Ui) {
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 32.),
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
-                let w = (ui.available_width() - 36.) / 3.;
+                let w = (ui.available_width() - 39.) / 4.;
                 for (tab, label) in [
                     (Tab::Models, "Modely"),
                     (Tab::Prompts, "Prompty"),
                     (Tab::Flow, "Průběh"),
+                    (Tab::Bible, "Bible"),
                 ] {
                     let (r, response) = ui.allocate_exact_size(vec2(w, 32.), Sense::click());
                     if response.clicked() {
@@ -543,13 +545,16 @@ impl App {
                         r.center(),
                         Align2::CENTER_CENTER,
                         label,
-                        bold(14.),
+                        bold((w / 4.65).clamp(11., 13.)),
                         if selected {
                             ui.visuals().text_color()
                         } else {
                             ui.visuals().weak_text_color()
                         },
                     );
+                    response.widget_info(|| {
+                        WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label)
+                    });
                     response.on_hover_cursor(CursorIcon::PointingHand);
                 }
                 if icon(ui, "xmark", "Skrýt postranní panel", false) {
@@ -563,6 +568,7 @@ impl App {
                 ui.add_enabled_ui(self.rx.is_none(), |ui| self.prompts(ui));
             }
             Tab::Models => self.usage(ui),
+            Tab::Bible => self.bible_panel(ui, &self.folder.clone()),
             Tab::Flow => self.classic.flow.show(
                 ui,
                 &self.tools.connectors.trace,
@@ -961,7 +967,12 @@ impl App {
                     .halign(Align::Center),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if toolbar_icon(ui, "sidebar.right", "Modely a prompty", self.library) {
+                if toolbar_icon(
+                    ui,
+                    "sidebar.right",
+                    "Modely, prompty, průběh a Bible",
+                    self.library,
+                ) {
                     self.library = !self.library;
                     self.tools.browser.open = false
                 }
@@ -1156,8 +1167,9 @@ impl App {
         {
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Složka · {}", s(&f["name"])));
-                if ui.small_button("Paměť projektu").clicked() {
-                    self.features.editing = Some((self.folder.clone(), s(&f["rules"]).to_owned()))
+                if ui.small_button("Bible").clicked() {
+                    self.library = true;
+                    self.classic.tab = Tab::Bible;
                 }
                 if !s(&f["rules"]).is_empty() {
                     ui.checkbox(&mut self.features.skip_rules, "Vynechat jednou")

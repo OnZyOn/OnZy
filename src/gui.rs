@@ -1,5 +1,6 @@
 use super::*;
 mod activity;
+mod bible;
 mod checks;
 pub(crate) mod classic;
 mod counter;
@@ -377,6 +378,13 @@ impl App {
             && self.photos.is_empty()
             && self.skill.is_empty()
     }
+    fn new_chat(&mut self) {
+        let folder = self.folder.clone();
+        self.select(String::new());
+        if list(&self.folders).iter().any(|f| f["id"] == folder) {
+            self.folder = folder;
+        }
+    }
     fn select(&mut self, t: String) {
         self.classic.parallel = false;
         self.folder = group(&self.folders, &t).to_string();
@@ -385,6 +393,9 @@ impl App {
                 .runs
                 .iter()
                 .find(|r| thread(r) == t && reliability::can_resume(r))
+            && list(&self.folders)
+                .iter()
+                .any(|f| f["id"] == r["originFolder"])
         {
             self.folder = s(&r["originFolder"]).to_owned();
         }
@@ -575,9 +586,12 @@ impl App {
             task: std::mem::take(&mut self.input),
             settings: {
                 let mut cfg = self.runtime_settings();
-                cfg["_folderId"] = json!(self.folder);
-                cfg["_rules"] = json!(self.project_rules());
-                cfg["_skippedRules"] = json!(self.features.skip_rules);
+                reliability::bind_bible(
+                    &mut cfg,
+                    &self.folders,
+                    &self.folder,
+                    self.features.skip_rules,
+                );
                 cfg["_documents"] = json!(std::mem::take(&mut self.features.docs));
                 cfg["_allPages"] = json!(std::mem::take(&mut self.features.all_pages));
                 cfg["parallel"] = json!(parallel);
@@ -807,8 +821,7 @@ impl App {
                     ..Default::default()
                 };
                 let folder = group(&self.folders, &thread_id);
-                job.settings["_rules"] = json!(reliability::rules(&self.folders, folder));
-                job.settings["_folderId"] = json!(folder);
+                reliability::bind_bible(&mut job.settings, &self.folders, folder, false);
                 job.context = context(&self.runs, &json!([]), &thread_id, "", false);
                 self.remote =
                     Some(json!({"id":id(),"thread":thread_id,"task":job.task,"state":"running"}));
@@ -995,8 +1008,7 @@ impl App {
                             "Mimo složky".to_owned()
                         } else {
                             format!(
-                                "{}  {}  ·  {}",
-                                if closed { "▸" } else { "▾" },
+                                "     {}  ·  {}",
                                 s(&f["name"]),
                                 groups.get(folder).map_or(0, Vec::len)
                             )
@@ -1004,13 +1016,29 @@ impl App {
                         let row = ui.horizontal(|ui| {
                             let h = ui.add(Button::new(title).frame(false).truncate());
                             if !folder.is_empty() {
+                                let center = h.rect.left_center() + vec2(10., 0.);
+                                let d = if closed { Vec2::X } else { Vec2::Y };
+                                let base = center - 2. * d;
+                                ui.painter().add(Shape::convex_polygon(
+                                    vec![
+                                        base + 4. * d.rot90(),
+                                        base - 4. * d.rot90(),
+                                        center + 4. * d,
+                                    ],
+                                    ui.visuals().weak_text_color(),
+                                    Stroke::NONE,
+                                ));
                                 if h.clicked() {
                                     toggle = Some(folder.to_owned())
                                 }
                                 h.context_menu(|ui| {
-                                    if ui.button("Paměť projektu").clicked() {
-                                        self.features.editing =
-                                            Some((folder.to_owned(), s(&f["rules"]).to_owned()));
+                                    if ui.button("Bible projektu").clicked() {
+                                        if folder == self.folder {
+                                            self.library = true;
+                                            self.classic.tab = Tab::Bible;
+                                        } else {
+                                            self.features.editing = Some(folder.to_owned());
+                                        }
                                         ui.close()
                                     }
                                     if ui.button("Přejmenovat složku").clicked() {
@@ -1166,6 +1194,7 @@ impl App {
                 }
             }
             if self.thread == t {
+                self.features.skip_rules = false;
                 self.folder = to
             }
             self.save("slozky.json");
@@ -1188,7 +1217,12 @@ impl App {
             && let Some(a) = self.folders.as_array_mut()
         {
             a.retain(|f| f["id"] != removed);
+            self.features.bibles.remove(&removed);
+            if self.features.editing.as_ref() == Some(&removed) {
+                self.features.editing = None;
+            }
             if self.folder == removed {
+                self.features.skip_rules = false;
                 self.folder.clear()
             }
             self.save("slozky.json")
@@ -1627,6 +1661,12 @@ impl eframe::App for App {
                     self.classic.tab = Tab::Prompts;
                 }
                 if std::env::var_os("ONZY_OFFLINE").is_some()
+                    && let Ok(folder) = std::env::var("ONZY_BIBLE_TEST")
+                {
+                    self.classic.tab = Tab::Bible;
+                    self.folder = folder;
+                }
+                if std::env::var_os("ONZY_OFFLINE").is_some()
                     && let Ok(mode) = std::env::var("ONZY_FLOW_TEST")
                 {
                     self.classic.tab = Tab::Flow;
@@ -1734,7 +1774,7 @@ impl eframe::App for App {
             return;
         }
         if self.rx.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N)) {
-            self.select(String::new());
+            self.new_chat();
             ctx.memory_mut(|m| m.request_focus(Id::new("compose")));
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Period)) {

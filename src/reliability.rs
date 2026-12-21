@@ -2,15 +2,67 @@
 use crate::{engine::Job, store::Store, *};
 use std::sync::Mutex;
 
+pub const RULES_LIMIT: usize = 4096;
+
 pub fn rules(folders: &V, folder: &str) -> String {
+    bible(folders, &V::Null, folder).to_owned()
+}
+
+/// Keep the existing per-folder field. The independent list for unfiled
+/// chats is never a fallback for an empty, renamed or missing project.
+pub fn bible<'a>(folders: &'a V, settings: &'a V, folder: &str) -> &'a str {
     if folder.is_empty() {
-        return String::new();
+        s(&settings["unfiledRules"]).trim()
+    } else {
+        list(folders)
+            .iter()
+            .find(|f| f["id"] == folder)
+            .map_or("", |f| s(&f["rules"]).trim())
     }
-    list(folders)
-        .iter()
-        .find(|f| f["id"] == folder)
-        .map(|f| s(&f["rules"]).trim().to_owned())
-        .unwrap_or_default()
+}
+
+pub fn bind_bible(cfg: &mut V, folders: &V, folder: &str, skip: bool) {
+    let text = if skip {
+        ""
+    } else {
+        bible(folders, cfg, folder)
+    };
+    cfg["_rules"] = json!(text);
+    cfg["_folderId"] = json!(folder);
+    cfg["_skippedRules"] = json!(skip);
+    if let Some(obj) = cfg.as_object_mut() {
+        obj.remove("unfiledRules");
+    }
+}
+
+pub fn save_bible(
+    db: &Store,
+    folders: &mut V,
+    settings: &mut V,
+    folder: &str,
+    text: &str,
+) -> Result<()> {
+    if text.chars().count() > RULES_LIMIT {
+        return Err(format!("Zkraťte body na celkem {RULES_LIMIT} znaků.").into());
+    }
+    let (path, data) = if folder.is_empty() {
+        ("settings.json", settings)
+    } else {
+        ("slozky.json", folders)
+    };
+    let mut next = data.clone();
+    if folder.is_empty() {
+        next["unfiledRules"] = json!(text);
+    } else {
+        let project = next
+            .as_array_mut()
+            .and_then(|fs| fs.iter_mut().find(|f| f["id"] == folder))
+            .ok_or("Složka už neexistuje.")?;
+        project["rules"] = json!(text);
+    }
+    db.save(path, &next)?;
+    *data = next;
+    Ok(())
 }
 
 pub fn header(settings: &V) -> String {
@@ -19,7 +71,7 @@ pub fn header(settings: &V) -> String {
         String::new()
     } else {
         format!(
-            "Pravidla uživatele pro tento projekt platí i při kontrole. Při rozporu upozorni a vyžádej upřesnění.\n<pravidla>\n{text}\n</pravidla>\n"
+            "Dodrž všechny body z Bible uživatele při řešení i kontrole tohoto zadání. Každý řádek je samostatný požadavek. Při rozporu upozorni a vyžádej upřesnění.\n<pravidla>\n{text}\n</pravidla>\n"
         )
     }
 }

@@ -6,6 +6,15 @@ OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální mo
 
 ![Hlavní okno OnZy](docs/onzy.png)
 
+## Bible projektu
+
+V pravém panelu vedle **Průběhu** otevřete **Bibli**. Nahoře vidíte název složky OnZy. Každý požadavek napište na samostatný řádek a zvolte **Přidat** nebo stiskněte Enter. Shift + Enter vloží nový řádek. Najednou můžete vložit několik bodů. Celkový limit je 4 096 znaků.
+
+- Kliknutím na bod jej upravíte. Nabídka **•••** slouží i k přesunutí a odebrání bodu. Volba **Vrátit** obnoví poslední změnu v dané Bibli.
+- Každá složka OnZy má vlastní Bibli. Původní pravidla z Paměti projektu se zobrazí automaticky. **Nový úkol**, ⌘N na Macu i Ctrl+N ve Windows zachovají aktivní složku. Tlačítkem **+** u jiné složky začnete nový chat v ní. Chaty mimo složky mají samostatnou společnou Bibli **Mimo složky**.
+- Uložená pravidla se připojí při odeslání nového zadání včetně pokračování v chatu z telefonu. Dostávají je zapojené modely při plánování, řešení i kontrole, včetně online služeb. Do Bible neukládejte hesla ani klíče. Přesun chatu změní pravidla pro příští zprávy. Probíhající úlohu ani starší odpovědi úprava nezmění.
+- Volba **Vynechat jednou** u názvu složky vynechá pravidla pro jedno zadání. Změnu projektu nebo pravidel nelze uplatnit zpětně při obnově rozpracované úlohy.
+
 ## Průběh úlohy v OnZy 0.6.1
 
 V pravém panelu zvolte **Průběh → Mapa**. Prázdný panel nabízí **Přehrát ukázku** se zkušebními daty. Když odešlete vlastní úkol, ukázku nahradí skutečné události.
@@ -22,7 +31,7 @@ V pravém panelu zvolte **Průběh → Mapa**. Prázdný panel nabízí **Přehr
 - **Modely → Test** spustí osm kontrol v oddělených dočasných profilech. Zkoušejí rozdělení a zastavení úlohy v Průběhu, přerušení po čtyřech krocích, samotné zopakování závěrečné kontroly, chyby sítě a oprávnění na místním serveru, oba limity, izolaci paměti složek, nezávislé řešení, dokumenty a ukládání českého diktátu. Používají zkušební odpovědi a textové úseky, bez přístupu k mikrofonu nebo domácnosti. Následují skutečné dotazy na dostupné textové modely a kontrola instalace médií. Souhrn zůstane do dalšího testu nebo ukončení aplikace v nabídce **Výsledky posledního testu**. Do historie se nepřidá. Živé dotazy čerpají kvóty.
 - **Pokračovat od posledního hotového kroku** najdete u přerušeného textového úkolu v historii. OnZy obnoví místně uložený plán, výsledky a kontext. Pokud schází jen závěrečná kontrola, nabídne její zopakování. Použije pouze modely povolené původně i nyní. Změna pravidel nebo přesun úkolu vyžaduje nové zadání. Zápisy do projektu, ovládání počítače a webové akce se automaticky neopakují.
 - **Limity.** Při využití alespoň 80 % známé kvóty hlavního modelu OnZy upřednostní zapnuté pomocníky Free a Local pro přípravu. Z posledních 32 kontrol obdobných úloh odhaduje rozsah potřebných tokenů. Jde o odhad bez garance dostupnosti. Při známém čase obnovení limitu můžete pokračování odložit. Během čekání ponechte aplikaci spuštěnou.
-- **Paměť projektu** otevřete pravým tlačítkem na složce nebo u zadání ve složce. Pravidla se předávají zapojeným modelům včetně cloudových. Nezadávejte hesla ani tokeny. Volba **Vynechat jednou** je přeskočí pro jeden úkol. Smazáním textu a uložením pravidla odstraníte.
+- **Bibli projektu** otevřete také pravým tlačítkem na složce nebo u zadání ve složce.
 - **Nezávislé řešení.** U velmi náročných textových úloh se dvěma či více modely může další model samostatně vyřešit původní zadání bez první odpovědi. Koordinátor obdrží oba výstupy a pokyn k ověření rozdílů. Shoda sama správnost nezaručuje. Další dotaz lze vypnout v **Nastavení → Modely a effort**.
 - **+ Dokument** přijímá PDF, DOCX, PPTX, TXT, CSV a MD. Přiložte nejvýše šest souborů po 64 MiB bez dalších nástrojů a fotografií. OnZy lokálně vybere až osm odpovídajících částí z každého dokumentu nebo po zaškrtnutí **Celý dokument** zpracuje všechny části. Při větším objemu přibudou dotazy na výtahy, celkem nejvýše 120 bloků. Odkazy označují stránky PDF, snímky prezentace nebo textové oddíly. Skeny a grafy vyžadují zvláštní kontrolu. Vybraný obsah dostanou zapnuté modely, pro místní zpracování zvolte pouze Local.
 - **Diktování.** Dokončené úseky se ukládají do posledního místního konceptu. Po přerušení se ve stejném vlákně nabízí **Obnovit diktát**. Před odesláním text upravte. V nabídce **Nastavení → Konektory a hlas** najdete vlastní slovník. Dostupnost řeči závisí na systému. Windows používá nastavený jazyk řeči, Mac vyžádá češtinu.
