@@ -4,16 +4,16 @@ Unicode true
 !define MUI_ICON "..\Resources\OnZy.ico"
 !define MUI_UNICON "..\Resources\OnZy.ico"
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\OnZy"
-Name "OnZy 0.6.1"
-OutFile "..\dist\OnZy-0.6.1-Windows-x64-Setup.exe"
+Name "OnZy 0.6.2"
+OutFile "..\dist\OnZy-0.6.2-Windows-x64-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\OnZy"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-VIProductVersion "0.6.1.0"
+VIProductVersion "0.6.2.0"
 VIAddVersionKey "ProductName" "OnZy"
 VIAddVersionKey "LegalCopyright" "© 2026 Ondřej Zýka"
-VIAddVersionKey "FileDescription" "Instalace OnZy 0.6.1"
-VIAddVersionKey "FileVersion" "0.6.1"
+VIAddVersionKey "FileDescription" "Instalace OnZy 0.6.2"
+VIAddVersionKey "FileVersion" "0.6.2"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -33,7 +33,7 @@ Section
   CreateShortcut "$SMPROGRAMS\OnZy.lnk" "$INSTDIR\OnZy.exe"
   WriteRegStr HKCU "${APPKEY}" "DisplayName" "OnZy"
   WriteRegStr HKCU "${APPKEY}" "DisplayIcon" "$INSTDIR\OnZy.exe"
-  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "0.6.1"
+  WriteRegStr HKCU "${APPKEY}" "DisplayVersion" "0.6.2"
   WriteRegStr HKCU "${APPKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"

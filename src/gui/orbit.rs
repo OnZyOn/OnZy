@@ -47,6 +47,38 @@ pub(super) struct Ring<'a> {
     active: bool,
     color: Color32,
 }
+
+/// Keep the current activity distinct from the user's saved selection.
+pub(super) fn highlight(
+    ui: &Ui,
+    mark: Rect,
+    id: Id,
+    running: bool,
+    accent: Color32,
+    reduced: bool,
+) -> f32 {
+    let strength = if reduced || !ui.input(|i| i.focused) {
+        f32::from(running)
+    } else {
+        ui.ctx().animate_bool_with_time(id, running, 0.32)
+    };
+    if strength > 0. {
+        let r = Rect::from_min_max(
+            pos2(mark.left() - 3., mark.center().y - 9.),
+            pos2(ui.max_rect().right(), mark.center().y + 9.),
+        );
+        ui.painter()
+            .rect_filled(r, 5, accent.gamma_multiply(0.14 * strength));
+    }
+    strength
+}
+
+fn display_name(id: &str) -> &str {
+    let local = onzy::local::catalog().iter().find(|m| m["source"] == id);
+    super::classic::model_label(id, local.is_some(), || {
+        local.map_or(id, |m| onzy::s(&m["name"]))
+    })
+}
 impl<'a> Ring<'a> {
     pub fn new(name: &'a str, active: bool, color: Color32) -> Self {
         Self {
@@ -204,10 +236,19 @@ impl Orbit {
                 }
                 if listening {
                     ui.weak("Poslouchám…");
-                } else if count > 1 {
-                    ui.weak(format!("Aktivní modely · {count}"));
-                } else if count == 1 {
-                    ui.weak("Přemýšlím…");
+                } else if count > 0 {
+                    let names = rings
+                        .iter()
+                        .filter(|r| r.active)
+                        .map(|r| display_name(r.name))
+                        .collect::<Vec<_>>();
+                    let caption = if count == 1 {
+                        format!("Pracuje · {}", names[0])
+                    } else {
+                        format!("Aktivní modely · {count}")
+                    };
+                    ui.add(Label::new(RichText::new(caption).weak()).truncate())
+                        .on_hover_text(names.join("\n"));
                 } else if busy {
                     ui.weak("Čekám…");
                 } else {

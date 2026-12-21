@@ -4,6 +4,7 @@ use super::*;
 use onzy::flow::{Model, Phase, Snapshot, Status, Step, Trace};
 use std::time::{Duration, Instant};
 mod beams;
+mod overview;
 use beams::Mode;
 
 #[derive(Default)]
@@ -53,21 +54,28 @@ fn step_color(row: &Step, dark: bool) -> Color32 {
         _ => color(dark, 0x7650cd, 0xb99afa),
     }
 }
+fn playback_state(e: &Step, selected: Option<&Step>) -> Status {
+    let Some(event) = selected else {
+        return e.status;
+    };
+    if e.id == event.id {
+        return Status::Running;
+    }
+    if e.start > event.start || e.status == Status::Skipped {
+        return Status::Pending;
+    }
+    if e.end.is_some_and(|t| t <= event.start) {
+        e.status
+    } else {
+        Status::Running
+    }
+}
+
 fn active(view: &Snapshot, selected: Option<u64>) -> Vec<&Step> {
-    let time = selected
-        .and_then(|id| view.steps.iter().find(|e| e.id == id))
-        .map(|e| e.start);
+    let seek = view.steps.iter().find(|e| Some(e.id) == selected);
     view.steps
         .iter()
-        .filter(|e| match time {
-            None => e.status == Status::Running,
-            Some(t) => {
-                Some(e.id) == selected
-                    || (e.status != Status::Skipped
-                        && e.start <= t
-                        && e.end.is_some_and(|end| end > t))
-            }
-        })
+        .filter(|e| playback_state(e, seek) == Status::Running)
         .collect()
 }
 fn mode(status: Status, running: &[&Step]) -> Mode {
@@ -254,11 +262,14 @@ impl Panel {
         }
         if let Some(until) = self.advance {
             if time >= until {
+                let current = rows
+                    .iter()
+                    .find(|step| Some(step.id) == self.selected)
+                    .map(|step| step.start);
                 self.selected = rows
                     .iter()
-                    .filter(|e| replayable(e))
-                    .skip_while(|e| Some(e.id) != self.selected)
-                    .nth(1)
+                    // Simultaneous starts are already shown side by side.
+                    .find(|e| replayable(e) && Some(e.start) > current)
                     .map(|e| e.id);
                 self.advance = self.selected.map(|_| time + 1.55);
             }
@@ -282,7 +293,11 @@ impl Panel {
         if view.end.is_none() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
-        let elapsed = view.elapsed();
+        let seek = rows
+            .iter()
+            .copied()
+            .find(|step| Some(step.id) == self.selected);
+        let elapsed = seek.map_or_else(|| view.elapsed(), |step| step.start);
         ui.add_space(4.);
         let (header, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), 21.), Sense::hover());
@@ -385,7 +400,7 @@ impl Panel {
                 }
             });
         });
-        ui.separator();
+        overview::draw(ui, &rows, seek);
         if self.selected.is_some() && !self.demo {
             ui.small("Záznam · bez nových dotazů");
         }
@@ -427,19 +442,18 @@ impl Panel {
             .show_rows(ui, 43., rows.len(), |ui, range| {
                 for index in range {
                     let step = rows[index];
-                    let selected = Some(step.id) == self.selected;
                     let playable = view.end.is_some() && replayable(step);
                     if row(
                         ui,
                         step,
                         elapsed,
-                        selected,
+                        seek,
                         playable,
                         live.tokens
                             .get(step.model.as_ref().map_or("", |m| m.name.as_str()))
                             .copied(),
                     ) {
-                        self.selected = (!selected).then_some(step.id);
+                        self.selected = (self.selected != Some(step.id)).then_some(step.id);
                         self.advance = None;
                     }
                 }
@@ -450,7 +464,7 @@ fn row(
     ui: &mut Ui,
     s: &Step,
     elapsed: Duration,
-    selected: bool,
+    seek: Option<&Step>,
     playable: bool,
     tokens: Option<u64>,
 ) -> bool {
@@ -467,13 +481,13 @@ fn row(
     let accent = step_color(s, dark);
     let muted = color(dark, 0x575958, 0xbdbdb7);
     let fg = ui.visuals().text_color();
-    let state = s.status;
+    let state = playback_state(s, seek);
     let active = state == Status::Running;
-    if active || selected || (response.hovered() && playable) {
+    if active || (response.hovered() && playable) {
         p.rect_filled(
             r,
             7,
-            if active || selected {
+            if active {
                 accent.gamma_multiply(if dark { 0.12 } else { 0.09 })
             } else {
                 raised(ui)
@@ -520,7 +534,11 @@ fn row(
     } else {
         format!("{kind} · {state_label}")
     };
-    let d = s.end.unwrap_or(elapsed).saturating_sub(s.start);
+    let d = s
+        .end
+        .unwrap_or(elapsed)
+        .min(elapsed)
+        .saturating_sub(s.start);
     let value = if matches!(state, Status::Pending | Status::Skipped) {
         "—".to_string()
     } else if d.as_secs() == 0 && !active {

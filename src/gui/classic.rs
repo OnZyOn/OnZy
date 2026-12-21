@@ -838,10 +838,11 @@ impl App {
                                 if can_toggle{Sense::click()}else{Sense::hover()},
                             );
                             let accent=orbit::color_for(i,model,dark);
+                            let intensity=orbit::highlight(ui,mark,ui.make_persistent_id(("model-active",i,*model)),running,accent,self.settings["reduceMotion"]==true);
                             if review{
-                                ui.painter().text(mark.center(),Align2::CENTER_CENTER,"★",FontId::proportional(14.),accent);
+                                ui.painter().text(mark.center(),Align2::CENTER_CENTER,"★",FontId::proportional(14.+intensity),accent);
                             }else{
-                                ui.painter().rect_filled(Rect::from_center_size(mark.center(),vec2(11.,if running{5.}else{3.})),2.,if enabled {accent}else{accent.gamma_multiply(0.35)});
+                                ui.painter().rect_filled(Rect::from_center_size(mark.center(),vec2(11.,3.+2.*intensity)),2.,if enabled {accent}else{accent.gamma_multiply(0.35+0.65*intensity)});
                             }
                             if can_toggle && mark_response.clicked(){change=Some((service,model.to_string()));}
                             let local_name = || {
@@ -1798,8 +1799,24 @@ fn exercise_button(profile: TestProfile) -> onzy::Result<()> {
     }
     assert!(app.rx.is_some(), "Tlačítko Test nereagovalo");
     let mut last = String::new();
+    let mut active_labels = HashSet::new();
     while app.rx.is_some() {
         app.poll();
+        if profile == TestProfile::Local {
+            let out = frame(&mut app, vec![]);
+            for shape in &out.shapes {
+                if let Shape::Text(t) = &shape.shape {
+                    let label = t.galley.text();
+                    assert!(
+                        !label.starts_with("Aktivní modely · "),
+                        "Více aktivních místních modelů"
+                    );
+                    if let Some(name) = label.strip_prefix("Pracuje · ") {
+                        active_labels.insert(name.to_owned());
+                    }
+                }
+            }
+        }
         if live && last != app.info {
             last = app.info.clone();
             eprintln!("{last}");
@@ -1834,6 +1851,20 @@ fn exercise_button(profile: TestProfile) -> onzy::Result<()> {
             .collect::<Vec<_>>();
         assert!(!model_steps.is_empty());
         assert!(model_steps.iter().all(|m| m.provider == "local"));
+        eprintln!("Aktivní modely v panelu {active_labels:?}");
+        assert_eq!(
+            active_labels,
+            model_steps
+                .iter()
+                .map(|m| model_label(&m.name, true, || app
+                    .panels
+                    .models
+                    .iter()
+                    .find(|row| row["source"] == m.name)
+                    .map_or(m.name.as_str(), |row| s(&row["name"])))
+                .to_owned())
+                .collect::<HashSet<_>>()
+        );
         assert_eq!(trace.status, flow::Status::Done, "{report}");
     }
     assert_eq!(app.runs.len(), history);

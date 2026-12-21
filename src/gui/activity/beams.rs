@@ -2,6 +2,8 @@
 //! start a task. Animation only changes paths and the light travelling on them.
 use super::*;
 use std::f32::consts::{PI, TAU};
+mod motion;
+use motion::{Effect, Transitions, ease};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Mode {
@@ -37,6 +39,7 @@ struct Node<'a> {
     point: Pos2,
     row: usize,
     parents: Vec<usize>,
+    fx: Effect,
 }
 impl Node<'_> {
     fn number(&self) -> Option<usize> {
@@ -47,23 +50,6 @@ struct Map<'a> {
     nodes: Vec<Node<'a>>,
     rows: usize,
 }
-fn playback_state(e: &Step, selected: Option<&Step>) -> Status {
-    let Some(event) = selected else {
-        return e.status;
-    };
-    if e.id == event.id {
-        return Status::Running;
-    }
-    if e.start > event.start || e.status == Status::Skipped {
-        return Status::Pending;
-    }
-    if e.end.is_some_and(|t| t <= event.start) {
-        e.status
-    } else {
-        Status::Running
-    }
-}
-
 fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> {
     let events = &view.steps;
     let seek = events.iter().find(|e| Some(e.id) == selected);
@@ -87,6 +73,7 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
         point: Pos2::ZERO,
         row: 0,
         parents: vec![],
+        fx: Effect::default(),
     }];
     let mut row = 0;
     let mut tail = vec![0];
@@ -187,6 +174,7 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
             row,
             point: Pos2::ZERO,
             parents,
+            fx: Effect::default(),
         });
     }
     let finished = seek.is_none() && view.end.is_some();
@@ -216,6 +204,7 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
         point: Pos2::ZERO,
         row: row + 1,
         parents: leaves,
+        fx: Effect::default(),
     });
     Map {
         nodes,
@@ -227,6 +216,7 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
 pub(super) struct Animation {
     last_time: Option<f64>,
     tick: f32,
+    transitions: Transitions,
     followed: Option<(Instant, usize, Option<u64>)>,
 }
 impl Animation {
@@ -243,14 +233,22 @@ impl Animation {
         let min_height = if count > 5 { 94. } else { 103. };
         let height = ui.available_height().max(min_height * count as f32);
         let now = ui.input(|i| i.time);
-        let dt = (now - self.last_time.replace(now).unwrap_or(now)).clamp(0., 0.07) as f32;
+        let lapse = now - self.last_time.replace(now).unwrap_or(now);
+        let dt = lapse.clamp(0., 0.07) as f32;
         let busy = graph.nodes.iter().any(|n| n.status == Status::Running);
         let waiting = graph.nodes.iter().any(|n| {
             n.status == Status::Running
                 && n.step
                     .is_some_and(|s| matches!(s.phase, Phase::Approval(_) | Phase::Delay))
         });
-        let moving = busy && !waiting && !still && ui.input(|i| i.focused);
+        let animate = !waiting
+            && !still
+            && ui.input(|i| i.focused)
+            && (selected.is_some() || !matches!(view.status, Status::Stopped | Status::Failed));
+        let settling = self
+            .transitions
+            .update(view.born, &mut graph, dt, animate && lapse <= 0.7);
+        let moving = animate && (busy || settling);
         // Follow the current wave once. The user can then scroll freely,
         // including while paused or during a long model response.
         let target = selected
@@ -272,7 +270,7 @@ impl Animation {
             self.followed.replace(key) != Some(key)
         });
         if moving {
-            self.tick = (self.tick + dt).rem_euclid(3600.);
+            self.tick = (self.tick + dt).rem_euclid(TAU * 10. / 3.6);
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
         let mut hit = None;
@@ -286,7 +284,7 @@ impl Animation {
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
                 let p = ui.painter_at(r);
-                let pad = if count <= 4 { 57. } else { 48. };
+                let pad = if count <= 4 { 61. } else { 52. };
                 let dy = (height - 2. * pad) / (count - 1) as f32;
                 let radius = (dy * 0.16).clamp(13., 23.);
                 let mut widths = vec![0; count];
@@ -299,7 +297,9 @@ impl Animation {
                     n.point = r.min
                         + vec2(
                             r.width() * x,
-                            pad + dy * n.row as f32 - if n.row == count - 1 { 12. } else { 0. },
+                            pad + dy * n.row as f32
+                                - 5. * (1. - ease(n.fx.fade))
+                                - if n.row == count - 1 { 12. } else { 0. },
                         );
                     cols[n.row] += 1;
                 }
@@ -345,7 +345,7 @@ impl Animation {
                         continue;
                     }
                     let width = r.width() / widths[n.row] as f32;
-                    canvas.node(n, width, i);
+                    canvas.node(n, width);
                     if let Some(e) = n.step {
                         let playable = view.end.is_some() && e.status != Status::Skipped;
                         let zone = Rect::from_center_size(
@@ -417,10 +417,9 @@ impl Canvas<'_> {
             self.r.left() + margin
         };
         let t = self.time;
-        let smooth = |u: f32| {
-            let a = u.clamp(0., 1.);
-            a * a * (3. - 2. * a)
-        };
+        let smooth = ease;
+        let power = to.fx.power;
+        let fade = smooth(from.fx.fade.min(to.fx.fade));
         let phase = i as f32 * 1.54;
         let pos = |u: f32| {
             let x = if skipped {
@@ -431,38 +430,48 @@ impl Canvas<'_> {
             } else {
                 start.x + (end.x - start.x) * smooth(u)
             };
-            let bend = if skipped {
-                1.8
-            } else if active {
-                6.
-            } else {
-                2.5
-            };
+            let bend = if skipped { 1.8 } else { 1.4 + 5.2 * power };
             let wave = (u * PI).sin()
                 * bend
                 * (u * TAU * (if verify { 3. } else { 1.45 }) - t * 3.6 + phase).sin();
             pos2(x + wave, start.y + span * u)
         };
-        let weight = if pending {
-            if self.dark { 0.32 } else { 0.46 }
-        } else if active {
-            1.
-        } else {
-            if self.dark { 0.61 } else { 0.79 }
-        };
+        let weight = fade
+            * if pending {
+                if self.dark { 0.32 } else { 0.46 }
+            } else {
+                let rest = if self.dark { 0.49 } else { 0.65 };
+                rest + (1. - rest) * power
+            };
         let receiver = if pending && returning {
             from.tint
         } else {
             to.tint
         };
-        let packet = (t * if tool {
-            1.35
-        } else if returning {
-            0.97
+        let age = to.fx.age;
+        let first_pulse = age <= 0.35;
+        // All incoming paths meet at the same instant, regardless of length.
+        let packet = if first_pulse {
+            smooth(age / 0.35)
         } else {
-            0.8
-        } + phase)
-            .fract();
+            let speed = if tool {
+                1.38
+            } else if returning {
+                1.07
+            } else {
+                0.84
+            };
+            ((age - 0.35) * speed).fract()
+        };
+        let pulse = if active && self.moving {
+            if first_pulse {
+                1.
+            } else {
+                power * (0.65 + 0.35 * (packet * PI).sin())
+            }
+        } else {
+            0.
+        };
         let segments = if skipped { 112 } else { 72 };
         let mut mesh = Mesh::default();
         mesh.reserve_vertices((segments + 1) * 5);
@@ -474,13 +483,18 @@ impl Canvas<'_> {
             let next = pos(((j + 1) as f32 / segments as f32).min(1.));
             let normal = (next - prev).normalized().rot90();
             prev = here;
-            let trace = (1. - (packet - u).rem_euclid(1.) * 3.8).max(0.).powi(2);
-            let energy = if active { trace } else { 0. };
+            let distance = packet - u;
+            let trace = if distance < 0. {
+                (1. + distance * 27.).max(0.)
+            } else {
+                (1. - distance * 3.6).max(0.).powi(2)
+            };
+            let energy = trace * pulse;
             let ink = from.tint.lerp_to_gamma(
                 receiver,
                 smooth(if returning { u * 1.45 - 0.42 } else { u * 1.5 }),
             );
-            let width = if active { 1.9 + energy * 1.65 } else { 1.0 };
+            let width = 1. + power * 0.9 + energy * 2.2;
             let gap = if (pending || tool) && (u * span / 10.).fract() < 0.29 {
                 0.15
             } else {
@@ -497,7 +511,7 @@ impl Canvas<'_> {
                     },
                 )
                 .gamma_multiply(weight * gap);
-            let edge = col.gamma_multiply(if active { 0.36 } else { 0.16 });
+            let edge = col.gamma_multiply(0.16 + power * 0.2 + energy * 0.12);
             let idx = mesh.vertices.len() as u32;
             for (off, pigment) in [
                 (-width - 5., Color32::TRANSPARENT),
@@ -516,16 +530,28 @@ impl Canvas<'_> {
             }
         }
         self.p.add(Shape::mesh(mesh));
-        if self.moving && active {
+        if pulse > 0. {
             let pt = pos(packet);
-            self.p.circle_filled(pt, 5., receiver.gamma_multiply(0.35));
+            let glow = from.tint.lerp_to_gamma(receiver, smooth(packet));
+            let light = pulse * (0.35 + 0.65 * fade);
             self.p
-                .circle_filled(pt, 2., receiver.lerp_to_gamma(Color32::WHITE, 0.84));
+                .circle_filled(pt, 7.5, glow.gamma_multiply(0.18 * light));
+            self.p
+                .circle_filled(pt, 4., glow.gamma_multiply(0.5 * light));
+            self.p.circle_filled(
+                pt,
+                2.35,
+                glow.lerp_to_gamma(Color32::WHITE, 0.85)
+                    .gamma_multiply(light),
+            );
         }
     }
-    fn node(&self, n: &Node<'_>, width: f32, index: usize) {
+    fn node(&self, n: &Node<'_>, width: f32) {
         let p = self.p;
-        let r = self.radius;
+        let power = n.fx.power;
+        let arrival = n.fx.arrival;
+        let fade = ease(n.fx.fade);
+        let r = self.radius * (0.92 + 0.08 * fade + 0.075 * arrival);
         let c = n.point;
         let fg = color(self.dark, 0x1f1f1c, 0xf2f2ef);
         let muted = color(self.dark, 0x585a59, 0xbdbdb7);
@@ -540,11 +566,19 @@ impl Canvas<'_> {
             Status::Done if n.kind == Kind::Output => color(self.dark, 0x158355, 0x58d599),
             _ => n.tint,
         };
-        let angle = self.time * 2.35 + index as f32 * 1.17;
-        let base = if pending { 0.42 } else { 1. };
-        if active || lead {
+        let angle = n.fx.angle;
+        let base = fade * if pending { 0.45 } else { 1. };
+        if arrival > 0.01 {
+            let spread = r * (1.03 + 0.43 * (1. - arrival));
+            p.circle_stroke(
+                c,
+                spread,
+                Stroke::new(1.7_f32, ink.gamma_multiply(arrival * 0.68)),
+            );
+        }
+        if power > 0.01 || lead || arrival > 0.01 {
             for j in (1..=4).rev() {
-                let intensity = if active { 0.066 } else { 0.035 };
+                let intensity = (if lead { 0.03 } else { 0. }) + 0.063 * power + 0.045 * arrival;
                 p.circle_filled(c, r * (1. + j as f32 * 0.16), ink.gamma_multiply(intensity));
             }
         }
@@ -553,12 +587,9 @@ impl Canvas<'_> {
         p.circle_stroke(
             c,
             r,
-            Stroke::new(
-                1.3_f32,
-                ink.gamma_multiply(if active { 0.46 } else { base * 0.74 }),
-            ),
+            Stroke::new(1.3_f32, ink.gamma_multiply(base * (0.74 - power * 0.28))),
         );
-        if active {
+        if power > 0.01 {
             // Two travelling arcs, with counter-rotation during verification.
             for j in 0..2 {
                 let dir = if j == 1 && n.kind == Kind::Verify {
@@ -569,16 +600,24 @@ impl Canvas<'_> {
                 let point = |u: f32| {
                     let a = angle * dir + j as f32 * PI - u * 2.58 * dir;
                     let ripple = 0.11 * (a * 3. + angle + j as f32).sin()
-                        + 0.055 * (a * 5. - angle * 1.7).sin();
+                        + 0.055 * (a * 5. - angle * 2.).sin();
                     c + Vec2::angled(a) * r * (1.03 + ripple)
                 };
                 let orbit: Vec<_> = (0..=45).map(|k| point(k as f32 / 45.)).collect();
                 p.add(Shape::line(
                     orbit.clone(),
-                    Stroke::new(5.5_f32, ink.gamma_multiply(0.18)),
+                    Stroke::new(5.5_f32 + arrival * 2., ink.gamma_multiply(0.18 * power)),
                 ));
-                p.add(Shape::line(orbit, Stroke::new(1.9_f32, ink)));
-                p.circle_filled(point(0.), 2.55, ink.lerp_to_gamma(Color32::WHITE, 0.64));
+                p.add(Shape::line(
+                    orbit,
+                    Stroke::new(1.9_f32, ink.gamma_multiply(power)),
+                ));
+                p.circle_filled(
+                    point(0.),
+                    2.55,
+                    ink.lerp_to_gamma(Color32::WHITE, 0.64)
+                        .gamma_multiply(power),
+                );
             }
         }
         let marker = if self.dark {
@@ -646,15 +685,26 @@ impl Canvas<'_> {
         };
         let small = width < 104.;
         let title = if small { 11.5 } else { 13. };
-        let caption = if lead { c.y - r - 23. } else { c.y + r + 12. };
-        let sub = if lead { c.y - r - 9. } else { c.y + r + 26. };
+        let caption = if lead {
+            c.y - self.radius - 27.
+        } else {
+            c.y + self.radius + 12.
+        };
+        let sub = if lead {
+            c.y - self.radius - 13.
+        } else {
+            c.y + self.radius + 26.
+        };
         text(
             n.caption,
             caption,
             bold(title),
-            if pending { muted } else { fg },
+            if pending { muted } else { fg }.gamma_multiply(0.4 + fade * 0.6),
         );
-        let detail = if n.caption == n.detail || pending && n.kind != Kind::Output {
+        let detail = if n.caption == n.detail
+            || pending && n.kind != Kind::Output
+            || matches!(n.status, Status::Failed | Status::Stopped)
+        {
             status_name(n.status)
         } else {
             n.detail
@@ -663,7 +713,11 @@ impl Canvas<'_> {
             detail,
             sub,
             FontId::proportional(if small { 10.5 } else { 11.5 }),
-            muted,
+            if active || n.status == Status::Failed {
+                marker
+            } else {
+                muted
+            },
         );
     }
 }

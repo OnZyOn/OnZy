@@ -159,6 +159,46 @@ fn demo_replay_timeline_pause_and_stop() -> onzy::Result<()> {
     Ok(())
 }
 #[test]
+fn replay_shows_parallel_starts_once_and_preserves_the_timeline() -> onzy::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(tmp.path().to_owned(), None)?)?;
+    let ctx = Context::default();
+    ctx.set_fonts(czech_fonts());
+    app.classic.flow.preview("demo");
+    click(&mut app, &ctx, "Přehrát");
+    app.classic.flow.details = true;
+    for (id, stamp, summary) in [
+        (Some(2), "00:04", "Hotovo 1/6"),
+        (Some(5), "00:11", "Hotovo 4/6"),
+        (Some(6), "00:14", "Hotovo 5/6"),
+        (None, "00:17", "Hotovo 6/6"),
+    ] {
+        app.classic.flow.advance = Some(0.);
+        let out = frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.classic.flow.selected, id);
+        for label in [stamp, summary] {
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()==label)),
+                "missing {label}"
+            );
+        }
+        if id == Some(2) {
+            let active = out
+                .shapes
+                .iter()
+                .filter(
+                    |s| matches!(&s.shape,Shape::Text(t) if t.galley.text().contains("Probíhá")),
+                )
+                .count();
+            assert_eq!(active, 3);
+        }
+    }
+    assert!(app.rx.is_none() && app.db.runs()?.is_empty() && app.db.totals().is_empty());
+    Ok(())
+}
+#[test]
 fn delay_and_confirmation_take_priority_and_freeze_timers() {
     let trace = Trace::start();
     let tool = trace.begin(Phase::Tool("Playwright"), &V::Null);
@@ -389,4 +429,87 @@ fn soak_flow_transitions() -> onzy::Result<()> {
     assert!(app.db.runs()?.is_empty() && app.db.totals().is_empty());
     assert!(app.rx.is_none());
     Ok(())
+}
+
+/// Unlike the viewport soak, keep the same run and change the executing
+/// models. Advance the presentation clock at 30 Hz without busy-waiting.
+#[test]
+#[ignore = "Animation soak. ONZY_TRANSITIONS_SECS sets the runtime, default 60 seconds"]
+fn soak_model_changes() {
+    let seconds = std::env::var("ONZY_TRANSITIONS_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(60)
+        .clamp(1, 21600);
+    let ctx = Context::default();
+    ctx.set_fonts(czech_fonts());
+    let mut panel = Panel::default();
+    panel.preview("demo");
+    let mut view = panel.preview.take().unwrap();
+    let mut animation = beams::Animation::default();
+    let start = Instant::now();
+    let (mut frames, mut changes, mut max_vertices) = (0u64, 0u64, 0usize);
+    let mut report = 0;
+    let mut last = None;
+    let mut theme = true;
+    while start.elapsed().as_secs() < seconds {
+        let f = frames % 140;
+        if f == 0 {
+            theme = !theme;
+            ctx.set_theme(if theme { Theme::Dark } else { Theme::Light });
+        }
+        let choice = match f {
+            0..=23 => Some(1),
+            24..=53 => Some(2),
+            54..=73 => Some(5),
+            74..=76 => Some(3),
+            77..=79 => Some(5),
+            80..=108 => Some(6),
+            _ => None,
+        };
+        if choice != last {
+            changes += 1;
+            last = choice;
+        }
+        if f == 33 || f == 50 {
+            let model = view.steps[if f == 33 { 0 } else { 2 }].model.clone();
+            Arc::make_mut(&mut view.steps)[1].model = model;
+            changes += 1;
+        }
+        let w = if theme { 252. } else { 312. };
+        let out = ctx.run(
+            RawInput {
+                time: Some(frames as f64 / 30.),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, 625.))),
+                focused: f != 64,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    overview::draw(
+                        ui,
+                        &view.steps.iter().collect::<Vec<_>>(),
+                        view.steps.iter().find(|e| Some(e.id) == choice),
+                    );
+                    animation.draw(ui, &view, choice, (88..92).contains(&f));
+                });
+            },
+        );
+        let mut vertices = 0;
+        for item in ctx.tessellate(out.shapes, out.pixels_per_point) {
+            if let eframe::egui::epaint::Primitive::Mesh(m) = item.primitive {
+                assert!(m.is_valid() && m.vertices.iter().all(|v| v.pos.is_finite()));
+                vertices += m.vertices.len();
+            }
+        }
+        assert!((1..125000).contains(&vertices));
+        frames += 1;
+        max_vertices = max_vertices.max(vertices);
+        std::thread::sleep(Duration::from_millis(100));
+        let elapsed = start.elapsed().as_secs();
+        if elapsed >= report || elapsed >= seconds {
+            eprintln!("t={elapsed} changes={changes} frames={frames} max_vertices={max_vertices}");
+            report = elapsed + 600;
+        }
+    }
 }

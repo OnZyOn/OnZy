@@ -1692,6 +1692,12 @@ impl eframe::App for App {
                         let mut st = accounts::Status {
                             signed: true,
                             plan: Some(plan.into()),
+                            // Offline preview profiles need their own model inventory.
+                            models: match key {
+                                "chatgpt" => vec!["gpt-6.3-astra".into(), "gpt-6.2-sol".into()],
+                                "gemini" => vec!["gemini-4-hydrogen-medium".into()],
+                                _ => Vec::new(),
+                            },
                             ..Default::default()
                         };
                         if key != "gemini" {
