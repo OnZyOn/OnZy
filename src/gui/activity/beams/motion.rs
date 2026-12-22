@@ -163,8 +163,8 @@ mod tests {
             let child = g.nodes[1].fx;
             assert!(child.power >= prev && child.power - prev < 0.08);
             assert!(g.nodes[0].fx.power <= prev_lead);
-            assert!(g.nodes[1..4].iter().all(|n| n.fx.power == child.power));
-            assert_eq!(g.nodes[4].fx.power, 0.);
+            assert!(g.nodes[1..6].iter().all(|n| n.fx.power == child.power));
+            assert_eq!(g.nodes[6].fx.power, 0.);
             if i == 21 {
                 assert!(child.arrival > 0.999 && child.power > 0.8);
             }
@@ -172,14 +172,14 @@ mod tests {
             prev_lead = g.nodes[0].fx.power;
         }
         assert_eq!((prev, prev_lead), (1., 0.));
-        let g = next(&mut motion, &v, Some(5), 0.17);
+        let g = next(&mut motion, &v, Some(7), 0.17);
         assert!(
-            g.nodes[1..5]
+            g.nodes[1..7]
                 .iter()
                 .all(|n| n.fx.power > 0. && n.fx.power < 1.)
         );
-        assert_eq!(g.nodes[4].parents, [1, 2]);
-        next(&mut motion, &v, Some(6), 0.68);
+        assert_eq!(g.nodes[6].parents, [1, 2, 3, 5]);
+        next(&mut motion, &v, Some(8), 0.68);
         let done = next(&mut motion, &v, None, 0.12);
         let result = done.nodes.last().unwrap();
         assert_eq!(result.status, Status::Done);
@@ -219,7 +219,7 @@ mod tests {
         let v = demo();
         let mut motion = Transitions::default();
         for index in 0..500 {
-            let choice = Some([1, 2, 5, 6][index % 4]);
+            let choice = Some([1, 2, 7, 8][index % 4]);
             let frame = next(&mut motion, &v, choice, 0.026);
             assert_eq!(motion.tracks.len(), frame.nodes.len());
             assert!(

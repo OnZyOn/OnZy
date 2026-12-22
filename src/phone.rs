@@ -114,25 +114,59 @@ fn phone_page_translates_every_ui_key_without_exposing_other_strings() {
     }
 }
 
+const HISTORY_LIMIT: usize = 20;
+const ANSWER_LIMIT: usize = 60_000;
+
+fn visible<'a>(
+    runs: &'a [V],
+    active: Option<&'a V>,
+    settings: &'a V,
+) -> impl Iterator<Item = &'a V> {
+    active.into_iter().chain(runs.iter().rev()).filter(|r| {
+        !web(r)
+            && r["modelCheck"] != true
+            && !list(&settings["archived"]).iter().any(|a| a == thread(r))
+    })
+}
+
+// Expose only text already visible on the paired phone. Do not send the
+// desktop's shared project context or the contents of proposed files.
+pub fn context(runs: &[V], selected: &str, active: Option<&V>, settings: &V) -> V {
+    let mut rows: Vec<_> = visible(runs, active, settings)
+        .filter(|r| thread(r) == selected)
+        .take(HISTORY_LIMIT)
+        .filter(|r| r["state"] == "done")
+        .map(|r| {
+            json!({"thread":selected,"state":"done","task":r["task"],
+            "result":s(&r["result"]).chars().take(ANSWER_LIMIT).collect::<String>()})
+        })
+        .collect();
+    rows.reverse();
+    let [_, points] =
+        onzy::store::context_points(&rows, &[], &V::Null, (selected, ""), "", false, None);
+    V::Array(
+        points
+            .into_iter()
+            .map(|p| json!({"task":p.task,"answer":p.answer}))
+            .collect(),
+    )
+}
+
 pub fn state(runs: &[V], selected: &str, active: Option<&V>, settings: &V, busy: bool) -> V {
     let mut seen = std::collections::HashSet::new();
     let mut threads = vec![];
     let mut history = vec![];
-    for r in active
-        .into_iter()
-        .chain(runs.iter().rev())
-        .filter(|r| !web(r) && !list(&settings["archived"]).iter().any(|a| a == thread(r)))
-    {
+    for r in visible(runs, active, settings) {
         let id = thread(r);
         if threads.len() < 40 && seen.insert(id) {
             threads.push(json!({"id":id,"title":s(&r["task"]).chars().take(100).collect::<String>(),"running":r["state"]=="running"}))
         }
-        if id == selected && history.len() < 20 {
+        if id == selected && history.len() < HISTORY_LIMIT {
             let steps = list(&r["steps"])
                 .iter()
                 .map(|x| json!({"state":x["state"],"model":x["model"]["model"],"title":tr(s(&x["title"]))}))
                 .collect::<Vec<_>>();
-            history.push(json!({"id":r["id"],"task":r["task"],"result":s(&r["result"]).chars().take(60000).collect::<String>(),"error":r["error"].as_str().map(tr),"steps":steps,"state":r["state"]}));
+            history.push(json!({"id":r["id"],"task":r["task"],"result":s(&r["result"]).chars().take(ANSWER_LIMIT).collect::<String>(),"error":r["error"].as_str().map(tr),"steps":steps,"state":r["state"]}));
         }
     }
     let mut state = json!({"threads":threads,"model":settings["effort"],"language":onzy::lang::current().code()});

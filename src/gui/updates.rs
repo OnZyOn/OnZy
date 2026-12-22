@@ -2,6 +2,8 @@
 #[cfg_attr(target_os = "macos", path = "updates/macos.rs")]
 mod install;
 use super::*;
+#[cfg(target_os = "macos")]
+pub(crate) use install::repair_bundle;
 use onzy::lang::{tr, trf};
 use semver::Version;
 use std::time::{Duration, Instant};

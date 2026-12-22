@@ -13,7 +13,7 @@ type Archive = zip::ZipArchive<Cursor<Vec<u8>>>;
 pub fn supported(p: &Path) -> bool {
     matches!(
         ext(p).as_str(),
-        "pdf" | "docx" | "pptx" | "txt" | "md" | "csv"
+        "pdf" | "docx" | "pptx" | "txt" | "md" | "csv" | "tsv" | "json" | "jsonl"
     )
 }
 fn ext(p: &Path) -> String {

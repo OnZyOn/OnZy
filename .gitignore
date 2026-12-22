@@ -26,9 +26,12 @@ grafy/
 shots/
 snimky/
 backups/
+Repairs/
 .imported-v03
 settings.json
 prompts.json
+scripts.json
+script-fixes.json
 slozky.json
 setup.json
 bookmarks.json

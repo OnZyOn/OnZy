@@ -3,6 +3,114 @@
 use super::*;
 use onzy::lang::{tr, trf};
 use onzy::reliability::{self, RULES_LIMIT};
+use onzy::store::{ContextPoint, context_points};
+
+// Unlike the editor above it, this is a read-only, per-chat preview. Keep
+// a single selection in memory, never copy it to rules, settings or disk.
+pub(super) struct Preview {
+    key: Id,
+    groups: [Vec<ContextPoint>; 2],
+    expanded: Option<usize>,
+}
+
+fn brief(text: &str, limit: usize) -> String {
+    let mut line = String::new();
+    let mut space = false;
+    for (i, c) in text.trim().chars().enumerate() {
+        if i >= limit {
+            line.push('…');
+            break;
+        }
+        if c.is_whitespace() {
+            space = true;
+        } else {
+            if space {
+                line.push(' ');
+            }
+            line.push(c);
+            space = false;
+        }
+    }
+    line
+}
+
+impl Preview {
+    fn show(&mut self, ui: &mut Ui, chat: Id) {
+        let [shared, active] = &self.groups;
+        let count = shared.len() + active.len();
+        if count == 0 {
+            ui.weak(tr("Zatím bez kontextu."));
+            return;
+        }
+        let height = ui.available_height().max(32.);
+        ScrollArea::vertical()
+            .id_salt(("bible-context", chat))
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .min_scrolled_height(32.)
+            .show(ui, |ui| {
+                let width = (ui.available_width() - 6.).max(40.);
+                let mut total = 0.;
+                let rows = shared
+                    .iter()
+                    .chain(active)
+                    .enumerate()
+                    .map(|(i, point)| {
+                        let mut job = text::LayoutJob::default();
+                        job.wrap.max_width = width;
+                        let small = TextFormat::simple(
+                            FontId::proportional(11.5),
+                            ui.visuals().weak_text_color(),
+                        );
+                        let blue = TextFormat::simple(bold(12.), ui.visuals().hyperlink_color);
+                        let plain = TextFormat::simple(
+                            FontId::proportional(13.),
+                            ui.visuals().text_color(),
+                        );
+                        job.append("•  ", 0., blue);
+                        if i < shared.len() {
+                            job.append(tr("Jiný chat"), 0., small.clone());
+                            job.append(" · ", 0., small.clone());
+                        }
+                        let open = self.expanded == Some(i);
+                        let question = if open {
+                            point.task.clone()
+                        } else {
+                            brief(&point.task, 130)
+                        };
+                        let answer = if open {
+                            point.answer.clone()
+                        } else {
+                            brief(&point.answer, 100)
+                        };
+                        job.append(&question, 0., plain);
+                        if !answer.is_empty() {
+                            job.append("\n", 0., small.clone());
+                            job.append(&answer, 12., small);
+                        }
+                        let galley = ui.painter().layout_job(job);
+                        total += galley.size().y + 8.;
+                        galley
+                    })
+                    .collect::<Vec<_>>();
+                // Short histories rest on the bottom edge too. Once the list
+                // fills, stick_to_bottom respects manual scrolling upwards.
+                ui.spacing_mut().item_spacing.y = 0.;
+                ui.add_space((height - total).max(0.));
+                for (i, line) in rows.into_iter().enumerate() {
+                    let entry = ui
+                        .add(Label::new(line).sense(Sense::click()))
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(tr("Rozbalit nebo sbalit bod"));
+                    if entry.clicked() {
+                        self.expanded = (self.expanded != Some(i)).then_some(i);
+                        entry.scroll_to_me(Some(Align::Min));
+                    }
+                    ui.add_space(8.);
+                }
+            });
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Editor {
@@ -255,6 +363,71 @@ impl Editor {
 }
 
 impl App {
+    pub(super) fn bible_tab(&mut self, ui: &mut Ui) {
+        let h = ui.available_height();
+        let reserve = (h * 0.36).min((h - 380.).max(88.)).clamp(76., 360.);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), (h - reserve).max(52.)),
+            Layout::top_down(Align::Min),
+            |ui| {
+                self.bible_panel(ui, &self.folder.clone());
+            },
+        );
+        ui.separator();
+        ui.label(RichText::new(tr("Kontext chatu")).font(bold(13.)))
+            .on_hover_text(tr(
+                "Výběr z historie pro další zprávu. Pravidla projektu tím nezměníte.",
+            ));
+        let parallel =
+            self.features.docs.is_empty() && self.classic.parallel && self.can_parallel();
+        if parallel || engine::uses_web(&self.skill) || self.building_app() {
+            self.features.context = None;
+            ui.weak(tr("V tomto režimu se historie nepředává."));
+            return;
+        }
+        let task = self.outgoing.as_deref().unwrap_or(&self.input);
+        let archived = list(&self.settings["archived"]);
+        let share = self.settings["acrossFolders"] == true;
+        let chat = Id::new((&self.folder, &self.thread));
+        let project =
+            if !self.whole_mac && (self.skill == "agent" || self.automatic_agent(true, false)) {
+                self.project.as_deref()
+            } else {
+                None
+            };
+        let key = chat.with((
+            task,
+            self.runs.len(),
+            archived,
+            &self.folders,
+            share,
+            project,
+        ));
+        if self
+            .features
+            .context
+            .as_ref()
+            .is_none_or(|preview| preview.key != key)
+        {
+            self.features.context = Some(Preview {
+                key,
+                groups: context_points(
+                    &self.runs,
+                    archived,
+                    &self.folders,
+                    (&self.thread, task),
+                    &self.folder,
+                    share,
+                    project,
+                ),
+                expanded: None,
+            });
+        }
+        if let Some(preview) = &mut self.features.context {
+            preview.show(ui, chat);
+        }
+    }
+
     pub(super) fn bible_panel(&mut self, ui: &mut Ui, folder: &str) {
         let title = if folder.is_empty() {
             tr("Mimo složky")

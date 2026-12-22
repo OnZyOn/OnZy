@@ -33,6 +33,7 @@ fn trace(view: flow::Snapshot) -> V {
         .map(|step| {
             let model = step.model.as_ref();
             let kind = match step.phase {
+                _ if step.script.is_some()=>"script",
                 Phase::Plan => "plan",
                 Phase::Review => "review",
                 Phase::Work(..) => "work",
@@ -50,8 +51,8 @@ fn trace(view: flow::Snapshot) -> V {
                 Status::Pending => "waiting",
             };
             json!({"id":step.id,"state":status,"kind":kind,"title":step.phase.label(),
-            "name":model.map(|m|classic::model_label(&m.name,false,||&m.name)),
-            "color":model.map(|m|palette(&m.provider,&m.name)),
+            "name":step.script.as_deref().or_else(||model.map(|m|classic::model_label(&m.name,false,||&m.name))),
+            "color":if step.script.is_some(){Some("#ffd633".to_owned())}else{model.map(|m|palette(&m.provider,&m.name))},
             "batch":step.batch,"after":step.after,"number":step.phase.number(),
             "start":step.start.as_millis(),"end":step.end.map(|d|d.as_millis())})
         })
@@ -157,7 +158,15 @@ impl App {
                 prompts.push(json!({"group":tr(group),"title":tr(s(&p["title"])),"text":tr(s(&p["text"])),"hint":tr(s(&p["hint"]))}));
             }
         }
-        json!({"prompts":prompts})
+        let custom = onzy::scripts::load(&self.db).unwrap_or_default();
+        let scripts = custom
+            .iter()
+            .rev()
+            .map(|p| (&*p.name, &*p.context))
+            .chain(onzy::scripts::OPS.iter().map(|op| (op.key, tr(op.context))))
+            .map(|(key, hint)| json!({"title":format!("/{key}"),"hint":hint}))
+            .collect::<Vec<_>>();
+        json!({"prompts":prompts,"scripts":scripts})
     }
 
     fn mobile_options(&mut self, data: V) -> Reply {
@@ -228,15 +237,26 @@ impl App {
                 return error(400, &e.to_string());
             }
         }
-        (
-            200,
-            json!({"text":reliability::bible(&self.folders,&self.settings,folder),"limit":reliability::RULES_LIMIT}),
-        )
+        let mut reply = json!({"text":reliability::bible(&self.folders,&self.settings,folder),"limit":reliability::RULES_LIMIT});
+        let selected = s(&data["thread"]);
+        if !selected.is_empty()
+            && folder == group(&self.folders, selected)
+            && data.get("text").is_none()
+        {
+            reply["context"] =
+                phone::context(&self.runs, selected, self.remote.as_ref(), &self.settings);
+        }
+        (200, reply)
     }
 
     fn mobile_send(&mut self, ctx: &Context, data: V) -> Reply {
         let t = s(&data["thread"]);
-        let text = s(&data["text"]).trim();
+        let raw = s(&data["text"]);
+        let text = if raw.trim_start().starts_with('/') {
+            raw.trim_start()
+        } else {
+            raw.trim()
+        };
         let request = s(&data["request"]);
         if !request.is_empty() {
             if uuid::Uuid::parse_str(request).is_err() {
@@ -268,21 +288,25 @@ impl App {
         if data.get("effort").is_some() && data["effort"] != cfg["effort"] {
             return error(409, "Výběr se změnil na počítači. Zkuste to znovu.");
         }
-        if routing::creates_project(text) {
+        reliability::bind_bible(&mut cfg, &self.folders, folder, data["skip"] == true);
+        let natural = s(&cfg["_rules"]).is_empty();
+        let scripted = onzy::scripts::accepts(text, natural)
+            || natural && onzy::scripts::accepts_batch(&self.db, text);
+        if !scripted && routing::creates_project(text) {
             return error(
                 409,
                 "Pro vytvoření projektu připojte cílovou složku na počítači.",
             );
         }
-        if !self
-            .mobile_models(&cfg)
-            .iter()
-            .any(|m| m["selected"] == true && m["held"].is_null())
+        if !scripted
+            && !self
+                .mobile_models(&cfg)
+                .iter()
+                .any(|m| m["selected"] == true && m["held"].is_null())
         {
             return error(409, &engine::no_model_message(&cfg, false));
         }
         let thread_id = if t.is_empty() { id() } else { t.to_owned() };
-        reliability::bind_bible(&mut cfg, &self.folders, folder, data["skip"] == true);
         let parallel = data["parallel"] == true;
         cfg["parallel"] = json!(parallel);
         if t.is_empty() && !folder.is_empty() {
@@ -307,10 +331,18 @@ impl App {
             thread: thread_id.clone(),
             settings: cfg,
             task: text.to_owned(),
-            context: if parallel {
+            context: if scripted || parallel {
                 String::new()
             } else {
-                context(&self.runs, &json!([]), &thread_id, "", false)
+                onzy::store::context_for(
+                    &self.runs,
+                    list(&self.settings["archived"]),
+                    &V::Null,
+                    (&thread_id, text),
+                    "",
+                    false,
+                    None,
+                )
             },
             ..Default::default()
         };
@@ -427,6 +459,27 @@ mod tests {
         Ok((a, d))
     }
     #[test]
+    fn phone_bible_points_respect_selected_visible_chat() -> onzy::Result<()> {
+        let (mut a, _d) = fixture()?;
+        a.settings["acrossFolders"] = json!(true);
+        a.runs
+            .push(json!({"thread":"t1","state":"done","task":"secret","modelCheck":true}));
+        a.runs
+            .push(json!({"thread":"t1","state":"failed","task":"failed"}));
+        a.runs.push(json!({"thread":"t1","state":"done","task":"last","result":"ok","folder":"private-directory","proposals":[{"path":"private-project-file"}]}));
+        let read = json!({"folder":"folder1","thread":"t1"});
+        let response = a.mobile_bible(read.clone()).1;
+        let items = list(&response["context"]);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1], json!({"task":"last","answer":"ok"}));
+        assert!(!response.to_string().contains("private-"));
+        assert!(a.mobile_bible(json!({"folder":"","thread":"t1"})).1["context"].is_null());
+        a.settings["archived"] = json!(["t1"]);
+        assert!(list(&a.mobile_bible(read).1["context"]).is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn phone_private_fields_and_optimistic_edits() -> onzy::Result<()> {
         let (mut a, _d) = fixture()?;
         let data = a.mobile_state("t1");
@@ -533,6 +586,8 @@ mod tests {
             )
         })
         .collect::<Vec<_>>();
+        trace.script("words").finish(true);
+        let _active_script = trace.script("sum");
         let mut script = Command::new("node")
             .arg("scripts/test-phone.cjs")
             .stdin(Stdio::piped())

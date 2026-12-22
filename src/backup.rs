@@ -177,7 +177,7 @@ fn scan(
     }
     Ok((files, cap - budget))
 }
-fn roots(db: &Store, r: &V) -> Result<Vec<PathBuf>> {
+pub(crate) fn roots(db: &Store, r: &V) -> Result<Vec<PathBuf>> {
     if store::web(r) {
         return Err("Webový úkol nemá přístup k projektům".into());
     }

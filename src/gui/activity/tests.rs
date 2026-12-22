@@ -149,7 +149,7 @@ fn demo_replay_timeline_pause_and_stop() -> onzy::Result<()> {
             assert_eq!(app.classic.flow.selected, Some(1));
             click(&mut app, &ctx, tr("Pauza"));
             assert!(app.classic.flow.advance.is_none());
-            click(&mut app, &ctx, &trf("Kroky · {}", &[&6]));
+            click(&mut app, &ctx, &trf("Kroky · {}", &[&8]));
             assert!(app.classic.flow.details);
             click(&mut app, &ctx, tr("Zpět"));
             assert!(app.classic.flow.selected.is_none());
@@ -179,10 +179,10 @@ fn replay_shows_parallel_starts_once_and_preserves_the_timeline() -> onzy::Resul
     click(&mut app, &ctx, "Přehrát");
     app.classic.flow.details = true;
     for (id, stamp, summary) in [
-        (Some(2), "00:04", "Hotovo 1/6"),
-        (Some(5), "00:11", "Hotovo 4/6"),
-        (Some(6), "00:14", "Hotovo 5/6"),
-        (None, "00:17", "Hotovo 6/6"),
+        (Some(2), "00:04", "Hotovo 1/8"),
+        (Some(7), "00:11", "Hotovo 6/8"),
+        (Some(8), "00:14", "Hotovo 7/8"),
+        (None, "00:17", "Hotovo 8/8"),
     ] {
         app.classic.flow.advance = Some(0.);
         let out = frame(&mut app, &ctx, vec![]);
@@ -203,7 +203,7 @@ fn replay_shows_parallel_starts_once_and_preserves_the_timeline() -> onzy::Resul
                     |s| matches!(&s.shape,Shape::Text(t) if t.galley.text().contains("Probíhá")),
                 )
                 .count();
-            assert_eq!(active, 3);
+            assert_eq!(active, 5);
         }
     }
     assert!(app.rx.is_none() && app.db.runs()?.is_empty() && app.db.totals().is_empty());
@@ -398,7 +398,7 @@ fn soak_flow_transitions() -> onzy::Result<()> {
         let size = vec2(260. + (seed % 90) as f32, 444. + (seed % 492) as f32);
         for j in 0..(2 + seed % 9) {
             if mode == "demo" {
-                app.classic.flow.selected = Some(1 + j as u64 % 6);
+                app.classic.flow.selected = Some(1 + j as u64 % 8);
             }
             if j == 3 {
                 app.classic.flow.details = !app.classic.flow.details;
@@ -577,7 +577,10 @@ fn preview_scenarios_are_isolated_and_return_to_recording() -> onzy::Result<()> 
                     let at = v.steps.iter().find(|e| e.id == id).unwrap().start;
                     assert!(visited.insert(at));
                     let running = active(&v, Some(id));
-                    assert!(running.len() <= 3);
+                    assert!(running.iter().filter(|e| e.script.is_none()).count() <= 3);
+                    if scene == Scene::Split && at == Duration::from_secs(4) {
+                        assert_eq!(running.iter().filter(|e| e.script.is_some()).count(), 2);
+                    }
                     assert!(
                         running
                             .iter()

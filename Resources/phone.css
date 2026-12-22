@@ -20,6 +20,13 @@ select{font-size:15px;max-width:100%;padding:0 6px;border-radius:12px;background
 #model{max-width:42%}#connectionMenu{margin:8px 14px;justify-content:space-between;font-size:14px;flex-wrap:wrap;padding:6px 12px}
 .notice,#why{font-size:14px;padding:8px 16px;color:var(--run);overflow-wrap:anywhere}
 main{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 16px 16px}
+#rules:not([hidden]){display:flex;flex-direction:column;min-height:100%}
+#chatContext{margin-top:auto}
+#contextPoints{margin:0;padding:0 0 0 1.25em;max-height:34dvh;overflow:auto;overflow-wrap:anywhere}
+#contextPoints li::marker{color:var(--blue)}
+#contextPoints button{text-align:left;display:block;width:100%;padding:6px 0}
+#contextPoints small{display:block;color:var(--soft);margin-top:3px}
+#contextPoints button[aria-expanded=true]{white-space:pre-wrap}
 h1{font-size:clamp(23px,6.6vw,29px);line-height:1.2;letter-spacing:-.7px;margin:20px 0 14px;font-weight:680;overflow-wrap:anywhere}
 h2{font-size:16px;margin:18px 0 7px}.heading{justify-content:space-between;flex-wrap:wrap}
 section>.heading{margin:12px 0 9px}section>.heading h1{margin:0}

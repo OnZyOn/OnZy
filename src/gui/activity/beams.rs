@@ -25,6 +25,7 @@ pub(super) enum Mode {
 enum Kind {
     Leader,
     Worker,
+    Script,
     Tool,
     Verify,
     Output,
@@ -43,6 +44,16 @@ struct Node<'a> {
     fx: Effect,
 }
 impl Node<'_> {
+    fn column(&self, col: usize, total: usize) -> (f32, f32) {
+        if self.kind == Kind::Script {
+            return if total == 3 {
+                (5. / 6., 1. / 3.)
+            } else {
+                (0.76, 0.46)
+            };
+        }
+        ((col as f32 + 0.5) / total as f32, 1. / total as f32)
+    }
     fn number(&self) -> Option<usize> {
         self.step.and_then(|s| s.phase.number())
     }
@@ -105,15 +116,44 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
     }
     for block in ordered.split_mut(|e| e.phase.number().is_none()) {
         block.sort_by_key(|e| (e.batch, e.phase.number()));
+        for wave in block.chunk_by_mut(|a, b| a.batch == b.batch) {
+            if !wave.iter().any(|e| e.script.is_some()) {
+                continue;
+            }
+            let mut workers = wave
+                .iter()
+                .copied()
+                .filter(|e| e.script.is_none())
+                .collect::<std::collections::VecDeque<_>>();
+            let mut scripts = wave
+                .iter()
+                .copied()
+                .filter(|e| e.script.is_some())
+                .collect::<std::collections::VecDeque<_>>();
+            for row in wave.chunks_mut(3) {
+                for (i, e) in row.iter_mut().enumerate() {
+                    *e = if i < 2 {
+                        workers.pop_front().or_else(|| scripts.pop_front())
+                    } else {
+                        scripts.pop_front().or_else(|| workers.pop_front())
+                    }
+                    .unwrap();
+                }
+            }
+        }
     }
     for e in ordered {
         let kind = match e.phase {
+            _ if e.script.is_some() => Kind::Script,
             Phase::Independent => Kind::Verify,
             Phase::Approval(_) | Phase::Tool(_) | Phase::Delay if e.model.is_none() => Kind::Tool,
             _ => Kind::Worker,
         };
         let group = e.phase.number().map(|_| e.batch);
-        let same = group.is_some() && group == batch && tail.len() < 3;
+        let same = group.is_some()
+            && group == batch
+            && tail.len() < 3
+            && nodes.last().is_none_or(|n| n.kind != Kind::Script);
         let mut parents = Vec::new();
         if e.phase.number().is_some() {
             for n in &e.after {
@@ -135,8 +175,12 @@ fn layout<'a>(view: &'a Snapshot, selected: Option<u64>, dark: bool) -> Map<'a> 
             parents.clone_from(&tail);
             leaves.retain(|i| !parents.contains(i));
         }
-        let title = e.model.as_ref().map_or(e.phase.label(), name);
+        let title = e
+            .script
+            .as_deref()
+            .unwrap_or_else(|| e.model.as_ref().map_or(e.phase.label(), name));
         let detail = match e.phase {
+            _ if kind == Kind::Script => tr("Skripty"),
             Phase::Approval(_) => tr("Schválení"),
             Phase::Delay => tr("Čekání"),
             Phase::Tool(_) if e.model.is_none() => tr("Nástroj"),
@@ -298,7 +342,7 @@ impl Animation {
                 }
                 let mut cols = vec![0; count];
                 for n in &mut graph.nodes {
-                    let x = (cols[n.row] as f32 + 0.5) / widths[n.row] as f32;
+                    let (x, _) = n.column(cols[n.row], widths[n.row]);
                     n.point = r.min
                         + vec2(
                             r.width() * x,
@@ -349,7 +393,7 @@ impl Animation {
                     if !p.clip_rect().expand(65.).contains(n.point) {
                         continue;
                     }
-                    let width = r.width() / widths[n.row] as f32;
+                    let width = r.width() * n.column(0, widths[n.row]).1;
                     canvas.node(n, width);
                     if let Some(e) = n.step {
                         let playable = view.end.is_some() && e.status != Status::Skipped;
@@ -655,6 +699,14 @@ impl Canvas<'_> {
                     marker,
                 );
             }
+        } else if n.kind == Kind::Script {
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "</>",
+                FontId::monospace(r * 0.72),
+                marker,
+            );
         } else if tool {
             let points = (0..6)
                 .map(|i| c + Vec2::angled(i as f32 * TAU / 6.) * r * 0.48)
@@ -733,6 +785,45 @@ impl Canvas<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scripts_take_yellow_right_hand_nodes_and_keep_dependencies() {
+        let mut panel = Panel::default();
+        panel.preview("branch");
+        let mut view = panel.preview.unwrap();
+        let data = Arc::make_mut(&mut view.steps);
+        for (step, name) in data[1..3].iter_mut().zip(["/words", "/sum"]) {
+            step.script = Some(name.into());
+            step.model = None;
+        }
+        let graph = layout(&view, None, true);
+        let scripts = graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == Kind::Script)
+            .collect::<Vec<_>>();
+        assert_eq!(scripts.len(), 2);
+        assert_ne!(scripts[0].row, scripts[1].row);
+        for node in scripts {
+            assert_eq!(node.tint, Color32::from_rgb(255, 214, 51));
+            let row = graph
+                .nodes
+                .iter()
+                .filter(|n| n.row == node.row)
+                .collect::<Vec<_>>();
+            assert!(node.column(row.len() - 1, row.len()).0 > 0.7);
+            assert!(node.caption.starts_with('/'));
+            assert_eq!(node.parents, [0]);
+        }
+        let reducer = graph.nodes.iter().find(|n| n.number() == Some(4)).unwrap();
+        assert_eq!(
+            reducer
+                .parents
+                .iter()
+                .map(|&i| graph.nodes[i].caption)
+                .collect::<Vec<_>>(),
+            ["/words", "/sum"]
+        );
+    }
     #[test]
     fn rows_follow_waves_not_plan_order() {
         let mut panel = Panel::default();

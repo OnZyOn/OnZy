@@ -20,10 +20,14 @@ fn setup() -> onzy::Result<(tempfile::TempDir, App, Context)> {
 }
 
 fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) -> FullOutput {
+    sized_frame(app, ctx, vec2(286., 628.), events)
+}
+
+fn sized_frame(app: &mut App, ctx: &Context, size: Vec2, events: Vec<Event>) -> FullOutput {
     ctx.run(
         RawInput {
             events,
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(286., 628.))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
             focused: true,
             ..Default::default()
         },
@@ -31,6 +35,86 @@ fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) -> FullOutput {
             CentralPanel::default().show(ctx, |ui| app.library_panel(ui));
         },
     )
+}
+
+fn bullet_rows(out: &FullOutput) -> Vec<(String, Rect)> {
+    out.shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::Text(t) if t.galley.text().starts_with("•  ") => {
+                let rect = Rect::from_min_size(t.pos, t.galley.size());
+                shape
+                    .clip_rect
+                    .intersects(rect)
+                    .then(|| (t.galley.text().to_owned(), rect))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn context_grows_from_the_bottom_and_stays_separate_from_project_rules() -> onzy::Result<()> {
+    let (_dir, mut app, ctx) = setup()?;
+    app.classic.tab = Tab::Bible;
+    app.runs = vec![
+        json!({"id":"prvni","state":"done","task":"První bod","result":"Původní odpověď"}),
+        json!({"id":"treti","state":"done","task":"Jiná složka"}),
+        json!({"id":"druhy","state":"done","task":"Sdílený bod"}),
+        json!({"id":"skrytý","thread":"prvni","state":"failed","task":"Neúspěch"}),
+        json!({"id":"web","thread":"prvni","state":"done","task":"Soukromý web","browserTask":true}),
+        json!({"id":"test","thread":"prvni","state":"done","task":"Kontrola","modelCheck":true}),
+        json!({"id":"novy","thread":"prvni","state":"done","task":"Poslední bod","result":"Ověřeno."}),
+    ];
+    let rules = bound(&app);
+    for size in [vec2(286., 628.), vec2(255., 855.)] {
+        sized_frame(&mut app, &ctx, size, vec![]);
+        let out = sized_frame(&mut app, &ctx, size, vec![]);
+        let rows = bullet_rows(&out);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows[0].0.contains("Jiný chat") && rows[0].0.contains("Sdílený bod"));
+        assert!(rows[1].0.contains("První bod") && rows[1].0.contains("Původní odpověď"));
+        assert!(rows[2].0.contains("Poslední bod") && rows[2].0.contains("Ověřeno."));
+        assert!(rows[1].1.bottom() < rows[2].1.top());
+        assert!(
+            (size.y - 30. ..=size.y).contains(&rows[2].1.bottom()),
+            "{size:?} {rows:?}"
+        );
+    }
+    app.settings["archived"] = json!(["druhy"]);
+    assert_eq!(bullet_rows(&frame(&mut app, &ctx, vec![])).len(), 2);
+    assert_eq!(rules, bound(&app));
+    app.select("treti".into());
+    let rows = bullet_rows(&frame(&mut app, &ctx, vec![]));
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].0.contains("Jiná složka"));
+    app.classic.parallel = true;
+    assert!(bullet_rows(&frame(&mut app, &ctx, vec![])).is_empty());
+    assert!(app.features.context.is_none());
+    Ok(())
+}
+
+#[test]
+fn long_context_starts_at_latest_and_expands_without_changing_the_editor() -> onzy::Result<()> {
+    let (_dir, mut app, ctx) = setup()?;
+    app.classic.tab = Tab::Bible;
+    app.runs = (0..21).map(|i|json!({"thread":"prvni","state":"done","task":format!("Zadání {i}"),"result":format!("{}Důležitý závěr {i}", "Žluťoučký kůň. ".repeat(9))})).collect();
+    frame(&mut app, &ctx, vec![]);
+    let rows = bullet_rows(&frame(&mut app, &ctx, vec![]));
+    let (label, _) = rows.last().unwrap();
+    assert!(
+        label.contains("Zadání 20") && label.ends_with('…'),
+        "{rows:?}"
+    );
+    click(&mut app, &ctx, label);
+    let rows = bullet_rows(&frame(&mut app, &ctx, vec![]));
+    assert!(
+        rows.iter().any(|(s, _)| s.contains("Důležitý závěr 20")),
+        "{rows:?}"
+    );
+    assert!(app.features.bibles["a"].text.is_empty());
+    assert_eq!(bound(&app), "Odpovídej česky.");
+    Ok(())
 }
 
 fn click(app: &mut App, ctx: &Context, name: &str) {

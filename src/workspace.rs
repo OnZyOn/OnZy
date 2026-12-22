@@ -45,6 +45,7 @@ fn files(root: &Path, stop: &AtomicBool) -> Result<BTreeMap<PathBuf, String>> {
             let e = entry?;
             let name = e.file_name().to_string_lossy().to_lowercase();
             if name.starts_with('.')
+                || backup::protected(Path::new(&name))
                 || matches!(
                     name.as_str(),
                     "target"
@@ -124,6 +125,9 @@ impl Workspace {
     }
     pub fn path(&self) -> &Path {
         self.dir.path()
+    }
+    pub(crate) fn sources(&self) -> &BTreeMap<PathBuf, String> {
+        &self.original
     }
     pub fn proposals(&self, stop: &AtomicBool) -> Result<Vec<V>> {
         let after = files(self.path(), stop)?;

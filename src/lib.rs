@@ -50,11 +50,18 @@ mod tests {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod app_builder;
+mod code_agent;
 pub mod engine;
 pub mod flow;
 pub mod lang;
 mod meter;
+pub use meter::AnswerPreview;
+pub mod project_checks;
 pub mod provider;
+#[cfg(target_os = "macos")]
+pub mod repair;
 pub mod routing;
 mod routing_memory;
 pub mod setup;
@@ -106,3 +113,4 @@ pub mod transfer;
 mod diagnostics;
 pub mod documents;
 pub mod reliability;
+pub mod scripts;

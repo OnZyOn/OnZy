@@ -1,4 +1,4 @@
-# OnZy 0.6.8 · macOS & Windows
+# OnZy 0.6.9 · macOS & Windows
 
 [**Download · Stáhnout stabilní verzi pro Mac a Windows**](https://github.com/OnZyOn/OnZy/releases/latest) · [Telefon a ZeroTier](docs/telefon.md)
 
@@ -10,7 +10,7 @@
 
 V prohlížeči telefonu můžete pokračovat v chatu, měnit Effort i modely, používat šablony, sledovat průběh úloh a upravovat Bibli projektu. V **Nastavení → Telefon** vyberte Wi-Fi nebo ZeroTier a naskenujte jednorázový QR kód.
 
-**OnZy 0.6.8 je multiplatformní aplikace v Rustu.**
+**OnZy 0.6.9 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
 
@@ -29,11 +29,131 @@ V prostředním videu začíná každých deset sekund další scénář. V čas
 
 ## Chat a vytváření projektů
 
-Odeslané zadání se hned zobrazí nahoře v chatu. Pod ním během práce vidíte aktivní modely, aktuální krok a případné čekání. Podrobnosti najdete v záložce **Průběh**.
+Odeslané zadání se hned zobrazí nahoře v chatu. Pod ním během práce vidíte aktivní modely, aktuální krok a případné čekání. Podrobnosti najdete v záložce **Průběh**. U podporovaných služeb se text výsledné odpovědi v chatu objevuje už během psaní. Pracovní návrhy a výstupy nástrojů zůstávají oddělené.
 
-Při zakládání projektu připojte na počítači cílovou složku a v panelu **Modely** zapněte dostupný model Claude nebo ChatGPT. Projektový agent pracuje v dočasné kopii. Po úspěšném dokončení OnZy automaticky zálohuje projekt a uloží změny do připojené složky, a to i v režimu **Custom**. Pod zadáním uvidíte cestu, počet uložených souborů a tlačítko **Ukázat projekt**. Pod odpovědí můžete použít **Vrátit změny úkolu**.
+V dlouhém chatu OnZy při každém dotazu znovu vybírá podstatné části historie. Vyhradí místo pro původní cíl a poslední výměnu. Podle aktuálního dotazu dohledá starší rozhodnutí, opravy a nedokončené úkoly. U souborů připojeného projektu rozlišuje uložené změny a pouhé návrhy. Výběr probíhá přímo v počítači bez dalšího volání modelu. Celá historie zůstává uložená.
+
+Výběr může některý detail vynechat. V dotazu pomůže uvést konkrétní název souboru nebo označení úkolu. Trvalé požadavky uložte do **Bible** projektu. Pokud povolíte sdílení historie, může se výběr rozšířit i o jiné konverzace. Archivované chaty, webové úlohy a záznamy hromadného testu modelů se vynechávají.
+
+Při zakládání projektu připojte na počítači cílovou složku a v panelu **Modely** zapněte dostupný model Claude nebo ChatGPT. Pro místní práci nastavte **Custom** a vyberte pouze stažený textový model **Local**. Projektový agent pracuje v dočasné kopii. Po úspěšném dokončení OnZy automaticky zálohuje projekt a uloží změny do připojené složky, a to i v režimu **Custom**. Pod zadáním uvidíte cestu, počet uložených souborů a tlačítko **Ukázat projekt**. Pod odpovědí můžete použít **Vrátit změny úkolu**.
 
 Pokud se některý cílový soubor mezitím změnil, OnZy zápis zastaví a zobrazí chybu. Ruční režim zapnete v nastavení volbou **Navrhovat změny souborů ke schválení**. Dříve vytvořené návrhy zůstávají ke schválení. U staršího zadání bez připojené složky použijte **Připojit složku a načíst zadání**, zkontrolujte text a odešlete jej znovu.
+
+### Práce na existujícím kódu
+
+V jednom vlákně můžete nejdřív zadat „Vysvětli mi tuto funkci. Nic neměň.“ a potom „Teď ji uprav pro prázdný vstup a otestuj projekt.“ Pro kódování zvolte agenta ručně nebo ponechte automatický režim. U úkolů s citlivým obsahem zvolte předem jen místní model.
+
+Místní agent umí hledat výskyt textu, číst od vybraného řádku, měnit přesné úseky a zakládat textové soubory. Malé projekty načte najednou. U větších si postupně vyžádá potřebné části. V jednom návrhu zvládne až 20 úprav. Po třech neúspěšných pokusech nebo deseti krocích skončí bez zápisu. U složitějšího úkolu zkuste vybrat menší složku. Soubory nesmaže ani nepřejmenuje. Podporované automatické testy na Macu popisuje oddíl o ověřování.
+
+Při úpravě existujícího projektu v Rustu na Macu požádejte také o spuštění testů. Pokud překladač odhalí typovou chybu na nových řádcích v jediné funkci, OnZy může ponechat rozpracované změny v paměti a dalšímu místnímu modelu předat jen dotčenou funkci a hlášení překladače. U některých nadbytečných referencí zkusí opravu sám bez dalšího volání modelu. Počítá se do stejných tří pokusů. Před zápisem OnZy znovu ověří celý návrh. U jednoznačných menších úprav dlouhého souboru dostane závěrečný kontrolor změněné úseky s okolním kódem.
+
+Z příkazové řádky lze pokračovat v rozhovoru přes `--thread UUID`. OnZy po odpovědi vypíše identifikátor do chybového výstupu, samotná odpověď zůstává na standardním výstupu. Složku je potřeba výslovně připojit pro každý příkaz. Příkaz `onzy-cli --skill agent --folder CESTA -- "ZADÁNÍ"` připraví návrh. Přepínač `--apply` před oddělovačem `--` požádá také o uložení po úspěšné kontrole. V režimu ručního schvalování zůstává automatický zápis vypnutý.
+
+### Nová samostatná aplikace pro Mac
+
+V desktopovém chatu zadejte například „Vytvoř v Rustu samostatnou aplikaci pro Mac na převod jednotek.“ Zvolte jeden nebo více dostupných modelů. Použije se řídicí model podle nastavení, v režimu **Custom** stačí i samotný Local. Automatický agent musí být povolený, případně zvolte agenta ručně. Nepoužívejte režim návrhů, přístup k celému počítači, přílohy ani další nástroje.
+
+OnZy založí nový adresář v připojené složce. Bez připojené složky použije vlastní prostor pro projekty. Model obdrží zadání a případná pravidla z Bible. Nečte okolní projekty. Pro jednoduché programy má k dispozici jeden soubor Rust 2024, standardní knihovnu, eframe a rust_decimal. Vytvoří zdrojový kód, testy a návrh ikony. Pro sestavení na Macu potřebujete stabilní Rust včetně rustfmt a Clippy, Xcode Command Line Tools a dostupný sandbox macOS. První sestavení může stáhnout závislosti určené v Cargo.lock.
+
+OnZy formátuje kód, spouští Clippy a testy v odděleném prostředí a vrací chyby modelu k opravě. Požaduje také test `ui_interaction`, ve kterém má model vyzkoušet ovládání klávesnicí a myší v paměti bez otevření okna. Do záznamu úkolu se uloží názvy úspěšných testů a kontrolní součet zdrojového souboru. Po sestavení ještě model kontroluje kód proti zadání. Testy vytvořené modelem nemusejí pokrýt všechny situace.
+
+Tlačítko **Ukázat aplikaci** otevře složku `dist` s aplikací a ověřeným ZIPem. OnZy používá lokální podpis bez notarizace. Program je sestavený pro architekturu daného Macu. Před prvním spuštěním si prohlédněte zdrojový kód. Při běžném otevření programu už omezení testovacího prostředí neplatí.
+
+V příkazové řádce vyžaduje zápis nový přepínač `onzy-cli --build-app --folder CESTA -- "zadání"`. Po chybě při balení můžete znovu odeslat stejné zadání ve stejném chatu se stejnou složkou a modelem. Z příkazové řádky použijte na místě přepínače `--build-app` volbu `--retry-app UUID` s identifikátorem neúspěšného běhu. OnZy znovu provede kontroly a sestavení. Běžné použití příkazové řádky zůstává beze změny.
+
+### Ověřování a opravy v macOS
+
+V **Nastavení → Obecné → Kontrola a oprava kódu** vyberte důvěryhodnou složku se zdroji. Testy spouštějí kód projektu v dočasné pracovní kopii pod omezeními macOS.
+
+- **Otestovat projekt** spustí bez modelu Clippy, testy a sestavení jednoho projektu Cargo s `Cargo.lock`, případně testy Pythonu přes `unittest` a JavaScriptu přes `node --test`. Externí závislosti Rustu musí být v místní mezipaměti. Python používá systémový interpret, Node.js musí být nainstalovaný. Testy skriptů pracují s textovými soubory bez `node_modules` a virtuálních prostředí ve skrytých složkách. Vlastní příkazy z balíčků ani návody v README se nespouštějí.
+- **Opravit OnZy** vyžaduje složku se zdrojovým kódem této vývojové verze, shodné `Cargo.toml` a `Cargo.lock`, stabilní Rust s rustfmt a Clippy a Xcode Command Line Tools. Diagnostika zahrnuje místní testovací servery. Při opravě z OnZy.app vznikne po úspěšných kontrolách samostatná lokálně podepsaná kopie. Najdete ji pod **Ukázat aplikaci**. Spuštěná instalace zůstane beze změny. Před otevřením zkontrolujte rozdíly v kódu.
+- **Opravit projekt v Rustu** hledá příčinu v jedné funkci. Při selhání dostane vybraný model tělo funkce, potřebný úryvek testu nebo hlášení překladače. U online modelu tyto údaje opouštějí počítač. Pro místní práci nastavte **Custom** a vyberte jen model Local. Zdravý projekt nezavolá žádný model.
+
+OnZy smí navrhnout změnu těla jediné jednoznačně určené funkce. U sebe opravuje jen vybrané části aplikace. Testy, závislosti, přístupy k účtům, instalátor a samotný mechanismus oprav zůstávají mimo rozsah. OnZy zkusí nejvýše tři návrhy. Při neúspěchu nebo nejednoznačné příčině nic do projektu nezapíše. Před uložením vyberte **Změny** a zkontrolujte návrh. **Použít opravu** uloží ověřený soubor. **Vrátit opravu** funguje do zahájení další opravy nebo zavření aplikace, pokud se soubor mezitím nezměnil. Záloha zůstává ve složce `Repairs` v datech OnZy.
+
+Pro příkazovou řádku použijte `onzy-cli --verify-project --folder CESTA`, `onzy-cli --repair-project --folder CESTA` nebo `onzy-cli --self-repair --folder CESTA`. Opravy zapisují do zdrojové složky až s přepínačem `--apply`. Žádný z těchto příkazů nic nepublikuje.
+
+Projektový agent kontroluje syntaxi změněných souborů JSON. Po výslovném zadání „otestuj“ ověří v macOS i navržené změny podporovaného kódu v pracovní kopii. Pokyn „Neměň původní testy“ při zadání změny dovolí doplnit nový test a chrání původní testovací funkce v Rustu. Výsledky kontrol přidává OnZy samostatně, aby zachovalo výstupy požadované v čistém JSON.
+
+U řádkového programu v Rustu můžete na macOS zadat i konkrétní vstup a očekávaný výstup. Na konec zadání přidejte jeden blok ve tvaru
+
+```text
+Otestuj CLI:
+stdin: ["1 + 2", "", " 4 + 5 "]
+stdout: ["3", "ERR", "9"]
+```
+
+Obě pole obsahují 1 až 64 řetězců JSON. Každý prvek je jeden řádek, `""` znamená prázdný řádek. Funguje i nadpis `Test CLI:`. OnZy po úspěšných jednotkových testech spustí jediný výsledný program z pracovní kopie v samostatném sandboxu bez přístupu k projektu a síti. Celý vstup dostane program najednou. Limit je 3 sekundy a 16 KiB standardního výstupu. Při chybě programu, chybějícím či nadbytečném řádku nebo rozdílu včetně mezer se návrh neuloží. V přehledu kontrol číslo u CLI udává počet ověřených výstupních řádků.
+
+Místní projektový agent má na úpravu nejvýše tři pokusy. Pokud dva návrhy neprojdou kontrolou a máte zapnutý další stažený model Local, převezme poslední pokus tento model. Dostane stejnou pracovní kopii a popis chyby. Po úspěšné změně provede závěrečnou kontrolu původní řídící model. Místní modely pracují postupně. Stejné omezení na tři pokusy včetně případného předání platí i při místní opravě projektu v Rustu.
+
+Na macOS můžete v zadání určit název nového testu v Rustu, například „Přidej jeden test s názvem test_poradi. Spusť cargo test.“ OnZy ověří, že přibyl test s přesně tímto názvem a že ho Cargo skutečně spustilo. Pokud záleží na konkrétní situaci, popište ji v zadání a přidejte očekávaný výstup. Samotné jméno testu nezaručuje, že ověřuje správný případ.
+
+Když se místní agent při převodu součtu časů na celé jednotky zeptá na zaokrouhlení, stačí v dalším kroku napsat „Nahoru“, „Dolů“ nebo „Na nejbližší, poloviny nahoru“. Pokračujte ve stejném chatu se stejnou složkou a povolením úprav. Pokud se mezitím změnil zdrojový soubor nebo zadání, zadejte převod znovu.
+
+## Skripty
+
+Verze 0.6.9 rozpozná jednoduché dotazy nad jedním sloupcem CSV a porovná měření s mezemi včetně převodu jednotek. Například příkaz `Rozsah 1 až 3 m včetně. Naměřeno 125 cm. Při shodě vrať OK, jinak STOP.` vrátí `OK`. U krátkých samostatných otázek nad CSV a návratovou hodnotou Pythonu OnZy vynechává samostatné volání pro plánování. Pokud úlohu převezme tým, řídicí model výsledek zkontroluje.
+
+V pravém panelu zvolte **Skripty → Použít**. Příkaz se vloží před rozepsaný text. Na spárovaném telefonu najdete stejný seznam v záložce **Skripty**. Samostatný příkaz běží v Rustu bez modelu, účtu a tokenů. Výsledek zůstane v historii chatu.
+
+- `/words: Mám tři slova` vrátí `3`. V chatu bez pravidel Bible můžete také napsat `Spočítej slova: Mám tři slova`.
+- `/slug: Český Krumlov 2026` vrátí `cesky-krumlov-2026`.
+- `/trim|lower|unique: …` ořízne okraje řádků, převede písmena na malá a odstraní duplicitní řádky. Při prvním úspěšném použití si OnZy uloží postup jako `/trim-lower-unique`.
+
+Na počítači zvolte **+ Nový skript**, pojmenujte příkaz, popište jeho účel a vyberte 1 až 8 kroků. Výsledek ověříte přímo ve zkušebním vstupu. Vlastní a automaticky uložené skripty můžete upravit nebo smazat. Katalog v profilu uchovává až 80 vlastních postupů a jejich popisy. Zkušební vstupy ani text ze zprávy se do katalogu neukládají.
+
+U kombinovaných textových úloh může řídící model dostat názvy a popisy relevantních skriptů a zadat jim samostatnou část práce nad úryvkem zprávy. Do popisů proto nevkládejte tajné údaje. Za plánování a další kroky provedené modely se tokeny spotřebují obvyklým způsobem.
+
+### Souběžné skripty a modely
+
+V chatu bez připojené složky, nástrojů, příloh a pravidel Bible můžete poslat dva až šest nezávislých bodů. Každý bod napište na vlastní řádek, například
+
+```text
+Nezávislé úkoly:
+- Spočítej slova: červená modrá zelená
+- Napiš jen název hlavního města Francie.
+- Sečti čísla: 18 24
+```
+
+V **Průběhu** jsou skripty vpravo žlutě. Ukázku spustíte tlačítkem **Přehrát ukázku**. Skripty mohou běžet současně až se třemi modely. Lokální model běží vždy jen jeden. Závislé části čekají na své podklady.
+
+Pokud všechny body odpovídají známým skriptům, OnZy je spustí přímo bez modelu. U rozpoznaného smíšeného seznamu dostane koordinátor názvy skriptů a body určené modelům. Výsledky skriptů se do odpovědi vkládají přímo v pořadí zadání. Závěrečná kontrola může opravit textové odpovědi. Pokud vrátí neplatný formát, OnZy zachová původní odpovědi pracovníků. U volně psaného zadání může koordinátor dostat celé zadání.
+
+### Nabídka v chatu
+
+V desktopovém chatu zkuste napsat `Vyčisti seznam:` a pod něj vložit řádky se jmény. OnZy rozpoznává konkrétní české a anglické formulace i kombinace názvů kroků. Nabídne odpovídající postup a zobrazí vybraný kontrolní model. Napište **Ano** nebo klikněte na **Ano, vytvořit a spustit**. Odpověď **Ne** vrátí původní zadání do editoru. Nabídka funguje bez aktivní Bible, pracovního adresáře, nástrojů a paralelního režimu. Při výběru má přednost povolený lokální model.
+
+U podporovaných řádkových dat kontroluje model první 3 záznamy, poté 32 a nakonec výsledek. Krátké vstupy mají méně kontrol. U CSV se pro kontrolu počtu nebo statistik předávají pouze souhrny ze dvou výpočtů. U jiných postupů může model dostat až 240 znaků vstupu a výsledku za kontrolu. U citlivých údajů zvolte lokální model. První kontrola spotřebuje tokeny. Po úspěchu lze shodný uložený postup opakovat bez dalšího volání modelu.
+
+OnZy skládá skripty z povolených operací v Rustu. Umí vyzkoušet osm rozšíření vstupního formátu a omezené změny postupu. Při opravě začne znovu od prvního vzorku, nejvýše dvakrát. Pokud výsledek neprojde kontrolou, nový skript se neuloží. Naučená rozšíření můžete v záložce Skripty vypnout.
+
+U podporovaných výpočtů, počítání položek a čištění seznamů ověří OnZy celý právě zpracovaný vstup druhým výpočtem v Rustu. Rozpor zablokuje výsledek ještě před předáním modelu. Pokud model rozpor ohlásí i přes shodu obou výpočtů, dostane jednou čisté porovnání obou hodnot. Bez potvrzení se nový skript neuloží. U operací bez druhého výpočtu zůstává kontrola omezená na náhled.
+
+V režimu souběžné práce může OnZy rozdělit dvě nezávislé textové části mezi různé dostupné pracovníky, i když plánovač vybral stejného pracovníka dvakrát. Skripty mohou běžet při práci modelu. Místní modely se nadále v paměti střídají po jednom.
+
+U krátkých rozhodovacích úloh s hranicemi včetně může OnZy doplnit počet hodnot mimo rozsah. Celá čísla s jednotkou psanou zvlášť převede u hmotnosti, délky a času na stejnou jednotku. Při nejasném zápisu nebo neslučitelných jednotkách pomocný výpočet vynechá. Konečné rozhodnutí provádí model.
+
+### Větší vstupy
+
+K příkazu lze místo textu přiložit jeden soubor UTF-8 ve formátu TXT, MD, CSV, TSV, JSON nebo JSONL. Například `/csv-stats` nebo příkaz terminálu `onzy --input export.csv /csv-stats` spočítá počet, minimum, maximum, průměr a součet posledního sloupce tabulky s hlavičkou. Tento sloupec musí obsahovat čísla. Pro české exporty se středníkem lze použít desetinnou čárku.
+
+Pro vstupy do 64 MiB je k dispozici 15 úvodních operací `words`, `chars`, `bytes`, `lines`, `letters`, `sum`, `mean`, `min`, `max`, `range`, `sha256`, `csv-count`, `csv-headers`, `csv-stats` a `csv-stats-grouped`. Poslední varianta přijímá i částky s tisíci oddělenými mezerou, například `1 234,50`. Fungují také kombinace `unique|lines`, `nonempty|lines` a `word-list|unique|lines` s omezením počtu položek. Běžné skripty a mezivýsledky jsou omezeny na 128 KiB. Přímý příkaz s lomítkem zpracuje vstup doslova i v projektu s Biblí. Operace nemají přístup k síti ani systémovým příkazům.
+
+Živé testy používají samostatné dočasné profily. Název v proměnné `ONZY_SCRIPT_MODEL` musí odpovídat nainstalovanému modelu Ollama. Každý příkaz spusťte zvlášť.
+
+```sh
+export ONZY_SCRIPT_MODEL='gemma4:e4b'
+cargo test --locked --lib live_guarded_pairs -- --ignored --nocapture
+ONZY_TEAM=gemma4:e4b,ministral-3:3b,gpt-oss:20b ONZY_COLD_CHAIN=1 cargo test --locked --bin onzy live_mixed_business -- --ignored --nocapture
+ONZY_TEAM=gemma4:e4b,ministral-3:3b ONZY_PACKING=over cargo test --locked --bin onzy live_mixed_business -- --ignored --nocapture
+cargo test --locked --bin onzy live_script_chat -- --ignored --nocapture
+cargo test --locked --bin onzy live_chat_files -- --ignored --nocapture
+cargo test --locked --bin onzy live_late_csv -- --ignored --nocapture
+cargo test --locked --bin onzy live_mixed_script_chat -- --ignored --nocapture
+ONZY_MIX_BULK=1 cargo test --locked --bin onzy live_mixed_script_chat -- --ignored --nocapture
+cargo test --locked --lib scripts::live -- --ignored --nocapture --test-threads=1
+```
 
 ## Bible projektu
 
@@ -61,7 +181,7 @@ Ukázky přehrávají připravené události a nemění výběr modelů ani nast
 
 ## Obnova úkolů a kontroly
 
-- **Modely → Test** spustí osm kontrol v oddělených dočasných profilech. Zkoušejí rozdělení a zastavení úlohy v Průběhu, přerušení po čtyřech krocích, samotné zopakování závěrečné kontroly, chyby sítě a oprávnění na místním serveru, oba limity, izolaci paměti složek, nezávislé řešení, dokumenty a ukládání českého diktátu. Používají zkušební odpovědi a textové úseky, bez přístupu k mikrofonu nebo domácnosti. Následují skutečné dotazy na dostupné textové modely a kontrola instalace médií. Souhrn zůstane do dalšího testu nebo ukončení aplikace v nabídce **Výsledky posledního testu**. Do historie se nepřidá. Živé dotazy čerpají kvóty.
+- **Modely → Test** spustí jedenáct kontrol v oddělených dočasných profilech. Zkoušejí spuštění skriptu bez modelu, opakované použití uloženého postupu, úpravu více souborů místním agentem, odmítnutí chybného JSONu, opravu a vrácení změny, rozdělení a zastavení úlohy v Průběhu, přerušení po čtyřech krocích, samotné zopakování závěrečné kontroly, chyby sítě a oprávnění na místním serveru, oba limity, izolaci paměti složek, nezávislé řešení, dokumenty a ukládání českého diktátu. Používají zkušební odpovědi a textové úseky, bez přístupu k mikrofonu nebo domácnosti. Následují skutečné dotazy na dostupné textové modely a kontrola instalace médií. Souhrn zůstane do dalšího testu nebo ukončení aplikace v nabídce **Výsledky posledního testu**. Do historie se nepřidá. Živé dotazy čerpají kvóty.
 - **Pokračovat od posledního hotového kroku** najdete u přerušeného textového úkolu v historii. OnZy obnoví místně uložený plán, výsledky a kontext. Pokud schází jen závěrečná kontrola, nabídne její zopakování. Použije pouze modely povolené původně i nyní. Změna pravidel nebo přesun úkolu vyžaduje nové zadání. Zápisy do projektu, ovládání počítače a webové akce se automaticky neopakují.
 - **Limity.** Při využití alespoň 80 % známé kvóty hlavního modelu OnZy upřednostní zapnuté pomocníky Free a Local pro přípravu. Z posledních 32 kontrol obdobných úloh odhaduje rozsah potřebných tokenů. Jde o odhad bez garance dostupnosti. Při známém čase obnovení limitu můžete pokračování odložit. Během čekání ponechte aplikaci spuštěnou.
 - **Bibli projektu** otevřete také pravým tlačítkem na složce nebo u zadání ve složce.
@@ -76,7 +196,7 @@ V nabídce **Konektory a hlas → Otevřít konektory** zvolte Claude nebo ChatG
 
 - **Claude Code** zpřístupňuje připojené služby, pluginy a příkazy. Zadání zpracuje Sonnet. U každého požadavku nástroje zkontrolujte obsah před potvrzením.
 - **ChatGPT přes Codex** nabízí dynamický seznam serverů a nástrojů. Vyberte nástroj a zadejte parametry JSON ručně, nebo si je nechte připravit z textu přes ChatGPT. Příprava čerpá limit. Volání služby potvrďte až po kontrole parametrů. Výsledek se zobrazí v náhledu.
-- **Pluginy** se instalují podle identifikátoru \`plugin@marketplace\` z tržišť zvoleného klienta. Instalujte pouze důvěryhodné pluginy. Mohou spouštět vlastní kód. V Claude je lze zapnout i vypnout. V Codexu lze měnit aktivní dovednosti.
+- **Pluginy** se instalují podle identifikátoru `plugin@marketplace` z tržišť zvoleného klienta. Instalujte pouze důvěryhodné pluginy. Mohou spouštět vlastní kód. V Claude je lze zapnout i vypnout. V Codexu lze měnit aktivní dovednosti.
 - **Home Assistant** vyžaduje [aktivní integraci MCP](https://www.home-assistant.io/integrations/mcp_server/). V části *Home Assistant · místní síť* uložte základní URL svého serveru. V části *Přidat a spravovat MCP* zvolte *Přidat* a *Přihlásit*. Pro místní síť použijte nativní klienty. Pro samotné čtení stavů lze použít i token z profilu HA. Zadávejte ho pouze do maskovaného pole, nikdy do chatu. Použijte HTTPS, pokud je dostupné. Přes HTTP se token přenáší nešifrovaně.
 - **GitHub** lze připojit pomocí předvolby MCP nebo načítat repozitáře, issues a pull requesty přes přihlášené [GitHub CLI](https://cli.github.com/) nezávisle na účtech AI.
 
@@ -118,7 +238,7 @@ Všechny standardní instalátory a sestavení aplikace zahrnují angličtinu, �
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.8.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.9.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -133,7 +253,7 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Verze 0.6.8 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.6.9 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
 ## Modely a stahování
 
@@ -185,11 +305,13 @@ Hvězdu získá nejvýše umístěný vhodný zapnutý model služby zvolené p�
 
 Ještě před prvním dotazem na model OnZy na počítači odhadne náročnost a rozpozná například psaní textu, analýzu nebo programování. Zohlední kontext, přílohy, práci se soubory a návaznost kroků. Jde o odhad podle pravidel, který se může splést.
 
-- U jednoduchého samostatného dotazu model s hvězdou odpoví a zkontroluje výsledek najednou. Jednoznačné celočíselné výrazy a některé převody velikosti písmen vyřeší přímo OnZy.
+- U krátkého samostatného textu nebo pozdravu může odpověď i kontrolu zvládnout jediné volání menšího zapnutého modelu. OnZy může vybrat místní Gemmu, Haiku v rámci Claude nebo Lunu v rámci ChatGPT. Režim High, přiřazení rolí, návazné dotazy, přílohy a projektové úkoly tuto zkratku nepoužívají. U Custom se změna týká místního výběru nebo výslovně zapnuté úsporné přípravy. Při chybě může přijít na řadu původní řídicí model.
+- Jednoznačné celočíselné výrazy a některé převody velikosti písmen vyřeší přímo OnZy. U krátkého týmového výpočtu může pracovník předat výraz. OnZy ověří, že čísla odpovídají zadání, a spočítá součet nebo rozdíl v Rustu. Význam operací stále posuzuje řídicí model.
+- Místní projektový agent nejprve hledá výslovně pojmenovanou funkci v pracovní kopii. Pokud se celá definice i všechny odkazy vejdou do kontextu, nemusí se na jejich umístění ptát modelu. Mezi bezprostředně navazujícími kroky může OnZy podržet stejný model v paměti až tři sekundy pomocí [nastavení `keep_alive` v Ollamě](https://docs.ollama.com/faq#how-do-i-keep-a-model-loaded-in-memory-or-make-it-unload-immediately). Při dokončení ho uvolní. Lokální modely se nadále spouštějí jednotlivě.
 - U složitějšího zadání OnZy seřadí povolené pracovníky podle druhu úlohy. Pro náročné rozbory upřednostní například Opus nebo Astru, pro kód Sonnet, Sol nebo Copilot. Předvolby pro konkrétní druh práce mají přednost před bodováním.
 - Model s hvězdou dostane celé zadání i doporučení. Může přiřazení upravit a nakonec zkontroluje odpověď. Plánování a kontrola spotřebovávají další tokeny. Pokud plán nelze přečíst, aplikace předá ostatním samostatné body nebo celé zadání. Zápis do projektu provádí jeden agent.
 
-Nové instalace používají pravidla a souhrnné počty pokusů a správných řešení z testů dvojic na umělých úlohách v `src/routing_evidence.json`. Výsledek patří vždy dané dvojici, její roli a druhu práce. Jediný pokus skóre nemění. Malý vzorek není zárukou správnosti. Ve vlastním profilu OnZy od třetího pokusu zohledňuje také dobu odezvy a chyby volání jednotlivých pracovníků. Tyto ukazatele neměří věcnou správnost. Soubor `routing-stats.json` obsahuje jen označení modelů a druhů práce, počty a časy. Nikam se automaticky neposílá. Pro vynulování místních statistik zavřete aplikaci a smažte tento soubor z datové složky. Historie úloh zůstane zachovaná.
+Nové instalace používají pravidla a souhrnné počty pokusů a správných řešení z testů dvojic na umělých úlohách v `src/routing_evidence.json`. Výsledek patří vždy dané dvojici, její roli a druhu práce. Jediný pokus skóre nemění. Malý vzorek není zárukou správnosti. Ve vlastním profilu OnZy od třetího pokusu zohledňuje také dobu odezvy, chyby a průměrnou spotřebu tokenů u obdobných úloh. Tyto ukazatele neměří věcnou správnost. Soubor `routing-stats.json` obsahuje jen označení modelů a druhů práce, počty, součty tokenů a časy. Nikam se automaticky neposílá. Pro vynulování místních statistik zavřete aplikaci a smažte tento soubor z datové složky. Historie úloh zůstane zachovaná.
 
 Nad seznamem modelů můžete zaškrtnout Graphify i Playwright současně. Vyberte jednu složku projektu, vyplňte povolenou doménu a do zadání vložte úplnou adresu webu. Prohlížeč pracuje odděleně od projektu. Po ukončení webové části dostane model s hvězdou její výsledek spolu s mapou projektu. V terminálu použijte oba přepínače `--skill graphify --skill playwright`. V telefonu změňte Effort v pravém horním rohu. Volba se ukládá společně s aplikací na počítači a platí pro další zadání.
 

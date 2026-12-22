@@ -111,7 +111,7 @@ mod tests {
             counts,
             Counts {
                 done: 1,
-                running: 3,
+                running: 5,
                 waiting: 2,
                 ..Default::default()
             }

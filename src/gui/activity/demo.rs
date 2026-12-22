@@ -50,6 +50,11 @@ impl Scene {
         let mut steps = Vec::new();
         let mut add = |phase, who: Option<&Model>, start, end, batch, after: &[usize]| {
             steps.push(Step {
+                script: match phase {
+                    Phase::Work(4, "Skripty") => Some("/words".into()),
+                    Phase::Work(5, "Skripty") => Some("/sum".into()),
+                    _ => None,
+                },
                 id: steps.len() as u64 + 1,
                 phase,
                 model: who.cloned(),
@@ -66,13 +71,15 @@ impl Scene {
                 add(Phase::Work(1, "Programování"), Some(&sol), 4, 8, 1, &[]);
                 add(Phase::Work(2, "Analýza"), Some(&gemini), 4, 9, 1, &[]);
                 add(Phase::Work(3, "Psaní"), Some(&local), 4, 10, 1, &[]);
+                add(Phase::Work(4, "Skripty"), None, 4, 6, 1, &[]);
+                add(Phase::Work(5, "Skripty"), None, 4, 7, 1, &[]);
                 add(
-                    Phase::Work(4, "Kontrola"),
+                    Phase::Work(6, "Kontrola"),
                     Some(&model("local", "ministral-3:3b")),
                     11,
                     13,
                     2,
-                    &[1, 2],
+                    &[1, 2, 4, 5],
                 );
                 14
             }

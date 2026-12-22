@@ -60,6 +60,57 @@ fn validate(app: &Path, version: &str) -> Result<()> {
     Ok(())
 }
 
+/// Make a local developer copy. Never replace or launch the currently running bundle.
+pub(crate) fn repair_bundle(
+    binary: &Path,
+    db: &onzy::store::Store,
+    stop: &AtomicBool,
+) -> Result<Option<PathBuf>> {
+    let Ok(source) = installed() else {
+        return Ok(None);
+    };
+    validate(&source, VERSION)?;
+    let parent = db.0.join("Repairs");
+    fs::create_dir_all(&parent)?;
+    if !parent.symlink_metadata()?.is_dir() {
+        return Err("Invalid repair directory".into());
+    }
+    let stage = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .prefix("build-")
+        .tempdir_in(parent)?;
+    let app = stage.path().join(APP);
+    let run = |cmd: &mut Command| -> Result<()> {
+        if stop.load(Ordering::Relaxed) {
+            return Err(tr("Zastaveno").into());
+        }
+        let out = cmd.output()?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).into_owned().into());
+        }
+        Ok(())
+    };
+    run(Command::new("/usr/bin/ditto")
+        .arg("--norsrc")
+        .arg(source)
+        .arg(&app))?;
+    let dest = app.join(EXECUTABLE);
+    if !binary.symlink_metadata()?.is_file() || !dest.symlink_metadata()?.is_file() {
+        return Err("Invalid executable".into());
+    }
+    fs::remove_file(&dest)?;
+    run(Command::new("/usr/bin/strip")
+        .args(["-S", "-x", "-o"])
+        .arg(&dest)
+        .arg(binary))?;
+    run(Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-"])
+        .arg(&app))?;
+    validate(&app, VERSION)?;
+    let _ = stage.keep();
+    Ok(Some(app))
+}
+
 pub(super) struct Prepared {
     work: tempfile::TempDir,
     target: PathBuf,

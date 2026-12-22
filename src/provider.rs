@@ -156,7 +156,7 @@ fn run_counted(
     dir: &Path,
     input: &str,
     stop: &AtomicBool,
-    model: Option<(&str, &str, &str)>,
+    model: Option<(&str, &str, &str, Option<&AnswerPreview>)>,
 ) -> Result<String> {
     run_observed(cmd, dir, input, stop, model, |_, _| {})
 }
@@ -166,7 +166,7 @@ pub(crate) fn run_observed(
     dir: &Path,
     input: &str,
     stop: &AtomicBool,
-    model: Option<(&str, &str, &str)>,
+    model: Option<(&str, &str, &str, Option<&AnswerPreview>)>,
     mut observe: impl FnMut(&fs::File, &fs::File),
 ) -> Result<String> {
     if stop.load(Ordering::Relaxed) {
@@ -223,6 +223,10 @@ pub(crate) fn run_observed(
             .get_args()
             .any(|a| a.to_string_lossy().ends_with("/api/pull"));
     let long = tool == "winget" || tool == "uv" || tool == "python" || pull;
+    let app_test = tool == "sandbox-exec"
+        && cmd
+            .get_args()
+            .any(|a| a == "--test-threads=1" || a == "--test-reporter=tap" || a == "-I");
     let login_status = tool == "codex" && cmd.get_args().eq(["login", "status"]);
     if tool == "copilot" {
         let home = store::Store::open()?.0.join("copilot");
@@ -232,6 +236,9 @@ pub(crate) fn run_observed(
     }
     system::prepare(cmd);
     cmd.envs(overrides);
+    if app_test {
+        cmd.env_clear();
+    }
     let mut child = cmd
         .current_dir(dir)
         .stdin(if rpc {
@@ -254,8 +261,13 @@ pub(crate) fn run_observed(
         let _ = child.wait();
         return Err(crate::lang::tr("Codex neodpověděl").into());
     }
-    let mut counter = model
-        .map(|(service, name, prompt)| (Live::start(name), meter::Meter::new(prompt), service));
+    let mut counter = model.map(|(service, name, prompt, preview)| {
+        (
+            Live::start(name),
+            meter::Meter::new(prompt).preview(preview),
+            service,
+        )
+    });
     let start = Instant::now();
     let status = loop {
         let status = child.try_wait()?;
@@ -283,7 +295,9 @@ pub(crate) fn run_observed(
         }
         if stop.load(Ordering::Relaxed)
             || start.elapsed().as_secs()
-                > if quota {
+                > if app_test {
+                    30
+                } else if quota {
                     15
                 } else if long {
                     86400
@@ -300,12 +314,18 @@ pub(crate) fn run_observed(
             }
             .into());
         }
-        std::thread::sleep(Duration::from_millis(100))
+        std::thread::sleep(Duration::from_millis(
+            if model.is_some() && start.elapsed().as_secs() < 3 {
+                25
+            } else {
+                100
+            },
+        ))
     };
     let mut buf = Vec::new();
     if !status.success() {
         err.rewind()?;
-        if matches!(tool, "test.sh" | "build-app.sh" | "winget") {
+        if matches!(tool, "test.sh" | "build-app.sh" | "winget" | "sandbox-exec") {
             for file in [&mut out, &mut err] {
                 let offset = file.metadata()?.len().saturating_sub(4000);
                 file.seek(std::io::SeekFrom::Start(offset))?;
@@ -379,7 +399,48 @@ pub struct Reply {
     pub text: String,
     pub usage: V,
 }
+// Some Copilot versions stream answer deltas but put exact usage only in
+// the journal for the session identified by the final result. Never scan
+// other sessions, and never add these counters to already reported usage.
+fn copilot_usage(home: &Path, session: &str) -> Option<V> {
+    let uid = uuid::Uuid::parse_str(session).ok()?;
+    let mut path = home.to_owned();
+    for component in ["session-state", &uid.to_string(), "events.jsonl"] {
+        path.push(component);
+        if path.symlink_metadata().ok()?.is_symlink() {
+            return None;
+        }
+    }
+    let meta = path.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let mut data = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(8 * 1024 * 1024)
+        .read_to_string(&mut data)
+        .ok()?;
+    let (mut input, mut cached, mut output) = (0u64, 0u64, 0u64);
+    for line in data.lines().filter(|l| l.contains("session.usage_record")) {
+        let event = serde_json::from_str::<V>(line).ok()?;
+        if event["type"] != "session.usage_record" {
+            continue;
+        }
+        let usage = &event["data"]["usage"];
+        input = input.checked_add(usage["inputTokens"].as_u64()?)?;
+        output = output.checked_add(usage["outputTokens"].as_u64()?)?;
+        cached = cached.checked_add(usage["cacheReadTokens"].as_u64().unwrap_or_default())?;
+    }
+    (input > 0 || output > 0).then(|| json!({"input":input,"output":output,"cached":cached}))
+}
+
 pub fn parse(service: &str, raw: &str) -> Result<Reply> {
+    parse_stream(service, raw, false)
+}
+
+fn parse_stream(service: &str, raw: &str, project_tool: bool) -> Result<Reply> {
+    let mut truncated = false;
     let mut text = String::new();
     let mut deltas = String::new();
     let mut summary = None;
@@ -456,6 +517,7 @@ pub fn parse(service: &str, raw: &str) -> Result<Reply> {
                     return Err(err.to_owned().into());
                 }
                 text.push_str(s(&v["response"]));
+                truncated |= project_tool && v["done_reason"] == "length";
                 input = n(&v["prompt_eval_count"]);
                 output = n(&v["eval_count"]);
                 continue;
@@ -474,6 +536,20 @@ pub fn parse(service: &str, raw: &str) -> Result<Reply> {
     }
     if service == "copilot" && text.is_empty() {
         text = deltas;
+    }
+    // A structured call may exhaust its budget before emitting a single
+    // answer token. Keep the metering, but never execute a partial edit.
+    if truncated {
+        return Ok(Reply {
+            text: String::new(),
+            usage: json!({"input":input,"cached":cached,"output":output,"truncated":true}),
+        });
+    }
+    if project_tool && text.trim().is_empty() && output > 0 {
+        return Ok(Reply {
+            text: String::new(),
+            usage: json!({"input":input,"cached":cached,"output":output,"empty":true}),
+        });
     }
     if text.trim().is_empty() {
         return Err(crate::lang::tr("Chybí odpověď služby").into());
@@ -554,7 +630,7 @@ pub fn ask(
     images: &[PathBuf],
     stop: &AtomicBool,
 ) -> Result<Reply> {
-    ask_inner(model, effort, prompt, folder, images, stop, false)
+    ask_inner(model, effort, prompt, folder, images, stop, Mode::Standard)
 }
 pub(crate) fn check_model(
     model: &V,
@@ -564,32 +640,98 @@ pub(crate) fn check_model(
     images: &[PathBuf],
     stop: &AtomicBool,
 ) -> Result<Reply> {
-    ask_inner(model, effort, prompt, folder, images, stop, true)
+    ask_inner(model, effort, prompt, folder, images, stop, Mode::Check)
 }
-fn ask_inner(
+// A task shares short-lived, successful CLI probes between its workers.
+// Profiles of different accounts/services do not block each other.
+type Probe = std::sync::Arc<std::sync::Mutex<Option<(Instant, accounts::Status)>>>;
+#[derive(Default)]
+pub(crate) struct TaskCalls {
+    probes: std::sync::Mutex<std::collections::BTreeMap<(String, usize), Probe>>,
+    pub local: Option<std::sync::Mutex<LocalSession>>,
+}
+
+impl TaskCalls {
+    fn probe(&self, service: &str, index: usize) -> Probe {
+        self.probes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry((service.into(), index))
+            .or_default()
+            .clone()
+    }
+
+    fn status(
+        &self,
+        service: &str,
+        index: usize,
+        check: impl FnOnce() -> Result<accounts::Status>,
+    ) -> Result<accounts::Status> {
+        let lock = self.probe(service, index);
+        let mut last = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, st)) = &*last
+            && at.elapsed() < Duration::from_secs(20)
+        {
+            return Ok(st.clone());
+        }
+        let st = check()?;
+        if st.signed && st.limits.iter().all(|(_, load, _, _)| *load < 90.) {
+            *last = Some((Instant::now(), st.clone()));
+        }
+        Ok(st)
+    }
+
+    fn invalidate(&self, service: &str, index: usize) {
+        *self
+            .probe(service, index)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Mode<'a> {
+    Standard,
+    Check,
+    Task(&'a TaskCalls, Option<&'a AnswerPreview>),
+}
+pub(crate) fn ask_inner(
     model: &V,
     effort: Effort,
     prompt: &str,
     folder: Option<&Path>,
     images: &[PathBuf],
     stop: &AtomicBool,
-    checking: bool,
+    mode: Mode<'_>,
 ) -> Result<Reply> {
+    let checking = matches!(mode, Mode::Check);
+    let (scope, preview) = match mode {
+        Mode::Task(scope, p) => (Some(scope), p),
+        _ => (None, None),
+    };
     let service = s(&model["provider"]);
+    if service == "local"
+        && let Some(local) = scope.and_then(|scope| scope.local.as_ref())
+    {
+        let session = local.lock().unwrap_or_else(|e| e.into_inner());
+        return session.generate(model, effort, prompt, stop, preview, !session.warm.get());
+    }
     if service == "groq" {
         if folder.is_some() || !images.is_empty() {
             return Err("Groq podporuje jen text bez projektu.".into());
         }
         let id = s(&model["model"]);
-        return availability::run(service, id, checking, || online::ask(id, prompt, stop));
+        return availability::run(service, id, checking, || {
+            online::ask(id, prompt, stop, preview)
+        });
     }
     if matches!(service, "gemini" | "copilot") {
         return availability::run(service, s(&model["model"]), checking, || {
-            attempt(0, model, effort, prompt, folder, images, stop)
+            attempt_with((0, preview), model, effort, prompt, folder, images, stop)
         });
     }
     if !matches!(service, "claude" | "chatgpt") {
-        return attempt(0, model, effort, prompt, folder, images, stop);
+        return attempt_with((0, preview), model, effort, prompt, folder, images, stop);
     }
     let count = accounts::count(service);
     use crate::lang::{tr, trf};
@@ -603,7 +745,12 @@ fn ask_inner(
         if stop.load(Ordering::Relaxed) {
             return Err("Zastaveno".into());
         }
-        let verified = match accounts::status(service, i, stop) {
+        let check = || accounts::status(service, i, stop);
+        let status = match scope {
+            Some(scope) => scope.status(service, i, check),
+            None => check(),
+        };
+        let verified = match status {
             Ok(st) => {
                 let name = s(&model["model"]);
                 let now = chrono::Utc::now().timestamp();
@@ -642,7 +789,13 @@ fn ask_inner(
         if !verified {
             continue;
         }
-        match attempt(i, model, effort, prompt, folder, images, stop) {
+        let attempt = attempt_with((i, preview), model, effort, prompt, folder, images, stop);
+        if attempt.is_err()
+            && let Some(scope) = scope
+        {
+            scope.invalidate(service, i);
+        }
+        match attempt {
             Err(e) if accounts::exhausted(&e.to_string()) && model["staged"] != true => {
                 last = Some(e)
             }
@@ -664,8 +817,23 @@ pub(crate) fn attempt(
     images: &[PathBuf],
     stop: &AtomicBool,
 ) -> Result<Reply> {
+    attempt_with((index, None), model, effort, prompt, folder, images, stop)
+}
+fn attempt_with(
+    (index, preview): (usize, Option<&AnswerPreview>),
+    model: &V,
+    effort: Effort,
+    prompt: &str,
+    folder: Option<&Path>,
+    images: &[PathBuf],
+    stop: &AtomicBool,
+) -> Result<Reply> {
     let service = s(&model["provider"]);
     let name = s(&model["model"]);
+    if service == "local" {
+        return LocalSession::open(name, stop)?
+            .generate(model, effort, prompt, stop, preview, false);
+    }
     let tool = SERVICES
         .iter()
         .find(|x| x.0 == service)
@@ -674,7 +842,6 @@ pub(crate) fn attempt(
     let temp = tempfile::tempdir()?;
     let mut cmd = Command::new(find(tool).ok_or_else(|| crate::lang::trf("Chybí {}", &[&tool]))?);
     accounts::profile(&mut cmd, service, index)?;
-    let _local_lock;
     let mut input = prompt.to_string();
     match service {
         "chatgpt" => {
@@ -791,58 +958,209 @@ pub(crate) fn attempt(
                 "--no-auto-update",
             ]);
         }
-        "local" => {
-            _local_lock = reserve_local(&local_lock_path()?, stop)?;
+        _ => return Err("Neznámá služba".into()),
+    }
+    let raw = run_counted(
+        &mut cmd,
+        folder.unwrap_or(temp.path()),
+        &input,
+        stop,
+        Some((service, name, prompt, preview)),
+    )?;
+    let mut reply = parse(service, &raw)?;
+    if service == "copilot"
+        && reply.usage["input"] == 0
+        && reply.usage["output"] == 0
+        && let Some(result) = raw
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<V>(line).ok())
+            .find(|v| v["type"] == "result")
+        && let Ok(db) = store::Store::open()
+        && let Some(usage) = copilot_usage(&db.0.join("copilot"), s(&result["sessionId"]))
+    {
+        reply.usage = usage;
+    }
+    Ok(reply)
+}
+// Own the exclusive slot across consecutive tool calls and local handoffs.
+// Other requests (including diagnostics) finish with keep_alive=0.
+pub(crate) struct LocalSession {
+    _guard: LocalGuard,
+    name: String,
+    dir: tempfile::TempDir,
+    warm: std::cell::Cell<bool>,
+}
+
+impl LocalSession {
+    pub(crate) fn open(name: &str, stop: &AtomicBool) -> Result<Self> {
+        let guard = reserve_local(&local_lock_path()?, stop)?;
+        if !local_models().iter().any(|m| m == name) {
+            return Err("Model není stažený.".into());
+        }
+        Ok(Self {
+            _guard: guard,
+            name: name.into(),
+            dir: tempfile::tempdir()?,
+            warm: std::cell::Cell::new(false),
+        })
+    }
+
+    pub(crate) fn generate(
+        &self,
+        model: &V,
+        effort: Effort,
+        prompt: &str,
+        stop: &AtomicBool,
+        preview: Option<&AnswerPreview>,
+        keep: bool,
+    ) -> Result<Reply> {
+        let name = s(&model["model"]);
+        if model["provider"] != "local" || name != self.name {
+            return Err("Neznámá služba".into());
+        }
+        wait_for_slot(stop, false, self.warm.get().then_some(name))?;
+        let mut cmd = crate::system::curl_command();
+        cmd.args([
+            "-q",
+            "--noproxy",
+            "*",
+            "-fsS",
+            "--no-buffer",
+            "--json",
+            "@-",
+            "http://127.0.0.1:11434/api/generate",
+        ]);
+        let mut request =
+            json!({"model":name,"prompt":prompt,"stream":true,"keep_alive":if keep {3} else {0}});
+        if model["rawCommand"] == true && model["projectCode"] == true {
+            request["options"] = json!({"temperature":0,"num_predict":1024});
+        } else if model["jsonOutput"] == true {
+            request["format"] = if model["jsonSchema"].is_object() {
+                model["jsonSchema"].clone()
+            } else {
+                json!("json")
+            };
+            request["options"] = json!({"temperature":0});
+            if model["projectTool"] == true {
+                request["options"]["num_predict"] = json!(if model["projectCode"] == true
+                    && (model["jsonSchema"]["properties"]["edits"]["items"]["properties"]["line"]
+                        .is_object()
+                        || model["jsonSchema"]["properties"]["implementation"].is_object()
+                        || (model["jsonSchema"]["properties"]["match_arm"].is_object()
+                            && !model["jsonSchema"]["properties"]["test_function"].is_object())
+                        || model["jsonSchema"]["properties"]["formula"].is_object())
+                {
+                    // A correction of existing numbered lines, not a complete file.
+                    1024
+                } else if model["projectCode"] == true
+                    && (model["jsonSchema"]["properties"]["main_body"].is_object()
+                        || model["jsonSchema"]["properties"]["unit_test"].is_object()
+                        || model["jsonSchema"]["properties"]["test_function"].is_object())
+                {
+                    // A single function body or one insertion and a test.
+                    2048
+                } else if model["projectCode"] == true {
+                    4096
+                } else {
+                    // Selecting ready/search/read only needs a small JSON object.
+                    512
+                });
+            }
+        }
+        if model["briefWorker"] == true && name.starts_with("gemma4:") {
+            request["think"] = json!(false);
+        }
+        if model["orderedValues"] == true {
+            request["options"]["temperature"] = json!(0);
+        }
+        if name.starts_with("gpt-oss:") && low_reasoning(model, effort, prompt.len()) {
+            request["think"] = json!("low");
+        }
+
+        self.warm.set(keep || self.warm.get());
+        let reply = parse_stream(
+            "local",
+            &run_counted(
+                &mut cmd,
+                self.dir.path(),
+                &request.to_string(),
+                stop,
+                Some(("local", name, prompt, preview)),
+            )?,
+            model["projectTool"] == true,
+        )?;
+        self.warm.set(keep);
+        Ok(reply)
+    }
+    pub(crate) fn switch_to(&mut self, name: &str, stop: &AtomicBool) -> Result<()> {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Zastaveno".into());
+        }
+        if self.name != name {
             if !local_models().iter().any(|m| m == name) {
                 return Err("Model není stažený.".into());
             }
-            wait_for_ollama(stop, false)?;
-            cmd = crate::system::curl_command();
-            cmd.args([
-                "-q",
-                "--noproxy",
-                "*",
-                "-fsS",
-                "--no-buffer",
-                "--json",
-                "@-",
-                "http://127.0.0.1:11434/api/generate",
-            ]);
-            let mut request = json!({"model":name,"prompt":prompt,"stream":true,"keep_alive":0});
-            if model["jsonOutput"] == true {
-                request["format"] = if model["jsonSchema"].is_object() {
-                    model["jsonSchema"].clone()
-                } else {
-                    json!("json")
-                };
-                request["options"] = json!({"temperature":0});
-            }
-            if model["briefWorker"] == true && name.starts_with("gemma4:") {
-                request["think"] = json!(false);
-            }
-            if name.starts_with("gpt-oss:")
-                && (model["planning"] == true
-                    || (model["jsonOutput"] == true
-                        && prompt.len() < 4096
-                        && effort != Effort::High))
-            {
-                request["think"] = json!("low");
-            }
-            input = request.to_string();
+            self.unload();
+            // generate() waits for an empty slot before starting the next model.
+            self.name = name.to_owned();
         }
-        _ => return Err("Neznámá služba".into()),
+        Ok(())
     }
-    parse(
-        service,
-        &run_counted(
-            &mut cmd,
-            folder.unwrap_or(temp.path()),
-            &input,
-            stop,
-            Some((service, name, prompt)),
-        )?,
-    )
+
+    fn unload(&self) {
+        // A cancelled or failed tool loop may never reach the final request.
+        // Leave any other resident model alone. The short TTL also bounds
+        // residency if Ollama is unreachable or our process exits.
+        if self.warm.replace(false)
+            && resident_models(false).is_ok_and(|names| names == [self.name.as_str()])
+        {
+            let _ = crate::system::curl_command()
+                .args(["-q", "--noproxy", "*", "-fsS", "--max-time", "2", "--json"])
+                .arg(json!({"model":self.name,"keep_alive":0}).to_string())
+                .arg("http://127.0.0.1:11434/api/generate")
+                .output();
+        }
+    }
 }
+
+fn low_reasoning(model: &V, effort: Effort, prompt_bytes: usize) -> bool {
+    model["planning"] == true
+        || (effort != Effort::High
+            && (model["briefProjectReview"] == true
+                || model["rawCommand"] == true
+                || model["jsonOutput"] == true
+                    && (prompt_bytes < 4096 || model["projectCode"] == true)))
+}
+
+#[test]
+fn short_project_review_does_not_reduce_other_reasoning_modes() {
+    let review = json!({"briefProjectReview":true});
+    assert!(low_reasoning(&review, Effort::Custom, 2800));
+    assert!(!low_reasoning(&review, Effort::High, 2800));
+    assert!(!low_reasoning(
+        &json!({"briefWorker":true}),
+        Effort::Medium,
+        500
+    ));
+    assert!(!low_reasoning(
+        &json!({"jsonOutput":true}),
+        Effort::Medium,
+        4200
+    ));
+    assert!(low_reasoning(
+        &json!({"jsonOutput":true,"projectCode":true}),
+        Effort::Medium,
+        4200
+    ));
+}
+
+impl Drop for LocalSession {
+    fn drop(&mut self) {
+        self.unload();
+    }
+}
+
 pub fn local_models() -> Vec<String> {
     local_models_at(11434)
 }
@@ -941,7 +1259,7 @@ pub(crate) fn reserve_local(path: &Path, stop: &AtomicBool) -> Result<LocalGuard
     while !stop.load(Ordering::Relaxed) {
         match try_reserve_local(path) {
             Ok(Some(guard)) => return Ok(guard),
-            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
             Err(e) => return Err(format!("Nelze zamknout soubor {}. {e}", path.display()).into()),
         }
     }
@@ -950,36 +1268,103 @@ pub(crate) fn reserve_local(path: &Path, stop: &AtomicBool) -> Result<LocalGuard
 
 // A different client may own a resident model. Never evict it.
 pub(crate) fn wait_for_ollama(stop: &AtomicBool, media: bool) -> Result<()> {
-    for _ in 0..50 {
+    wait_for_slot(stop, media, None)
+}
+
+fn resident_models(media: bool) -> Result<Vec<String>> {
+    let result = crate::system::curl_command()
+        .args([
+            "-q",
+            "--noproxy",
+            "*",
+            "-fsS",
+            "--max-time",
+            "3",
+            "http://127.0.0.1:11434/api/ps",
+        ])
+        .output()?;
+    if media && result.status.code() == Some(7) {
+        return Ok(Vec::new());
+    }
+    if !result.status.success() {
+        return Err(crate::lang::tr("Nelze ověřit stav Ollamy").into());
+    }
+    let data: V = serde_json::from_slice(&result.stdout)?;
+    let invalid = crate::lang::tr("Chybná odpověď Ollamy");
+    data["models"]
+        .as_array()
+        .ok_or(invalid)?
+        .iter()
+        .map(|m| {
+            m["name"]
+                .as_str()
+                .map(String::from)
+                .ok_or_else(|| invalid.into())
+        })
+        .collect()
+}
+
+fn slot_available(names: &[String], own: Option<&str>) -> bool {
+    names.is_empty() || matches!(names, [name] if Some(name.as_str()) == own)
+}
+
+#[test]
+fn task_probes_are_shared_only_for_healthy_profiles_in_the_same_job() -> Result<()> {
+    let calls = TaskCalls::default();
+    let healthy = || {
+        Ok(accounts::Status {
+            signed: true,
+            ..Default::default()
+        })
+    };
+    calls.status("claude", 0, healthy)?;
+    calls.status("claude", 0, || panic!("duplicate CLI call"))?;
+    calls.status("claude", 1, healthy)?;
+    calls.status("chatgpt", 0, healthy)?;
+    calls.invalidate("claude", 0);
+    assert!(calls.status("claude", 0, || Err("offline".into())).is_err());
+    calls.status("claude", 1, || panic!("wrong account invalidated"))?;
+    calls.status("chatgpt", 0, || panic!("wrong service invalidated"))?;
+    calls.status("claude", 0, || {
+        let mut st = healthy()?;
+        st.limits.push(("5 h".into(), 98., i64::MAX, String::new()));
+        Ok(st)
+    })?;
+    assert!(
+        calls
+            .status("claude", 0, || Err("rechecked".into()))
+            .is_err()
+    );
+    assert!(
+        TaskCalls::default()
+            .status("chatgpt", 0, || Err("new task".into()))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn local_session_reuses_only_its_own_slot() {
+    let active = ["a".to_owned()];
+    assert!(slot_available(&[], None));
+    assert!(slot_available(&active, Some("a")));
+    assert!(!slot_available(&active, None));
+    assert!(!slot_available(&active, Some("b")));
+    assert!(!slot_available(&["a".into(), "b".into()], Some("a")));
+}
+
+fn wait_for_slot(stop: &AtomicBool, media: bool, own: Option<&str>) -> Result<()> {
+    let start = Instant::now();
+    let mut pause = Duration::from_millis(25);
+    while start.elapsed() < Duration::from_secs(10) {
         if stop.load(Ordering::Relaxed) {
             return Err("Zrušeno".into());
         }
-        let result = crate::system::curl_command()
-            .args([
-                "-q",
-                "--noproxy",
-                "*",
-                "-fsS",
-                "--max-time",
-                "3",
-                "http://127.0.0.1:11434/api/ps",
-            ])
-            .output()?;
-        if media && result.status.code() == Some(7) {
+        if slot_available(&resident_models(media)?, own) {
             return Ok(());
         }
-        if !result.status.success() {
-            return Err(crate::lang::tr("Nelze ověřit stav Ollamy").into());
-        }
-        let data: V = serde_json::from_slice(&result.stdout)?;
-        if data["models"]
-            .as_array()
-            .ok_or(crate::lang::tr("Chybná odpověď Ollamy"))?
-            .is_empty()
-        {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(200));
     }
     Err(crate::lang::tr("V Ollamě je stále načtený jiný model.").into())
 }
@@ -1002,6 +1387,55 @@ fn local_lock_serializes_clients() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn local_code_limit_keeps_usage_and_discards_partial_edits() -> Result<()> {
+    let empty = json!({"done":true,"done_reason":"stop","prompt_eval_count":1177,"eval_count":41});
+    let measured = parse_stream("local", &empty.to_string(), true)?;
+    assert_eq!(measured.usage["empty"], true);
+    assert_eq!(measured.usage["output"], 41);
+    assert!(parse("local", &empty.to_string()).is_err());
+    let event =
+        json!({"done":true,"done_reason":"length","prompt_eval_count":52,"eval_count":4096});
+    assert!(parse("local", &event.to_string()).is_err());
+    for data in [
+        event.to_string(),
+        format!("{}\n{event}", json!({"response":"partial"})),
+    ] {
+        let result = parse_stream("local", &data, true)?;
+        assert!(result.text.is_empty());
+        assert_eq!(
+            result.usage,
+            json!({"input":52,"cached":0,"output":4096,"truncated":true})
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn copilot_usage_is_scoped_and_ignores_non_usage_events() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let session = uuid::Uuid::new_v4().to_string();
+    let p = dir.path().join("session-state").join(&session);
+    fs::create_dir_all(&p)?;
+    let record = json!({"type":"session.usage_record","data":{"usage":{"inputTokens":121,"cacheReadTokens":42,"outputTokens":12}}});
+    fs::write(
+        p.join("events.jsonl"),
+        format!(
+            "{record}\n{}\n{record}\n",
+            json!({"type":"user.message","data":{"content":"session.usage_record"}})
+        ),
+    )?;
+    assert_eq!(
+        copilot_usage(dir.path(), &session),
+        Some(json!({"input":242,"cached":84,"output":24}))
+    );
+    assert_eq!(copilot_usage(dir.path(), "../anything"), None);
+    assert_eq!(
+        copilot_usage(dir.path(), &uuid::Uuid::new_v4().to_string()),
+        None
+    );
+    Ok(())
+}
 #[test]
 fn streamed_final_usage() -> Result<()> {
     let reply = parse(
@@ -1044,7 +1478,7 @@ echo '{"response":"","done":true,"prompt_eval_count":5,"eval_count":9}'"#,
                 dir.path(),
                 "",
                 &stop,
-                Some(("local", key, "abcd")),
+                Some(("local", key, "abcd", None)),
             )
         });
         for (want, file) in [(3, "next"), (5, "done")] {

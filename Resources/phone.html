@@ -26,6 +26,7 @@
 <div class="heading"><h1 id="modelsTitle"></h1><select id="period"><option value="day"></option><option value="month"></option></select></div>
 <div class="panel"><div class="explain" id="priorityTitle"></div><div class="segment" id="priority"><button value="claude">Claude</button><button value="chatgpt">ChatGPT</button></div></div>
 <div id="inventory"></div></section>
+<section id="scripts" hidden><h1 id="scriptsTitle"></h1><label class="search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg><input id="scriptSearch" type="search" autocomplete="off"></label><div id="scriptItems" class="panel"></div></section>
 <section id="prompts" hidden><h1 id="promptsTitle"></h1><div id="templates"></div></section>
 <section id="flow" hidden><div class="heading"><h1 id="flowTitle"></h1><span id="clock"></span></div><div id="diagram"></div><div id="timeline"></div></section>
 <section id="rules" hidden>
@@ -33,6 +34,7 @@
 <b id="projectName"></b><p id="rulesHint"></p>
 <textarea id="rulesText" rows="8" maxlength="4096"></textarea><div class="heading"><small id="length"></small><button class="minor" id="reload"></button><button class="primary" id="save"></button></div>
 </div><label class="check"><input type="checkbox" id="skip"><span></span></label>
+<div id="chatContext"><h2 id="contextTitle"></h2><p class="note" id="contextNotice"></p><ul id="contextPoints"></ul></div>
 </section>
 </main>
 <footer id="foot" hidden>
@@ -50,6 +52,7 @@
 <button data-tab="prompts"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4zM10 8h4m-4 4h3"/></svg><span></span></button>
 <button data-tab="flow"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 8c0 6-7 2-7 8M12 8c0 6 7 2 7 8"/></svg><span></span></button>
 <button data-tab="rules"><svg viewBox="0 0 24 24"><path d="M12 6Q8 3 2 4v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15"/></svg><span></span></button>
+<button data-tab="scripts"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg><span></span></button>
 </nav>
 </footer></div>
 <script>/*ONZY_JS*/</script></body></html>

@@ -7,6 +7,8 @@ pub(super) struct Features {
     pub all_pages: bool,
     pub editing: Option<String>,
     pub bibles: HashMap<String, bible::Editor>,
+    pub context: Option<bible::Preview>,
+    pub scripts: script_tab::Panel,
     pub skip_rules: bool,
     pub report: Option<String>,
     pub last_report: String,

@@ -206,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_sidebar_fits_all_four_translated_tabs() -> onzy::Result<()> {
+    fn narrow_sidebar_fits_all_five_translated_tabs() -> onzy::Result<()> {
         let tmp = tempfile::tempdir()?;
         let mut app = App::new(Store::init(tmp.path().to_owned(), None)?)?;
         app.classic.flow.preview("parallel");
@@ -216,7 +216,13 @@ mod tests {
                 for scale in [1., 1.25, 1.5, 2.] {
                     let ctx = Context::default();
                     ctx.set_fonts(czech_fonts());
-                    for tab in [Tab::Models, Tab::Prompts, Tab::Flow, Tab::Bible] {
+                    for tab in [
+                        Tab::Models,
+                        Tab::Prompts,
+                        Tab::Flow,
+                        Tab::Bible,
+                        Tab::Scripts,
+                    ] {
                         app.classic.tab = tab;
                         let mut input = RawInput {
                             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(286., 628.))),
@@ -246,7 +252,7 @@ mod tests {
                             _ => None,
                         });
                         let mut edge = 0.;
-                        for key in ["Modely", "Prompty", "Průběh", "Bible"] {
+                        for key in ["Modely", "Prompty", "Průběh", "Bible", "Skripty"] {
                             let (_, rect) = titles
                                 .find(|(label, _)| *label == tr(key))
                                 .unwrap_or_else(|| panic!("Missing {language:?} {key}"));

@@ -149,7 +149,11 @@ pub fn disconnect(id: &str) -> Result<()> {
         _ => Err("Klíč se nepodařilo odebrat z úložiště.".into()),
     }
 }
-fn request(secret: &str, chat: Option<(&str, &str, bool)>, stop: &AtomicBool) -> Result<String> {
+fn request(
+    secret: &str,
+    chat: Option<(&str, &str, bool, Option<&AnswerPreview>)>,
+    stop: &AtomicBool,
+) -> Result<String> {
     if std::env::var_os("ONZY_OFFLINE").is_some() {
         return Err("Offline režim".into());
     }
@@ -181,7 +185,7 @@ fn request(secret: &str, chat: Option<(&str, &str, bool)>, stop: &AtomicBool) ->
     cmd.arg("--dump-header").arg(headers.path());
     let mut body = None;
     let mut live = None;
-    if let Some((id, prompt, stream)) = chat {
+    if let Some((id, prompt, stream, preview)) = chat {
         lookup(id).ok_or("Nepovolený model")?;
         let mut file = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(&mut file, &payload(id, prompt, stream))?;
@@ -194,7 +198,7 @@ fn request(secret: &str, chat: Option<(&str, &str, bool)>, stop: &AtomicBool) ->
         .arg(format!("@{}", file.path().display()))
         .arg(CHAT);
         body = Some(file);
-        live = Some((Live::start(id), meter::Meter::new(prompt)));
+        live = Some((Live::start(id), meter::Meter::new(prompt).preview(preview)));
     } else {
         cmd.arg(KEY);
     }
@@ -348,13 +352,18 @@ fn parse(raw: &str) -> Result<Reply> {
         usage: json!({"input":usage["prompt_tokens"].as_u64().unwrap_or_default(),"output":usage["completion_tokens"].as_u64().unwrap_or_default(),"cached":usage["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or_default()}),
     })
 }
-pub(crate) fn ask(id: &str, prompt: &str, stop: &AtomicBool) -> Result<Reply> {
+pub(crate) fn ask(
+    id: &str,
+    prompt: &str,
+    stop: &AtomicBool,
+    preview: Option<&AnswerPreview>,
+) -> Result<Reply> {
     if stop.load(Ordering::Relaxed) || std::env::var_os("ONZY_OFFLINE").is_some() {
         return Err("Požadavek zastaven.".into());
     }
     let secret = key(id)?;
     chat_request(stop, |stream| {
-        request(&secret, Some((id, prompt, stream)), stop)
+        request(&secret, Some((id, prompt, stream, preview)), stop)
     })
 }
 

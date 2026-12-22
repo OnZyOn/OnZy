@@ -10,6 +10,7 @@ pub(super) enum Tab {
     Prompts,
     Flow,
     Bible,
+    Scripts,
 }
 #[derive(Default)]
 pub(super) struct Classic {
@@ -552,12 +553,13 @@ impl App {
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
-                let w = (ui.available_width() - 39.) / 4.;
+                let w = (ui.available_width() - 42.) / 5.;
                 for (tab, label) in [
                     (Tab::Models, tr("Modely")),
                     (Tab::Prompts, tr("Prompty")),
                     (Tab::Flow, tr("Průběh")),
                     (Tab::Bible, tr("Bible")),
+                    (Tab::Scripts, tr("Skripty")),
                 ] {
                     let (r, response) = ui.allocate_exact_size(vec2(w, 32.), Sense::click());
                     if response.clicked() {
@@ -579,7 +581,18 @@ impl App {
                         r.center(),
                         Align2::CENTER_CENTER,
                         label,
-                        bold((w / 4.65).clamp(11., 13.)),
+                        {
+                            let width = ui
+                                .painter()
+                                .layout_no_wrap(
+                                    label.to_owned(),
+                                    bold(13.),
+                                    ui.visuals().text_color(),
+                                )
+                                .size()
+                                .x;
+                            bold((13. * (w - 4.) / width).clamp(8., 13.))
+                        },
                         if selected {
                             ui.visuals().text_color()
                         } else {
@@ -602,7 +615,8 @@ impl App {
                 ui.add_enabled_ui(self.rx.is_none(), |ui| self.prompts(ui));
             }
             Tab::Models => self.usage(ui),
-            Tab::Bible => self.bible_panel(ui, &self.folder.clone()),
+            Tab::Bible => self.bible_tab(ui),
+            Tab::Scripts => self.scripts_tab(ui),
             Tab::Flow => self.classic.flow.show(
                 ui,
                 &self.tools.connectors.trace,
@@ -1040,7 +1054,7 @@ impl App {
                 if toolbar_icon(
                     ui,
                     "sidebar.right",
-                    tr("Modely, prompty, průběh a Bible"),
+                    tr("Modely, prompty, průběh, Bible a skripty"),
                     self.library,
                 ) {
                     self.library = !self.library;
@@ -1527,7 +1541,7 @@ impl App {
             });
         ui.allocate_ui_with_layout(vec2(ui.available_width(),32.),Layout::left_to_right(Align::Center),|ui| {
             if ui.small_button(tr("+ Dokument")).on_hover_text("PDF, DOCX, PPTX, TXT, CSV, MD").clicked()
-                && let Some(files)=rfd::FileDialog::new().add_filter(tr("Dokumenty"),&["pdf","docx","pptx","txt","csv","md"]).pick_files(){
+                && let Some(files)=rfd::FileDialog::new().add_filter(tr("Dokumenty"),&["pdf","docx","pptx","txt","csv","md","tsv","json","jsonl"]).pick_files(){
                     self.features.docs.extend(files);self.features.docs.truncate(6);
                 }
             if icon(ui, "photo", tr("Fotografie pro ChatGPT"), false)
@@ -1948,8 +1962,10 @@ fn exercise_button(profile: TestProfile) -> onzy::Result<()> {
     if live {
         eprintln!("{report}")
     }
+    let count = engine::FEATURE_CHECK_COUNT;
     assert!(
-        report.contains(&format!("{} 8/8", tr("Funkce"))),
+        report.contains(&format!("{} {count}/{count}", tr("Funkce")))
+            && report.contains(tr("Skripty · spuštění a opakované použití bez modelu")),
         "{report}"
     );
     let trace = app

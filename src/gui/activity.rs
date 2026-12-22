@@ -49,6 +49,9 @@ fn name(m: &Model) -> &str {
     })
 }
 fn step_color(row: &Step, dark: bool) -> Color32 {
+    if row.script.is_some() {
+        return color(dark, 0x927000, 0xffd633);
+    }
     if let Some(model) = &row.model {
         return tint(model, dark);
     }
@@ -233,6 +236,7 @@ impl Panel {
             }
             for step in &running {
                 let caption = match (&step.model, step.phase) {
+                    _ if step.script.is_some() => step.script.clone().unwrap_or_default(),
                     (Some(m), Phase::Work(n, _)) => {
                         format!("{} · {} {n}", name(m), step.phase.label())
                     }
@@ -621,7 +625,10 @@ fn row(
     }
     let left = r.left() + 25.;
     let right = r.right() - 7.;
-    let title = s.model.as_ref().map_or(s.phase.label(), name);
+    let title = s
+        .script
+        .as_deref()
+        .unwrap_or_else(|| s.model.as_ref().map_or(s.phase.label(), name));
     let kind = match s.phase {
         Phase::Delay => tr("Časovač"),
         Phase::Approval(_) => tr("Schválení"),
@@ -720,6 +727,7 @@ impl Panel {
         let mut steps = Vec::new();
         let mut add = |phase, model, start, end: Option<u64>, status| {
             steps.push(Step {
+                script: None,
                 id: steps.len() as u64 + 1,
                 phase,
                 model,

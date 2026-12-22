@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path},
 };
 
-fn target(root: &Path, name: &str) -> Result<std::path::PathBuf> {
+pub(crate) fn target(root: &Path, name: &str) -> Result<std::path::PathBuf> {
     let root = root.canonicalize()?;
     let mut path = root.clone();
     for component in Path::new(name).components() {

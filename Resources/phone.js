@@ -9,12 +9,14 @@ function label(id,text){$(id).setAttribute('aria-label',text);$(id).title=text}
 function amount(n){return Number(n||0).toLocaleString(document.documentElement.lang)}
 function applyLanguage(code){
   document.documentElement.lang=code;strings=dictionaries[code]||{};
+  $('scriptSearch').placeholder=uiText('Hledat skript');
+  label('scriptSearch',$('scriptSearch').placeholder);
   $('recent').textContent=uiText('Úkoly');
   $('query').placeholder=uiText('Hledat v historii');
   label('query',$('query').placeholder);
-  const names=[uiText('Chaty'),uiText('Modely'),uiText('Prompty'),uiText('Průběh'),uiText('Bible')];
+  const names=[uiText('Chaty'),uiText('Modely'),uiText('Prompty'),uiText('Průběh'),uiText('Bible'),uiText('Skripty')];
   tabs.forEach((b,i)=>b.querySelector('span').textContent=names[i]);
-  $('modelsTitle').textContent=names[1];$('promptsTitle').textContent=names[2];
+  $('modelsTitle').textContent=names[1];$('promptsTitle').textContent=names[2];$('scriptsTitle').textContent=names[5];
   $('flowTitle').textContent=names[3];$('bibleTitle').textContent=names[4];
   $('period').options[0].textContent=uiText('Dnes');$('period').options[1].textContent=uiText('Měsíc');
   label('period',uiText('Spotřeba tokenů'));label('back',uiText('Zpět na úkoly'));
@@ -25,6 +27,7 @@ function applyLanguage(code){
   $('priorityTitle').textContent=uiText('Řídicí model');
   $('parallel').nextElementSibling.textContent=uiText('Souběžně');
   $('rulesHint').textContent=uiText('Každý řádek je jedno pravidlo pro další zprávy v tomto projektu.');
+  $('contextTitle').textContent=uiText('Kontext chatu');
   $('skip').nextElementSibling.textContent=uiText('Vynechat jednou');
   $('save').textContent=uiText('Uložit');$('reload').textContent=uiText('Načíst znovu');
   $('logout').textContent=uiText('Odpojit telefon');
@@ -59,9 +62,10 @@ function warn(e){
 let revoked=false;
 function unpair(){
   ++rev;clearTimeout(timer);revoked=true;state=null;showConnection(false);message('');
+  $('scriptSearch').value='';
   tabs.forEach(b=>$(b.dataset.tab).hidden=true);
   for(const name of ['connectionMenu','foot','model','new'])$(name).hidden=true;
-  for(const name of ['chat','templates','inventory','timeline','list','diagram','folder','projectName'])$(name).replaceChildren();
+  for(const name of ['chat','templates','scriptItems','inventory','timeline','list','diagram','folder','projectName','contextPoints'])$(name).replaceChildren();
   $('query').value='';
   $('gate').hidden=false;
   $('gate').textContent=uiText('Telefon není spárovaný. V OnZy na počítači klepněte nahoře na telefon a naskenujte QR kód.');
@@ -95,6 +99,7 @@ function canMove(){return !sending&&!changing&&(!dirty()||confirm(uiText('Zahodi
 function switchChat(next,scope){
   if(!canMove()){ $('folder').value=folder;return }
   drafts.set(draftKey(),$('text').value);thread=next;folder=scope;rules=null;lastSend=null;
+  $('contextPoints').replaceChildren();$('contextNotice').textContent='';
   $('text').value=drafts.get(draftKey())||'';$('skip').checked=false;$('parallel').checked=false;
   $('folder').value=folder;$('chat').replaceChildren();$('query').value='';
   if(state){delete state.runs;delete state.title}
@@ -114,7 +119,7 @@ function showTab(next){
   }
   $('composer').hidden=tab!=='tasks';
   paint();
-  if(tab==='prompts')loadPrompts();
+  if(tab==='prompts'||tab==='scripts')loadPrompts();
   if(tab==='rules'&&!dirty())loadRules();
   if(tab==='tasks')resize();
 }
@@ -151,13 +156,39 @@ function showRun(run){const box=el('section','run');box.append(el('div','mine',r
   if(run.error)box.append(el('p','bad',run.error));if(run.state==='cancelled')box.append(el('p','note',uiText('Úkol byl zastaven.')));
   if(run.result)box.append(answer(run.result));if(run.changes)box.append(el('p','note',uiText('Změněné soubory: ')+run.changes));return box}
 
+function showContext(points=[]){
+  const list=$('contextPoints'),off=$('parallel').checked;
+  $('contextNotice').textContent=off?uiText('V tomto režimu se historie nepředává.'):points.length?'':uiText('Zatím bez kontextu.');
+  $('contextNotice').hidden=!$('contextNotice').textContent;
+  list.replaceChildren();
+  if(off)return;
+  for(const point of points){
+    const li=el('li'),b=el('button');
+    const compact=(text,n)=>{
+      const chars=Array.from(text.trim().replace(/\s+/g,' '));
+      return chars.slice(0,n).join('')+(chars.length>n?'…':'');
+    };
+    const update=open=>{
+      b.setAttribute('aria-expanded',String(open));
+      b.replaceChildren(el('span','',open?point.task:compact(point.task,130)));
+      if(point.answer){
+        const reply=el('small');
+        inline(reply,open?point.answer:compact(point.answer,100));b.append(reply);
+      }
+    };
+    update(false);b.onclick=()=>update(b.getAttribute('aria-expanded')!=='true');
+    li.append(b);list.append(li);
+  }
+  list.scrollTop=list.scrollHeight;
+}
 let rules=null,readVersion=0;
 async function loadRules(){
-  const target=folder,mine=++readVersion;
+  const target=folder,chat=thread,mine=++readVersion;
   if(rules?.folder!==target){rules=null;$('rulesText').value='';controls()}
   try{
-    const {data}=await call('/bible',{folder:target});
-    if(revoked||target!==folder||mine!==readVersion||dirty())return;
+    const {data}=await call('/bible',{folder:target,thread:chat});
+    if(revoked||target!==folder||chat!==thread||mine!==readVersion||dirty())return;
+    showContext(data.context);
     rules={folder:target,...data};$('rulesText').value=data.text;controls();
   }catch(e){if(mine===readVersion)warn(e)}
 }
@@ -173,10 +204,28 @@ $('save').onclick=async()=>{
   }catch(e){warn(e)}
   finally{changing=false;controls()}
 };
+function filterScripts(){
+  const query=$('scriptSearch').value.trim().toLowerCase();
+  for(const row of $('scriptItems').children)row.hidden=!row.textContent.toLowerCase().includes(query);
+}
+$('scriptSearch').oninput=filterScripts;
 async function loadPrompts(){
   const language=document.documentElement.lang;
   try{
     const {data}=await call('/prompts');if(revoked||language!==document.documentElement.lang)return;
+    $('scriptItems').replaceChildren();
+    for(const entry of data.scripts||[]){
+      const b=el('button','row'),box=el('div','grow',entry.title);
+      box.append(el('small','',entry.hint));
+      b.append(box,el('span','arrow','↗'));
+      b.onclick=()=>{
+        if(sending)return;
+        const t=$('text');t.value=entry.title+': '+t.value;
+        showTab('tasks');t.focus();controls();
+      };
+      $('scriptItems').append(b);
+    }
+    filterScripts();
     $('templates').replaceChildren();let group='',panel;
     for(const entry of data.prompts){
       if(group!==entry.group){group=entry.group;panel=el('div','panel');$('templates').append(el('h2','',group),panel)}
@@ -243,24 +292,36 @@ function drawFlow(){
   const primary=view.color||lead?.color||'var(--blue)';
   const running=view.events.filter(e=>e.state==='running');
   const work=view.events.filter(e=>!['plan','review'].includes(e.kind));
-  const recent=work.slice(-3);
-  const nodes=running.length?running:recent.length?recent:view.events.slice(-1);
+  const recent=work.slice(work.some(e=>e.kind==='script')?-6:-3);
+  // Fast scripts can finish between phone refreshes. Keep their results
+  // visible alongside their running peers and during the final review.
+  const active=running.filter(e=>e.kind!=='review');
+  const peers=recent.filter(e=>e.kind==='script'&&e.state!=='waiting'&&
+    !active.includes(e)&&active.some(a=>a.batch===e.batch));
+  const nodes=active.length?work.filter(e=>active.includes(e)||peers.includes(e)).concat(active.filter(e=>!work.includes(e))):recent.length?recent:view.events.slice(-1);
+  const scripts=nodes.filter(e=>e.kind==='script'),others=nodes.filter(e=>e.kind!=='script');
+  const columns=scripts.length>0;
+  const extra=columns?(Math.max(scripts.length,others.length)-1)*84:0;
+  if(extra)stage.setAttribute('viewBox','0 0 340 '+(275+extra));
   function node(x,y,color,name,label,moving){
     stage.append(svg('circle',{cx:x,cy:y,r:19,fill:'var(--panel)',stroke:color,'stroke-width':1.4}));
     if(moving)stage.append(svg('circle',{cx:x,cy:y,r:23,stroke:color,class:'node'}));
     stage.append(svg('text',{x,y:y+4,'text-anchor':'middle'},label),
         svg('text',{x,y:y+38,'text-anchor':'middle'},name.length>14?name.slice(0,13)+'…':name));
   }
-  nodes.slice(0,3).forEach((item,i)=>{
-    const x=(i+.5)*340/Math.min(3,nodes.length),color=item.color||'var(--blue)';
-    const wire='M170 71 C170 88 '+x+' 78 '+x+' 105 M'+x+' 171 C'+x+' 192 170 183 170 207';
+  (columns?nodes:nodes.slice(0,3)).forEach((item,i)=>{
+    const script=item.kind==='script';
+    const x=columns?(script?254:86):(i+.5)*340/Math.min(3,nodes.length),color=item.color||'var(--blue)';
+    const y=126+(columns?(script?scripts:others).indexOf(item)*84:0);
+    const side=script?316:24;
+    const wire=extra?'M170 71 Q'+side+' 78 '+side+' '+(y-42)+' Q'+side+' '+(y-24)+' '+x+' '+(y-21)+' M'+x+' '+(y+45)+' Q'+side+' '+(y+45)+' '+side+' '+(y+52)+' Q'+side+' '+(191+extra)+' 170 '+(207+extra):'M170 71 C170 88 '+x+' 78 '+x+' 105 M'+x+' 171 C'+x+' 192 170 183 170 207';
     stage.append(svg('path',{d:wire,stroke:color,'stroke-width':4,opacity:.23}));
     if(item.state==='running')stage.append(svg('path',{d:wire,stroke:color,class:'beam'}));
-    node(x,126,color,item.name||item.title,item.kind==='tool'?'↗':item.kind==='review'?'✓':String(i+1),item.state==='running');
+    node(x,y,color,item.name||item.title,script?'</>':item.kind==='tool'?'↗':item.kind==='review'?'✓':String(i+1),item.state==='running');
   });
   node(170,26,primary,view.leader||lead?.name||uiText('Řídicí model'),'★',view.running);
   const result=view.events.at(-1);
-  node(170,230,view.running?'var(--soft)':primary,view.running?uiText('Běží'):uiText('Výsledek'),view.running?'…':marks[result.state]||'–',false);
+  node(170,230+extra,view.running?'var(--soft)':primary,view.running?uiText('Běží'):uiText('Výsledek'),view.running?'…':marks[result.state]||'–',false);
   graph.append(stage);
   for(const e of view.events){
     const row=el('div','step '+e.state);
@@ -298,6 +359,8 @@ function paint(){
 let misses=0;
 function render(data){
   const first=!state,langChanged=data.language!==document.documentElement.lang;
+  const refreshContext=tab==='rules'&&!dirty()&&!changing&&
+    (langChanged||JSON.stringify(state?.runs?.map(r=>[r.id,r.state]))!==JSON.stringify(data.runs?.map(r=>[r.id,r.state])));
   if(langChanged)applyLanguage(data.language);
   if(first||langChanged||JSON.stringify(state.folders)!==JSON.stringify(data.folders)){
     $('folder').replaceChildren(new Option(uiText('Bez složky'),''),
@@ -308,10 +371,11 @@ function render(data){
     switchChat('','');return
   }
   if(thread&&data.folder!==folder&&!dirty()){folder=data.folder;rules=null;if(tab==='rules')loadRules()}
+  else if(refreshContext)loadRules();
   $('folder').value=folder;
   $('gate').hidden=true;$('new').hidden=false;$('model').hidden=false;$('foot').hidden=false;
   if(first)showTab('tasks');else paint();
-  if(langChanged&&tab==='prompts')loadPrompts();
+  if(langChanged&&(tab==='prompts'||tab==='scripts'))loadPrompts();
 }
 async function poll(){
   clearTimeout(timer);
@@ -323,7 +387,7 @@ async function poll(){
     if(r.data){etag=r.tag;render(r.data)}
     if(misses){
       message('');
-      if(tab==='prompts')loadPrompts();
+      if(tab==='prompts'||tab==='scripts')loadPrompts();
       if(tab==='rules'&&!dirty())loadRules();
     }
     misses=0;showConnection(true);
@@ -354,7 +418,7 @@ function requestId(){
 }
 $('form').onsubmit=async e=>{
   e.preventDefault();
-  const t=$('text'),text=t.value.trim();
+  const t=$('text'),text=t.value.trimStart().startsWith('/')?t.value.trimStart():t.value.trim();
   if(!text||sending||changing||!connected||state.obstacle)return;
   if(dirty()){showTab('rules');return}
   const data={text,thread,folder,parallel:$('parallel').checked,skip:$('skip').checked,effort:state.model};

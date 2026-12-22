@@ -69,6 +69,7 @@ pub enum Status {
 #[derive(Clone, Debug)]
 pub struct Step {
     pub id: u64,
+    pub script: Option<String>,
     pub phase: Phase,
     pub model: Option<Model>,
     pub after: Vec<usize>,
@@ -109,6 +110,7 @@ impl Snapshot {
         let start = self.born.elapsed();
         rows.push(Step {
             id: self.serial,
+            script: None,
             phase,
             model,
             after,
@@ -154,6 +156,21 @@ impl Trace {
     pub(crate) fn leader(&self, model: &V) {
         self.change(|v| v.leader = Model::read(model));
     }
+    pub fn script(&self, key: &str) -> Span {
+        let mut id = 0;
+        self.change(|v| {
+            id = v.insert(Phase::Tool("Skripty"), None, Status::Running, vec![], 0);
+            if id != 0
+                && let Some(step) = Arc::make_mut(&mut v.steps).last_mut()
+            {
+                step.script = script_label(key);
+            }
+        });
+        Span {
+            trace: self.clone(),
+            id,
+        }
+    }
     pub(crate) fn schedule(&self, steps: &[V], workers: &[V], results: &[V], width: usize) {
         self.change(|v| {
             // Derive the visual rows with the same scheduler as execution. This
@@ -175,7 +192,11 @@ impl Trace {
             }
             for (i, node) in steps.iter().enumerate() {
                 let restored = !results[i].is_null();
-                let who = if restored {
+                let script = script_label(s(&node["script"]))
+                    .or_else(|| script_label(s(&results[i]["script"])));
+                let who = if script.is_some() {
+                    None
+                } else if restored {
                     Some(&results[i]["model"])
                 } else {
                     node["assigned"]
@@ -189,10 +210,12 @@ impl Trace {
                     .collect();
                 let phase = if restored {
                     Phase::Restored(i + 1)
+                } else if script.is_some() {
+                    Phase::Work(i + 1, "Skripty")
                 } else {
                     work(i + 1, s(&node["kind"]))
                 };
-                v.insert(
+                let id = v.insert(
                     phase,
                     who.and_then(Model::read),
                     if restored {
@@ -203,6 +226,11 @@ impl Trace {
                     deps,
                     batches[i],
                 );
+                if id != 0
+                    && let Some(step) = Arc::make_mut(&mut v.steps).last_mut()
+                {
+                    step.script = script;
+                }
             }
         });
     }
@@ -274,6 +302,13 @@ impl Trace {
             }
         })
     }
+}
+fn script_label(key: &str) -> Option<String> {
+    (!key.is_empty()
+        && key
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_|".contains(&c)))
+    .then(|| format!("/{}", &key[..key.len().min(128)]))
 }
 pub(crate) fn work(number: usize, kind: &str) -> Phase {
     Phase::Work(

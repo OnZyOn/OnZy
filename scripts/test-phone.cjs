@@ -40,11 +40,29 @@ async function exercise(browser) {
   await wait('#templates .row');
   assert.equal(await page.locator('#templates .row').count(),10);
   await shot('prompts');
+  await tab('scripts');
+  await wait('#scriptItems .row');
+  assert.ok(await page.locator('#scriptItems .row').count()>=150);
+  await shot('scripts');
+  await page.fill('#scriptSearch','/from-binary');
+  assert.equal(await page.locator('#scriptItems .row:visible').count(),1);
+  await page.fill('#scriptSearch','');
+  await page.locator('#scriptItems button').first().click();
+  assert.equal(await page.locator('#text').inputValue(),'/words: Příliš žluťoučký kůň');
+  await page.fill('#text','Příliš žluťoučký kůň');
+  await tab('prompts');
   await page.locator('#templates button').nth(1).click();
   assert.match(await page.locator('#text').inputValue(),/^Příliš žluťoučký kůň\n\n./);
   await tab('rules');
   await page.waitForFunction(()=>!document.getElementById('rulesText').disabled);
   assert.match(await page.locator('#rulesText').inputValue(),/Přehledně/);
+  const point=page.locator('#contextPoints button');
+  assert.equal(await point.count(),1);
+  assert.match(await point.textContent(),/OnZy · návrh aplikace/);
+  assert.equal(await point.getAttribute('aria-expanded'),'false');
+  await point.click();
+  assert.equal(await point.getAttribute('aria-expanded'),'true');
+  assert.doesNotMatch(await page.locator('#rulesText').inputValue(),/návrh aplikace/);
   await shot('rules');
   await page.fill('#rulesText','A\nB');
   await click('#save');
@@ -61,12 +79,17 @@ async function exercise(browser) {
   assert.equal(await page.locator('#inventory button[aria-pressed=true]').count(),1);
   await tab('flow');
   await wait('#diagram svg');
-  assert.equal(await page.locator('#diagram .beam').count(),3);
+  assert.equal(await page.locator('#diagram .beam').count(),4);
+  for (const command of ['/words','/sum']) {
+    const node=page.locator('#diagram svg').getByText(command,{exact:true});
+    assert.ok(Number(await node.getAttribute('x'))>170);
+  }
+  assert.equal(await page.locator('#diagram circle[stroke="#ffd633"][r="19"]').count(),2);
   await shot('flow');
   for(const [width,height,colorScheme] of [[320,568,'light'],[390,844,'dark'],[430,932,'dark'],[844,390,'light']]){
     await page.setViewportSize({width,height});
     await page.emulateMedia({colorScheme,reducedMotion:'reduce'});
-    for(const name of ['models','prompts','flow','rules','tasks']){
+    for(const name of ['models','prompts','scripts','flow','rules','tasks']){
       await tab(name);
       const overflow=await page.evaluate(()=>['shell','main','tabs','composer'].filter(id=>{
         const el=document.getElementById(id);
@@ -114,9 +137,10 @@ async function exercise(browser) {
   page.once('dialog',d=>d.accept());
   await click('#logout');
   await wait('#gate');
+  assert.equal(await page.locator('#contextPoints li').count(),0);
   assert.equal(await page.locator('#foot').isHidden(),true);
   assert.deepEqual(errors,[]);
-  console.log('Mobile UI OK',lang,'4 sizes, 5 tabs, reconnect, logout');
+  console.log('Mobile UI OK',lang,'4 sizes, 6 tabs, reconnect, logout');
 }
 (async()=>{
   const browser=process.env.ONZY_WEBKIT ? await webkit.launch() :

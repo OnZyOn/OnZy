@@ -1,0 +1,12 @@
+[package]
+name = "desktop_app"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow"] }
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
+
+[profile.release]
+strip = "symbols"

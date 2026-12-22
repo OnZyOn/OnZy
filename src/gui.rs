@@ -11,6 +11,9 @@ mod language;
 mod mobile;
 mod orbit;
 mod preferences;
+#[cfg(target_os = "macos")]
+pub(crate) mod repair;
+mod script_tab;
 mod updates;
 const UI_GLYPHS: &str = "ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž„“–…ÄÖÜäöüßÑñ¡¿ÀÂÇÈÊËÎÏÔÙÛàâçèêëîïôùûœ’";
 fn czech_fonts() -> FontDefinitions {
@@ -249,6 +252,8 @@ struct App {
     more: Vec<PathBuf>,
     classic: Classic,
     updates: updates::Updates,
+    #[cfg(target_os = "macos")]
+    repair: repair::Panel,
     free_catalog: free::Catalog,
 
     db: Store,
@@ -281,6 +286,7 @@ struct App {
     library: bool,
     info: String,
     outgoing: Option<String>,
+    answer_preview: AnswerPreview,
     align_turn: bool,
     rx: Option<mpsc::Receiver<Event>>,
     stop: Arc<AtomicBool>,
@@ -288,6 +294,7 @@ struct App {
 impl App {
     fn restart_blocked(&self) -> bool {
         self.rx.is_some()
+            || self.features.scripts.offer.is_some()
             || self.panels.busy()
             || self.pending.is_some()
             || self.tools.voice.is_some()
@@ -356,6 +363,8 @@ impl App {
             totals: db.totals(),
             settings,
             db,
+            #[cfg(target_os = "macos")]
+            repair: Default::default(),
             thread: String::new(),
             folder: String::new(),
             site: String::new(),
@@ -379,6 +388,7 @@ impl App {
             library: true,
             info: String::new(),
             outgoing: None,
+            answer_preview: AnswerPreview::default(),
             align_turn: false,
             rx: None,
             stop: Arc::default(),
@@ -398,6 +408,18 @@ impl App {
     fn runtime_settings(&self) -> V {
         engine::runtime_settings(&self.settings, &self.panels.profiles)
     }
+    fn building_app(&self) -> bool {
+        cfg!(target_os = "macos")
+            && (self.skill == "agent"
+                || (self.skill.is_empty() && self.settings["autoAgent"] != false))
+            && !self.whole_mac
+            && self.settings["propose"] != true
+            && self.more.is_empty()
+            && self.photos.is_empty()
+            && self.features.docs.is_empty()
+            && !(self.classic.parallel && self.can_parallel())
+            && routing::creates_mac_app(&self.input)
+    }
     fn candidates(&self) -> Vec<V> {
         let local = self
             .panels
@@ -406,16 +428,24 @@ impl App {
             .filter(|m| m["installed"] == true && m["engine"] == "Ollama")
             .map(|m| s(&m["source"]).to_owned())
             .collect::<Vec<_>>();
-        engine::pool(
+        let candidates = engine::pool(
             &self.runtime_settings(),
             "quick",
-            self.project.is_some()
-                || self.skill == "agent"
+            (!self.building_app() && (self.project.is_some() || self.skill == "agent"))
                 || engine::uses_web(&self.skill)
                 || engine::uses_graph(&self.skill),
             !self.photos.is_empty() && !self.classic.vision,
             &local,
-        )
+        );
+        if candidates.is_empty()
+            && self.project.is_some()
+            && !self.whole_mac
+            && matches!(self.skill.as_str(), "" | "agent")
+            && self.photos.is_empty()
+        {
+            return engine::local_project_models(&self.runtime_settings(), &local);
+        }
+        candidates
     }
     fn can_parallel(&self) -> bool {
         self.project.is_none()
@@ -423,17 +453,27 @@ impl App {
             && self.photos.is_empty()
             && self.skill.is_empty()
     }
+    fn script_input(&self) -> bool {
+        (self.features.docs.is_empty()
+            || (self.features.docs.len() == 1
+                && onzy::scripts::file_supported(&self.features.docs[0])))
+            && self.skill.is_empty()
+            && self.photos.is_empty()
+            && self.more.is_empty()
+    }
+
     fn needs_destination(&self) -> bool {
         self.project.is_none()
+            && !self.building_app()
             && matches!(self.skill.as_str(), "" | "agent")
             && !(self.skill == "agent" && self.whole_mac)
             && routing::requests_files(&self.input)
     }
 
-    fn automatic_agent(&self, paid_only: bool, parallel: bool) -> bool {
+    fn automatic_agent(&self, project_capable: bool, parallel: bool) -> bool {
         if !self.skill.is_empty()
             || parallel
-            || !paid_only
+            || !project_capable
             || !self.photos.is_empty()
             || !self.features.docs.is_empty()
             || self.settings["autoAgent"] == false
@@ -441,14 +481,18 @@ impl App {
         {
             return false;
         }
-        // A project pool contains only enabled project-capable providers.
-        // Parallel planning can still hand off to a single workspace agent.
-        if self.project.is_some() && routing::requests_files(&self.input) {
+        // A project conversation can switch between questions and edit requests.
+        if self.project.is_some()
+            && (routing::requests_files(&self.input)
+                || routing::edit_request(&self.input)
+                || project_checks::requested(&self.input))
+        {
             return true;
         }
-        matches!(s(&self.settings["effort"]), "Medium" | "High")
+        self.project.is_none()
+            && matches!(s(&self.settings["effort"]), "Medium" | "High")
             && self.settings["multi"] != true
-            && (self.project.is_some() || routing::Profile::classify(&self.input).project_action)
+            && routing::Profile::classify(&self.input).project_action
     }
     fn new_chat(&mut self) {
         let folder = self.folder.clone();
@@ -458,6 +502,7 @@ impl App {
         }
     }
     fn select(&mut self, t: String) {
+        self.features.scripts.offer = None;
         self.playwright = None;
         self.classic.parallel = false;
         self.folder = group(&self.folders, &t).to_string();
@@ -526,6 +571,41 @@ impl App {
         self.save("slozky.json")
     }
     fn send(&mut self, ctx: &Context) {
+        if self.rx.is_none() && self.features.scripts.offer.is_some() {
+            if let Some(ok) = script_tab::confirmation(&self.input) {
+                self.respond_script(ctx, ok);
+                return;
+            }
+            if !self.input.trim().is_empty() {
+                self.features.scripts.offer = None;
+            }
+        }
+        self.submit(ctx, None)
+    }
+    fn respond_script(&mut self, ctx: &Context, accepted: bool) {
+        let Some(offer) = self.features.scripts.offer.take() else {
+            return;
+        };
+        self.input = offer.task;
+        self.classic.focus = true;
+        if !accepted {
+            self.info = tr("Skript jsem nevytvořil. Zadání můžete upravit.").into();
+            return;
+        }
+        if self.features.docs != offer.docs
+            || self.project.is_some()
+            || !self.script_input()
+            || !self.candidates().contains(&offer.model)
+            || self.classic.parallel
+            || !(self.features.skip_rules
+                || reliability::bible(&self.folders, &self.settings, &self.folder).is_empty())
+        {
+            self.info = tr("Výběr se změnil na počítači. Zkuste to znovu.").into();
+            return;
+        }
+        self.submit(ctx, Some((offer.plan, offer.model)))
+    }
+    fn submit(&mut self, ctx: &Context, confirmed: Option<(onzy::scripts::suggest::Proposal, V)>) {
         if self.tools.voice.is_some() {
             return;
         }
@@ -537,6 +617,10 @@ impl App {
             return;
         }
         let input = self.input.trim();
+        if !self.script_input() && onzy::scripts::accepts(input, false) {
+            self.info = tr(onzy::scripts::TEXT_ONLY).into();
+            return;
+        }
         if engine::uses_web(&self.skill) {
             if (!engine::uses_graph(&self.skill) && self.project.is_some())
                 || !self.more.is_empty()
@@ -578,8 +662,61 @@ impl App {
             .into();
             return;
         }
-        let parallel = !has_docs && self.classic.parallel && self.can_parallel();
-        if self.needs_destination() {
+        let natural = self.features.skip_rules
+            || reliability::bible(&self.folders, &self.settings, &self.folder).is_empty();
+        let suggestion = (confirmed.is_none()
+            && natural
+            && self.script_input()
+            && self.project.is_none()
+            && !self.classic.parallel)
+            .then(|| onzy::scripts::suggest::suggest(&self.input, has_docs))
+            .flatten();
+        let reuse = suggestion
+            .as_ref()
+            .and_then(|p| p.saved(&self.db))
+            .is_some();
+        if let Some(plan) = suggestion
+            && !reuse
+        {
+            let Some(model) =
+                self.candidates()
+                    .into_iter()
+                    .min_by_key(|m| match s(&m["provider"]) {
+                        "local" => 0,
+                        "gemini" | "groq" | "copilot" => 1,
+                        _ => 2,
+                    })
+            else {
+                self.info = tr("Pro kontrolu skriptu vyberte model.").into();
+                self.library = true;
+                self.classic.tab = Tab::Models;
+                return;
+            };
+            self.features.scripts.offer = Some(script_tab::Offer {
+                task: std::mem::take(&mut self.input),
+                docs: self.features.docs.clone(),
+                plan,
+                model,
+            });
+            self.align_turn = true;
+            self.classic.focus = true;
+            self.info.clear();
+            ctx.request_repaint();
+            return;
+        }
+        let scripted = reuse
+            || confirmed.is_some()
+            || self.script_input()
+                && if has_docs {
+                    onzy::scripts::accepts_file(input, natural)
+                } else {
+                    onzy::scripts::accepts(&self.input, natural)
+                        || natural
+                            && self.project.is_none()
+                            && onzy::scripts::accepts_batch(&self.db, &self.input)
+                };
+        let parallel = !scripted && !has_docs && self.classic.parallel && self.can_parallel();
+        if !scripted && self.needs_destination() {
             self.info =
                 tr("Pro vytvoření projektu připojte cílovou složku a odešlete zadání znovu.")
                     .into();
@@ -589,8 +726,8 @@ impl App {
             self.info = tr("Pro Graphify vyberte složku projektu.").into();
             return;
         }
-        let candidates = self.candidates();
-        if candidates.is_empty() {
+        let candidates = if scripted { vec![] } else { self.candidates() };
+        if !scripted && candidates.is_empty() {
             if self.panels.busy() && self.panels.profiles.is_empty() {
                 self.info = self.panels.notice.clone();
                 return;
@@ -616,23 +753,30 @@ impl App {
             );
             return;
         }
-        let paid_only = candidates
-            .iter()
-            .all(|m| matches!(s(&m["provider"]), "chatgpt" | "claude"));
-        if !candidates.iter().any(|m| {
-            m["provider"] == "groq"
-                || SERVICES.iter().any(|&(key, _, tool)| {
-                    m["provider"] == key
-                        && (find(tool).is_some() || key == "local" && setup::ollama_running())
-                })
-        }) {
+        let project_capable = candidates.iter().all(|m| {
+            matches!(s(&m["provider"]), "chatgpt" | "claude")
+                || (self.project.is_some() && m["provider"] == "local")
+        });
+        if !scripted
+            && !candidates.iter().any(|m| {
+                m["provider"] == "groq"
+                    || SERVICES.iter().any(|&(key, _, tool)| {
+                        m["provider"] == key
+                            && (find(tool).is_some() || key == "local" && setup::ollama_running())
+                    })
+            })
+        {
             self.panels.notice =
                 tr("Nainstalujte službu pro vybrané modely nebo změňte výběr vpravo.").into();
             self.panels.setup = true;
             return;
         }
-        let automatic = self.automatic_agent(paid_only, parallel);
-        if self.skill.is_empty()
+        let build_app = !scripted && self.building_app();
+        let automatic = !scripted
+            && ((build_app && self.skill.is_empty())
+                || self.automatic_agent(project_capable, parallel));
+        if !scripted
+            && self.skill.is_empty()
             && !automatic
             && self.settings["propose"] != true
             && routing::requests_files(input)
@@ -659,7 +803,26 @@ impl App {
         let (sender, receiver) = mpsc::channel();
         self.approvals = Some(receiver);
         let full = self.whole_mac && self.skill == "agent" && self.photos.is_empty();
+        self.answer_preview = AnswerPreview::start();
+        let task = std::mem::take(&mut self.input);
         let mut job = Job {
+            preview: self.answer_preview.clone(),
+            build_app,
+            retry_app: if build_app {
+                self.runs
+                    .iter()
+                    .rev()
+                    .find(|r| thread(r) == self.thread)
+                    .filter(|r| {
+                        r["appDraft"].is_object()
+                            && r["state"] == "failed"
+                            && s(&r["task"]) == task
+                            && local_path(&r["folder"]) == self.project
+                    })
+                    .and_then(|r| uuid::Uuid::parse_str(s(&r["id"])).ok())
+            } else {
+                None
+            },
             trace: self.classic.flow.start(),
             playwright: engine::uses_web(&self.skill).then(|| {
                 self.playwright
@@ -668,7 +831,6 @@ impl App {
             }),
             whole_mac: full,
             approval: (full || engine::uses_web(&self.skill)).then_some(sender),
-            task: std::mem::take(&mut self.input),
             settings: {
                 let mut cfg = self.runtime_settings();
                 reliability::bind_bible(
@@ -680,6 +842,7 @@ impl App {
                 cfg["_documents"] = json!(std::mem::take(&mut self.features.docs));
                 cfg["_allPages"] = json!(std::mem::take(&mut self.features.all_pages));
                 cfg["parallel"] = json!(parallel);
+                cfg["_reuseScript"] = json!(reuse);
                 cfg["allowedSite"] = json!(self.site);
                 cfg["localVision"] = json!(self.classic.vision);
                 cfg["stackResult"] = V::Null;
@@ -706,14 +869,29 @@ impl App {
             } else {
                 self.skill.clone()
             },
-            context: if parallel || engine::uses_web(&self.skill) {
+            thread_files: if !full
+                && !build_app
+                && self.more.is_empty()
+                && (automatic || self.skill == "agent")
+            {
+                onzy::store::ThreadFiles::from_runs(
+                    &self.runs,
+                    archived,
+                    &self.thread,
+                    self.project.as_deref(),
+                    &task,
+                )
+            } else {
+                Default::default()
+            },
+            context: if scripted || build_app || parallel || engine::uses_web(&self.skill) {
                 String::new()
             } else {
-                onzy::store::project_context(
+                onzy::store::context_for(
                     &self.runs,
                     archived,
                     &self.folders,
-                    &self.thread,
+                    (&self.thread, &task),
                     &self.folder,
                     self.settings["acrossFolders"] == true,
                     if !full && (automatic || self.skill == "agent") {
@@ -723,6 +901,7 @@ impl App {
                     },
                 )
             },
+            task,
         };
         self.classic.parallel = false;
         self.features.skip_rules = false;
@@ -754,6 +933,7 @@ impl App {
         self.stop = Arc::default();
         let stop = self.stop.clone();
         let delay = std::mem::take(&mut self.delay);
+        let delay = if scripted && delay >= 13 { 0 } else { delay };
         let db = self.db.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -828,7 +1008,9 @@ impl App {
             if let Some(wait) = waiting {
                 wait.finish(true)
             }
-            if !job.whole_mac
+            if !scripted
+                && !job.whole_mac
+                && !job.build_app
                 && !parallel
                 && !candidates.iter().all(|m| m["provider"] == "local")
                 && job.settings["autoStack"] == true
@@ -865,15 +1047,23 @@ impl App {
                     }
                 }
             }
-            let result = job.execute(&db, &stop, |p| {
+            let progress = |p| {
                 let _ = tx.send(Event::Progress(p));
                 ctx.request_repaint();
-            });
+            };
+            let result = if let Some((proposal, model)) = confirmed {
+                proposal.execute(&job, &db, &model, &stop, progress)
+            } else {
+                job.execute(&db, &stop, progress)
+            };
             let _ = tx.send(Event::Done(result.map_err(|e| e.to_string())));
             ctx.request_repaint();
         });
     }
     fn poll(&mut self) {
+        if self.outgoing.is_none() {
+            self.answer_preview = AnswerPreview::default();
+        }
         while let Some(rx) = &self.rx {
             match rx.try_recv() {
                 Ok(Event::Deferred(task, photos, mut docs, all)) => {
@@ -898,6 +1088,7 @@ impl App {
                     self.info.clear()
                 }
                 Ok(Event::Edited(run, msg)) => {
+                    self.features.context = None;
                     self.rx = None;
                     self.info = msg;
                     if let Some(old) = self.runs.iter_mut().find(|r| r["id"] == run["id"]) {
@@ -936,7 +1127,9 @@ impl App {
                                 if self.outgoing.take().is_some() && self.thread != thread(&r) {
                                     self.align_turn = true;
                                 }
-                                if self.project.is_none() && r["skill"] == "agent" {
+                                if (self.project.is_none() || r["builtApp"].is_object())
+                                    && r["skill"] == "agent"
+                                {
                                     self.project = local_path(&r["folder"]);
                                 }
                                 self.thread = thread(&r).to_string();
@@ -949,6 +1142,7 @@ impl App {
                                     group_id.to_owned()
                                 };
                             }
+                            self.features.context = None;
                             if let Some(old) = self.runs.iter_mut().find(|v| v["id"] == r["id"]) {
                                 *old = r
                             } else {
@@ -1212,6 +1406,7 @@ impl App {
                 removed.insert(uid.to_owned());
             }
             self.runs.retain(|r| !removed.contains(s(&r["id"])));
+            self.features.context = None;
             if !self.runs.iter().any(|r| thread(r) == t) {
                 for f in self.folders.as_array_mut().into_iter().flatten() {
                     if let Some(ts) = f["threads"].as_array_mut() {
@@ -1297,6 +1492,7 @@ impl App {
         });
     }
     fn conversation(&mut self, ui: &mut Ui) {
+        let mut script_choice = None;
         let mut retry_project = None;
         let mut action = None;
         let mut restore = None;
@@ -1311,7 +1507,7 @@ impl App {
             .animated(false)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if self.thread.is_empty() && self.outgoing.is_none() {
+                if self.thread.is_empty() && self.outgoing.is_none() && self.features.scripts.offer.is_none() {
                     self.welcome(ui);
                     return;
                 }
@@ -1328,6 +1524,16 @@ impl App {
                     let mut show_changes = false;
                     if let Some(dir) = &project {
                         ui.small(dir.display().to_string());
+                        if r["builtApp"].is_object() && r["state"]=="done" {
+                            ui.horizontal_wrapped(|ui|{
+                                if ui.button(tr("Ukázat aplikaci")).clicked() && dir.join("dist").is_dir() {
+                                    let _=platform::open(dir.join("dist"));
+                                }
+                                if ui.button(tr("Ukázat projekt")).clicked() && dir.is_dir(){
+                                    let _=platform::open(dir);
+                                }
+                            });
+                        }
                         if !proposals.is_empty() {
                             let saved = proposals.iter().filter(|d| d["applied"] == true).count();
                             let total = proposals.len();
@@ -1423,6 +1629,9 @@ impl App {
                     }
                     let answer_text = s(&r["result"]);
                     answer(ui, answer_text.trim_end().trim_end_matches("<<<HOTOVO>>>"));
+                    if r["scriptReview"]["confirmed"]==true && r["state"]=="done" {
+                        ui.weak(trf("Skript /{} · kontrol modelu {} · oprav {}", &[&s(&r["routing"]["script"]),&r["scriptReview"]["checks"],&r["scriptReview"]["repairs"]]));
+                    }
                     if let Some(note) = r["verification"].as_str() {
                         ui.weak(tr(note));
                     }
@@ -1544,8 +1753,15 @@ impl App {
                         ui.weak(tr("Před opakováním ověřte, zda se změny již provedly. OnZy je automaticky nezopakuje."));
                     }
                 }
+                if let Some(offer)=&self.features.scripts.offer{
+                    last_turn=Some(chat_task(ui,&offer.task));
+                    script_choice=offer.show(ui);
+                }
                 if let Some(task) = &self.outgoing {
                     last_turn = Some(chat_task(ui, task));
+                    if !self.stop.load(Ordering::Relaxed) && let Some(partial) = self.answer_preview.text() {
+                        classic::answer(ui, &partial);
+                    }
                     self.classic.flow.chat_progress(ui, self.stop.load(Ordering::Relaxed));
                 }
                 if let Some(top) = last_turn {
@@ -1558,6 +1774,9 @@ impl App {
                     }
                 }
             });
+        if let Some(yes) = script_choice {
+            self.respond_script(ui.ctx(), yes);
+        }
         if let Some(i) = retry_project
             && let Some(path) = rfd::FileDialog::new().pick_folder()
         {
@@ -2021,6 +2240,62 @@ fn diagnostics_keep_current_thread() -> onzy::Result<()> {
 }
 
 #[test]
+#[ignore = "Uses a local Ollama model and a temporary GUI profile"]
+fn live_project_chat_and_preview() -> onzy::Result<()> {
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(tmp.path().join("db"), None)?)?;
+    let ctx = Context::default();
+    app.panels.models = local::inventory(&app.db);
+    let model = std::env::var("ONZY_TEST_LOCAL").unwrap_or_else(|_| "gemma4:e4b".into());
+    app.settings = json!({"language":"cs","effort":"Custom","whip":false,"off":["chatgpt","claude","groq","copilot","gemini"],"effortModels":{"Custom":{"local":{(model):true}}}});
+    let root = tmp.path().join("demo");
+    std::fs::create_dir(&root)?;
+    let file = root.join("rates.py");
+    std::fs::write(&file, "def rate():\n    return 17\n")?;
+    app.attach(root.clone());
+    let send = |app: &mut App, task: &str| -> onzy::Result<bool> {
+        app.input = task.into();
+        app.send(&ctx);
+        assert!(app.rx.is_some(), "{}", app.info);
+        let start = Instant::now();
+        let mut streamed = false;
+        while app.rx.is_some() {
+            app.poll();
+            if app.outgoing.is_some()
+                && let Some(partial) = app.answer_preview.text()
+            {
+                assert!(!partial.contains("\"action\"") && !partial.contains("\"edits\""));
+                streamed = true;
+            }
+            assert!(start.elapsed() < Duration::from_secs(180));
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(app.runs.last().unwrap()["state"], "done", "{}", app.info);
+        Ok(streamed)
+    };
+    assert!(send(
+        &mut app,
+        "Vysvětli ve třech větách co vrací funkce v souboru rates.py a navrhni dva způsoby jejího použití. Nic neměň."
+    )?);
+    assert_eq!(
+        std::fs::read_to_string(&file)?,
+        "def rate():\n    return 17\n"
+    );
+    let first = app.thread.clone();
+    assert!(app.runs[0]["result"].as_str().unwrap_or("").contains("17"));
+    send(
+        &mut app,
+        "Teď uprav tuto funkci tak, aby vracela 23. Zachovej její název.",
+    )?;
+    assert_eq!(app.thread, first);
+    assert_eq!(app.runs.len(), 2);
+    assert_eq!(app.runs[1]["proposals"][0]["applied"], true);
+    assert!(std::fs::read_to_string(&file)?.contains("return 23"));
+    Ok(())
+}
+
+#[test]
 fn project_creation_waits_for_a_folder_and_respects_custom_selection() -> onzy::Result<()> {
     let dir = tempfile::tempdir()?;
     let mut app = App::new(Store::init(dir.path().join("db"), None)?)?;
@@ -2312,5 +2587,99 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'
         std::fs::read_to_string(root.path().join("src/main.rs"))?,
         "fn main() {}\n"
     );
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn standalone_rust_app_send_allows_only_the_selected_text_models() -> onzy::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(dir.path().join("db"), None)?)?;
+    app.settings = json!({"effort":"Custom","effortModels":{"Custom":{"local":{"model-a":true,"model-b":false}}}});
+    for name in ["model-a", "model-b"] {
+        app.panels
+            .models
+            .push(json!({"engine":"Ollama","installed":true,"source":name}));
+    }
+    app.input = "Vytvoř program v Rustu pro Mac".into();
+    assert!(app.building_app() && !app.needs_destination());
+    app.attach(dir.path().to_path_buf());
+    assert_eq!(
+        app.candidates(),
+        vec![json!({"provider":"local","model":"model-a"})]
+    );
+    app.settings["autoAgent"] = json!(false);
+    assert!(!app.building_app());
+    app.skill = "agent".into();
+    assert!(app.building_app());
+    app.whole_mac = true;
+    assert!(!app.building_app());
+    app.whole_mac = false;
+    app.settings["propose"] = json!(true);
+    assert!(!app.building_app());
+    app.settings["propose"] = json!(false);
+    app.input = "Přečti mi připojený projekt".into();
+    assert!(!app.building_app());
+    assert_eq!(
+        app.candidates(),
+        vec![json!({"provider":"local","model":"model-a"})]
+    );
+    app.whole_mac = true;
+    assert!(app.candidates().is_empty());
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "Runs an explicitly selected real model and the complete Mac build toolchain"]
+fn desktop_builds_a_new_app_with_a_live_model() -> onzy::Result<()> {
+    use std::time::{Duration, Instant};
+    let destination = std::fs::canonicalize(std::env::var("ONZY_LIVE_APP_DEST")?)?;
+    assert!(destination.read_dir()?.next().is_none());
+    let mut app = App::new(Store::open()?)?;
+    app.settings["whip"] = json!(false);
+    app.panels.models = local::inventory(&app.db);
+    for service in ["claude", "chatgpt"] {
+        if engine::permitted(&app.settings, service) {
+            app.panels.profiles.push((
+                service,
+                0,
+                accounts::status(service, 0, &AtomicBool::new(false))?,
+            ));
+        }
+    }
+    app.attach(destination);
+    app.input = std::env::var("ONZY_LIVE_APP_TASK")?;
+    assert!(app.building_app());
+    app.send(&Context::default());
+    let start = Instant::now();
+    let mut old = String::new();
+    while app.rx.is_some() {
+        app.poll();
+        if app.info != old {
+            eprintln!("{}", app.info);
+            old.clone_from(&app.info);
+        }
+        assert!(start.elapsed() < Duration::from_secs(1800));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let run = app.runs.last().ok_or_else(|| app.info.clone())?;
+    assert_eq!(run["state"], "done", "{}", run["error"]);
+    let project = app.project.as_ref().ok_or("Missing destination")?;
+    let name = s(&run["builtApp"]["name"]);
+    assert!(project.join("src/main.rs").is_file());
+    assert!(
+        project
+            .join("dist")
+            .join(format!("{name}.app/Contents/MacOS/DesktopApp"))
+            .is_file()
+    );
+    assert!(
+        project
+            .join("dist")
+            .join(format!("{name}-Mac.zip"))
+            .is_file()
+    );
+    eprintln!("{}", run["builtApp"]);
     Ok(())
 }

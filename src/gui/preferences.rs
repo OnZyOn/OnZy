@@ -114,6 +114,10 @@ impl App {
                     }
                 });
                 group(ui, tr("Aktualizace"), |ui| self.updates.settings(ui));
+                #[cfg(target_os = "macos")]
+                group(ui, tr("Kontrola a oprava kódu"), |ui| {
+                    self.repair_tools(ui)
+                });
                 group(ui, tr("Služby"), |ui| {
                     ui.weak(tr("Při chybě převezme úkol další povolená služba."));
                     let mut off = list(&self.settings["off"]).to_vec();
