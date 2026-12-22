@@ -1297,6 +1297,7 @@
   "Nahradí mezery a konce řádků jednoduchou mezerou.": "Replaces whitespace and line breaks with single spaces.",
   "Odstraní prázdné řádky.": "Removes blank lines.",
   "Odstraní duplicitní řádky a zachová první výskyt.": "Removes duplicate lines, keeping the first occurrence.",
+  "Seřadí slova podle Unicode a oddělí je mezerami.": "Sorts words in Unicode order and separates them with spaces.",
   "Seřadí řádky vzestupně podle Unicode.": "Sorts lines in ascending Unicode order.",
   "Seřadí řádky sestupně podle Unicode.": "Sorts lines in descending Unicode order.",
   "Obrátí pořadí řádků.": "Reverses the order of lines.",
@@ -1308,6 +1309,7 @@
   "Zkomprimuje JSON do jednoho řádku.": "Minifies JSON to a single line.",
   "Zakóduje hodnotu do dotazu URL. Mezera se změní na +.": "Encodes a URL query value. Spaces become +.",
   "Dekóduje hodnotu dotazu URL včetně znaku +.": "Decodes a URL query value including +.",
+  "Vyhodnotí logický výraz s True, False, NOT, AND, OR a závorkami.": "Evaluates Boolean expressions with True, False, NOT, AND, OR and parentheses.",
   "Vypočítá celočíselný příklad nebo součet se závorkami.": "Evaluates integer arithmetic with parentheses.",
   "Sečte celá čísla oddělená mezerami nebo středníky.": "Adds integers separated by spaces or semicolons.",
   "Vypočítá SHA-256 textu v UTF-8.": "Computes the SHA-256 hash of UTF-8 text.",
@@ -1512,5 +1514,6 @@
   "Spočítej statistiky posledního sloupce CSV s tisíci oddělenými mezerou": "Calculate statistics for the last CSV column with space-separated thousands",
   "Neplatné uvozovky v CSV na řádku": "Invalid CSV quoting on line",
   "Ověř měření včetně mezí a převeď jednotky": "Check an inclusive range and convert units",
-  "Vyhodnoť jednoduchý dotaz nad jedním sloupcem CSV": "Answer a simple question about one CSV column"
+  "Odvoď výsledek textové funkce v Pythonu bez spuštění kódu": "Predict a Python string function result without running code",
+  "Vyhodnoť jednoduchý dotaz nad sloupcem CSV nebo porovnej dva číselné sloupce": "Answer a simple CSV question or compare two numeric columns"
 }

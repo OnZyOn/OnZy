@@ -29,17 +29,13 @@ fn main() {
     }
 }
 fn start() -> Result<()> {
-    let mut args = std::env::args()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .peekable();
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
     let cli = std::env::args()
         .next()
         .is_some_and(|p| p.ends_with("onzy-cli") || p.ends_with("onzy-cli.exe"));
-    if args.peek().is_some_and(|x| x == "--help") {
+    if args.first().is_some_and(|x| x == "--help") {
         println!(
-            "onzy [--compact] [--phone-check lan|zerotier] [--status] [--catalog] [--local KATEGORIE] [--input SOUBOR] [--download ID] [--all-models] [--allow HOST] [--folder CESTA] [--thread UUID] [--build-app | --retry-app UUID] [--skill agent|grilling|domainModeling|graphify|playwright|graphify+playwright] [--apply] [--multi | --parallel] [--effort Free|Medium|High|Custom] [--photo SOUBOR] [zadání]"
+            "onzy --script-only [--input FILE] -- TASK\nonzy [--compact] [--phone-check lan|zerotier] [--status] [--catalog] [--local KATEGORIE] [--input SOUBOR] [--download ID] [--all-models] [--allow HOST] [--folder CESTA] [--thread UUID] [--build-app | --retry-app UUID] [--skill agent|grilling|domainModeling|graphify|playwright|graphify+playwright] [--apply] [--multi | --parallel] [--effort Free|Medium|High|Custom] [--photo SOUBOR] [zadání]"
         );
         #[cfg(target_os = "macos")]
         println!(
@@ -47,6 +43,23 @@ fn start() -> Result<()> {
         );
         return Ok(());
     }
+    // Validate before dispatching any options that could launch a provider.
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let options = &args[..end];
+    let script_only = options.iter().any(|a| a == "--script-only");
+    if script_only {
+        let valid = match options {
+            [flag] => flag == "--script-only",
+            [flag, input, path] => {
+                flag == "--script-only" && input == "--input" && !path.starts_with("--")
+            }
+            _ => false,
+        };
+        if !valid || args.len() < end + 2 {
+            return Err("onzy --script-only [--input FILE] -- TASK".into());
+        }
+    }
+    let mut args = args.into_iter().skip(usize::from(script_only)).peekable();
     if args.peek().is_some_and(|x| x == "--phone-check") {
         args.next();
         return match args.next().as_deref() {
@@ -90,6 +103,7 @@ fn start() -> Result<()> {
         lang::select(lang);
     }
     job.settings["applyAgentChanges"] = json!(false);
+    job.settings["_scriptOnly"] = json!(script_only);
     let mut task = vec![];
     let mut mode = None;
     let mut all_models = false;

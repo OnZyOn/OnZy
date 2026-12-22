@@ -1,5 +1,5 @@
-//! Small, self-contained CSV questions. Only a single unfiltered field can
-//! be reduced automatically. More complex questions keep their original text.
+//! Small, self-contained CSV questions. Reduce a single field or count
+//! exact row-wise comparisons of two numeric columns. More complex questions keep their original text.
 use super::{MAX, bulk, without_accents};
 use std::collections::BTreeMap;
 
@@ -189,15 +189,173 @@ fn comparison_field(text: &str, field: &str) -> bool {
         })
 }
 
+// A projection returns a field on the row with the unique highest/lowest
+// numeric value. Do not select an arbitrary winner when values tie.
+fn projection<R: std::io::Read>(question: &str, mut csv: csv::Reader<R>) -> Option<String> {
+    let query = whole_table(question);
+    let (label, order) = if let Some(q) = query.strip_prefix("which ") {
+        q.split_once(" has the ")?
+    } else if let Some(q) = query.strip_prefix("what is the ") {
+        q.split_once(" with the ")?
+    } else {
+        let q = query
+            .strip_prefix("který ")
+            .or_else(|| query.strip_prefix("která "))?;
+        q.split_once(" má ")?
+    };
+    let (op, metric) = order.split_once(' ')?;
+    let highest = match op {
+        "highest" | "largest" | "maximum" | "nejvyšší" | "největší" => true,
+        "lowest" | "smallest" | "minimum" | "nejnižší" | "nejmenší" => false,
+        _ => return None,
+    };
+    let headers = csv.headers().ok()?;
+    let column = |name: &str| {
+        let mut matches = headers
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| field.trim().to_lowercase().replace('_', " ") == name);
+        let index = matches.next()?.0;
+        matches.next().is_none().then_some(index)
+    };
+    let j = column(metric).or_else(|| {
+        let (key, kind) = metric.rsplit_once(' ')?;
+        (headers.len() == 2 && matches!(kind, "stat" | "score" | "value"))
+            .then(|| column(key))
+            .flatten()
+    })?;
+    let i = column(label).or_else(|| {
+        if single_noun(label)
+            && headers.len() == 2
+            && matches!(
+                headers.get(1 - j)?.trim().to_lowercase().as_str(),
+                "name" | "název" | "jméno"
+            )
+        {
+            Some(1 - j)
+        } else {
+            None
+        }
+    })?;
+    if i == j {
+        return None;
+    }
+    let mut best: Option<(f64, String)> = None;
+    let mut tie = false;
+    for row in csv.records() {
+        let row = row.ok()?;
+        let key = row.get(i)?.trim();
+        let value = row.get(j)?;
+        if key.is_empty() || value.contains(',') {
+            return None;
+        }
+        let n = numeric(value)?;
+        if best
+            .as_ref()
+            .is_none_or(|(prev, _)| if highest { n > *prev } else { n < *prev })
+        {
+            best = Some((n, key.to_owned()));
+            tie = false;
+        } else if best.as_ref().is_some_and(|(prev, _)| n == *prev) {
+            tie = true;
+        }
+    }
+    (!tie).then_some(best?.1)
+}
+
+// A per-row comparison is exact only when the two operands are explicit,
+// distinct headers. Never ignore invalid or missing values in either column.
+fn compare_columns<R: std::io::Read>(question: &str, mut csv: csv::Reader<R>) -> Option<String> {
+    let comparison = [
+        "how many rows have ",
+        "how many records have ",
+        "kolik řádků má ",
+        "kolik radku ma ",
+        "kolik záznamů má ",
+    ]
+    .into_iter()
+    .find_map(|prefix| question.strip_prefix(prefix))?;
+    let (left, op, right) = [
+        (" greater than ", std::cmp::Ordering::Greater),
+        (" less than ", std::cmp::Ordering::Less),
+        (" vyšší než ", std::cmp::Ordering::Greater),
+        (" nižší než ", std::cmp::Ordering::Less),
+        (" > ", std::cmp::Ordering::Greater),
+        (" < ", std::cmp::Ordering::Less),
+        (" = ", std::cmp::Ordering::Equal),
+        (" equal to ", std::cmp::Ordering::Equal),
+    ]
+    .into_iter()
+    .find_map(|(phrase, op)| comparison.split_once(phrase).map(|(x, y)| (x, op, y)))?;
+    let headers = csv.headers().ok()?;
+    let column = |name: &str| {
+        if !name.starts_with(char::is_alphabetic)
+            || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        {
+            return None;
+        }
+        let mut hits = headers
+            .iter()
+            .enumerate()
+            .filter(|(_, header)| header.trim().to_lowercase() == name);
+        let index = hits.next()?.0;
+        hits.next().is_none().then_some(index)
+    };
+    let (i, j) = (column(left)?, column(right)?);
+    if i == j {
+        return None;
+    }
+    let mut matched = 0usize;
+    let mut row = csv::StringRecord::new();
+    if !csv.read_record(&mut row).ok()? {
+        return None;
+    }
+    loop {
+        let read = |index: usize| {
+            let value = row.get(index)?;
+            if value.contains(',') {
+                return None;
+            }
+            numeric(value)
+        };
+        if read(i)?.partial_cmp(&read(j)?)? == op {
+            matched += 1;
+        }
+        if !csv.read_record(&mut row).ok()? {
+            break;
+        }
+    }
+    Some(matched.to_string())
+}
+
 pub(super) fn answer(task: &str) -> Option<String> {
     let (question, data) = split(task)?;
     let q = without_accents(&question.to_lowercase());
     let mut csv = bulk::reader(data.as_bytes(), false).ok()?;
     let fields = csv.headers().ok()?;
     if fields.len() != 1 {
-        return None;
+        let lower = question.to_lowercase();
+        return if ["which ", "what is the ", "který ", "která "]
+            .iter()
+            .any(|p| lower.starts_with(p))
+        {
+            projection(&lower, csv)
+        } else {
+            compare_columns(&lower, csv)
+        };
     }
     let field = without_accents(&fields[0].to_lowercase());
+    // A quoted name is a literal. Keep its original spelling and case.
+    if matches!(field.as_str(), "name" | "jmeno" | "nazev")
+        && let Some((before, tail)) = question.split_once(" named '")
+        && let Some(noun) = before.to_lowercase().strip_prefix("is there a ")
+        && single_noun(noun)
+        && let Some((name, scope)) = tail.split_once('\'')
+        && !name.is_empty()
+        && whole_table(&scope.to_lowercase()).is_empty()
+    {
+        return Some(boolean(histogram(csv)?.contains_key(name)));
+    }
     if !word_match(&q, &field) {
         return None;
     }
@@ -367,7 +525,6 @@ pub(super) fn answer(task: &str) -> Option<String> {
         "mean",
         "median",
         "sum",
-        "amongst",
         "that",
         "involving",
         "when",
@@ -382,6 +539,14 @@ pub(super) fn answer(task: &str) -> Option<String> {
             let text = a
                 .strip_prefix("most common ")
                 .or_else(|| a.strip_prefix("nejcastejsi "))?;
+            let text = if let Some((field_name, group)) = text.split_once(" amongst ") {
+                if !single_noun(group) || !group.ends_with('s') {
+                    return None;
+                }
+                field_name
+            } else {
+                text
+            };
             if !aggregate_field(text, &field) {
                 return None;
             }
@@ -493,13 +658,48 @@ fn histogram<R: std::io::Read>(mut csv: csv::Reader<R>) -> Option<BTreeMap<Strin
 
     Some(values)
 }
+// A numeric split is smaller and less error prone than a long list of
+// frequencies. Leave interpretation of the header and units to the reviewer.
+fn partition(question: &str, counts: &BTreeMap<String, usize>) -> Option<String> {
+    let lower = question.to_lowercase();
+    let mut words = lower.split_whitespace().rev();
+    let mut number = words.next()?;
+    if matches!(number, "degrees" | "stupnu" | "stupňů") {
+        number = words.next()?
+    }
+    let pivot = numeric(number)?;
+    if !matches!(
+        words.next()?,
+        "above" | "below" | "over" | "under" | ">" | "<" | "nad" | "pod" | "than"
+    ) {
+        return None;
+    }
+    let (mut lt, mut eq, mut gt) = (0, 0, 0);
+    for (value, times) in counts {
+        if value.contains(',') {
+            return None;
+        }
+        match numeric(value)?.partial_cmp(&pivot)? {
+            std::cmp::Ordering::Less => lt += times,
+            std::cmp::Ordering::Equal => eq += times,
+            std::cmp::Ordering::Greater => gt += times,
+        }
+    }
+    Some(format!(
+        "\nOnZy · Počty čísel bez prázdných polí a bez převodu jednotek. < {pivot} = {lt}, shoda = {eq}, > {pivot} = {gt}."
+    ))
+}
+
 pub(crate) fn evidence(task: &str) -> Option<String> {
-    let (_, data) = split(task)?;
+    let (question, data) = split(task)?;
     let mut reader = bulk::reader(data.as_bytes(), false).ok()?;
     if reader.headers().ok()?.len() != 1 {
         return None;
     }
     let counts = histogram(reader)?;
+    if let Some(summary) = partition(question, &counts) {
+        return Some(summary);
+    }
     if counts.len() > 32 {
         return None;
     }
@@ -515,6 +715,17 @@ pub(crate) fn evidence(task: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn numeric_summary_separates_boundary_and_duplicates() {
+        let summary =
+            evidence("CSV:\nHow many readings above 2 degrees?\nreading\n3\n3\n2\n1\n-1").unwrap();
+        assert!(summary.contains("< 2 = 2, shoda = 1, > 2 = 2"));
+        assert!(
+            !evidence("CSV:\nHow many readings above 2?\nreading\n3\nX")
+                .unwrap()
+                .contains("shoda")
+        );
+    }
     #[test]
     fn exact_column_queries() {
         for (text, expected) in [
@@ -552,6 +763,102 @@ mod tests {
             assert_eq!(answer(text).as_deref(), Some(expected), "{text}")
         }
     }
+    #[test]
+    fn projection_and_name_filters_are_exact() {
+        for (q, data, answer_text) in [
+            (
+                "Which location has the highest stock",
+                "location,stock\nEast,5\nNorth,5\nWest,8",
+                "West",
+            ),
+            (
+                "Which item has the lowest price",
+                "name,price\nTea,2\nJuice,3",
+                "Tea",
+            ),
+            (
+                "Který obchod má nejvyšší obrat",
+                "obchod;obrat\nBrno;123\nPraha;456",
+                "Praha",
+            ),
+            (
+                "Is there a product named 'Tea' in the sample",
+                "name\nTea\nJuice",
+                "True",
+            ),
+            (
+                "What is the most common title amongst employees",
+                "title\nA\nA\nB",
+                "A",
+            ),
+        ] {
+            assert_eq!(
+                answer(&format!("CSV:\n{q}?\n{data}")).as_deref(),
+                Some(answer_text)
+            )
+        }
+        for data in [
+            "name,price\na,1\nb,1",
+            "name,price\na,1\nb,",
+            "name,price\na,1\nb,NaN",
+            "name,price,price\na,1,2",
+        ] {
+            assert!(answer(&format!("CSV:\nWhich item has the lowest price?\n{data}")).is_none());
+        }
+        assert!(answer("CSV:\nIs there a person named 'Pat' in London?\nname\nPat").is_none());
+        assert!(
+            answer("CSV:\nWhich location has the highest stock on Sunday?\nlocation,stock\na,5")
+                .is_none()
+        );
+    }
+    #[test]
+    fn comparisons_require_two_unambiguous_numeric_columns() {
+        for (task, expected) in [
+            (
+                "CSV:\nHow many rows have cost greater than income?\nid,cost,income\na,3,2\nb,2,2\nc,-2,-3",
+                "2",
+            ),
+            (
+                "CSV:\nKolik řádků má náklady < příjmy?\nPříjmy;Náklady\n0;1\n3;2",
+                "1",
+            ),
+            (
+                "CSV:\nHow many rows have final = initial?\ninitial,final\n5.00,5\n2,1",
+                "1",
+            ),
+        ] {
+            assert_eq!(answer(task).as_deref(), Some(expected), "{task}");
+        }
+        for table in [
+            "a,b\n4,",
+            "a,b\nN/A,0",
+            "a,b\n1,0\n1,NaN",
+            "a,b\n1,0,2",
+            "a,A,b\n0,1,2",
+            "a,c\n1,0",
+            "a,b\n1e4,0",
+            "a,b\n1,0\n7",
+        ] {
+            assert!(
+                answer(&format!("CSV:\nHow many rows have a > b?\n{table}")).is_none(),
+                "{table}"
+            );
+        }
+        for question in [
+            "a > b in June",
+            "a > 3",
+            "a > a",
+            "a > b and a < 9",
+            "a != b",
+            "a >= b",
+        ] {
+            assert!(
+                answer(&format!("CSV:\nHow many rows have {question}?\na,b\n1,0")).is_none(),
+                "{question}"
+            );
+        }
+    }
+
     #[test]
     fn ambiguous_tables_are_delegated() {
         for text in [

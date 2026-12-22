@@ -3,6 +3,8 @@
 (allow sysctl-read file-read-metadata process-fork process-exec)
 (allow mach-lookup)
 (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/System/Library") (subpath "/System/Developer") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app") (literal "/dev/null") (literal "/dev/urandom") (subpath "/private/etc/paths.d") (subpath (param "RUST")) (subpath (param "REG")) (subpath (param "WORK")))
+; Side-by-side Xcode installations used by macOS build runners.
+(allow file-read* (regex #"^/Applications/Xcode_[0-9]+([.][0-9]+)*[.]app/Contents(/|$)"))
 (allow file-write* (subpath (param "WORK")) (literal "/dev/null"))
 (import "dyld-support.sb")
 (allow file-read* (literal "/private/etc/ssl/openssl.cnf"))

@@ -1297,6 +1297,7 @@
   "Nahradí mezery a konce řádků jednoduchou mezerou.": "Remplace les espaces et les sauts de ligne par une seule espace.",
   "Odstraní prázdné řádky.": "Supprime les lignes vides.",
   "Odstraní duplicitní řádky a zachová první výskyt.": "Conserve la première occurrence de chaque ligne.",
+  "Seřadí slova podle Unicode a oddělí je mezerami.": "Trie les mots par ordre Unicode et les sépare par des espaces.",
   "Seřadí řádky vzestupně podle Unicode.": "Trie les lignes par ordre Unicode croissant.",
   "Seřadí řádky sestupně podle Unicode.": "Trie les lignes par ordre Unicode décroissant.",
   "Obrátí pořadí řádků.": "Inverse l’ordre des lignes.",
@@ -1308,6 +1309,7 @@
   "Zkomprimuje JSON do jednoho řádku.": "Réduit le JSON à une ligne.",
   "Zakóduje hodnotu do dotazu URL. Mezera se změní na +.": "Encode une valeur de paramètre d’URL. Les espaces deviennent des +.",
   "Dekóduje hodnotu dotazu URL včetně znaku +.": "Décode une valeur de paramètre d’URL, y compris le +.",
+  "Vyhodnotí logický výraz s True, False, NOT, AND, OR a závorkami.": "Évalue les expressions logiques avec True, False, NOT, AND, OR et des parenthèses.",
   "Vypočítá celočíselný příklad nebo součet se závorkami.": "Calcule des expressions entières avec parenthèses.",
   "Sečte celá čísla oddělená mezerami nebo středníky.": "Additionne les entiers séparés par des espaces ou des points-virgules.",
   "Vypočítá SHA-256 textu v UTF-8.": "Calcule l’empreinte SHA-256 du texte UTF-8.",
@@ -1512,5 +1514,6 @@
   "Spočítej statistiky posledního sloupce CSV s tisíci oddělenými mezerou": "Calculer les statistiques de la dernière colonne CSV avec des espaces comme séparateurs de milliers",
   "Neplatné uvozovky v CSV na řádku": "Guillemets CSV incorrects à la ligne",
   "Ověř měření včetně mezí a převeď jednotky": "Vérifier une mesure avec bornes incluses et convertir les unités",
-  "Vyhodnoť jednoduchý dotaz nad jedním sloupcem CSV": "Répondre à une question simple sur une colonne CSV"
+  "Odvoď výsledek textové funkce v Pythonu bez spuštění kódu": "Prédire le résultat d’une fonction de texte Python sans exécuter de code",
+  "Vyhodnoť jednoduchý dotaz nad sloupcem CSV nebo porovnej dva číselné sloupce": "Répondre à une question sur un CSV ou comparer deux colonnes numériques"
 }

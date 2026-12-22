@@ -645,3 +645,52 @@ printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n'
     }
     Ok(())
 }
+
+#[test]
+fn script_only_never_falls_back_to_models() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Store::init(dir.path().join("profile"), None)?;
+    db.save(
+        "settings.json",
+        &json!({"off":["claude","chatgpt","local","gemini","copilot"]}),
+    )?;
+    let invoke = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_onzy"))
+            .env("ONZY_DATA", &db.0)
+            .env("ONZY_OFFLINE", "1")
+            .args(args)
+            .output()
+    };
+    let result = invoke(&[
+        "--script-only",
+        "--",
+        "CSV:\nKolik řádků má výdaje > příjmy?\npříjmy;výdaje\n50;60\n40;40\n35;20",
+    ])?;
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "1");
+    let file = dir.path().join("data.csv");
+    std::fs::write(&file, "a,b\n1,2\n3,4\n")?;
+    let from_file = invoke(&[
+        "--script-only",
+        "--input",
+        file.to_str().unwrap(),
+        "--",
+        "/csv-count",
+    ])?;
+    assert!(from_file.status.success(), "{from_file:?}");
+    assert_eq!(String::from_utf8_lossy(&from_file.stdout).trim(), "2");
+    let rejected = invoke(&["--script-only", "--", "Tell me a story"])?;
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("No matching script"));
+    for args in [
+        vec!["--script-only"],
+        vec!["--script-only", "--all-models", "--", "task"],
+        vec!["--status", "--script-only"],
+        vec!["--script-only", "--"],
+    ] {
+        assert!(!invoke(&args)?.status.success());
+    }
+    assert_eq!(db.runs()?.len(), 2);
+    assert!(db.totals().is_empty());
+    Ok(())
+}

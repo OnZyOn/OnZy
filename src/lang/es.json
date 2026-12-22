@@ -1297,6 +1297,7 @@
   "Nahradí mezery a konce řádků jednoduchou mezerou.": "Reduce los espacios y saltos de línea a un solo espacio.",
   "Odstraní prázdné řádky.": "Elimina líneas en blanco.",
   "Odstraní duplicitní řádky a zachová první výskyt.": "Elimina líneas duplicadas y conserva la primera.",
+  "Seřadí slova podle Unicode a oddělí je mezerami.": "Ordena las palabras por Unicode y las separa con espacios.",
   "Seřadí řádky vzestupně podle Unicode.": "Ordena líneas por Unicode en orden ascendente.",
   "Seřadí řádky sestupně podle Unicode.": "Ordena líneas por Unicode en orden descendente.",
   "Obrátí pořadí řádků.": "Invierte el orden de las líneas.",
@@ -1308,6 +1309,7 @@
   "Zkomprimuje JSON do jednoho řádku.": "Compacta el JSON en una línea.",
   "Zakóduje hodnotu do dotazu URL. Mezera se změní na +.": "Codifica el valor de un parámetro de URL. Los espacios pasan a ser +.",
   "Dekóduje hodnotu dotazu URL včetně znaku +.": "Decodifica un valor de consulta URL, incluido +.",
+  "Vyhodnotí logický výraz s True, False, NOT, AND, OR a závorkami.": "Evalúa expresiones lógicas con True, False, NOT, AND, OR y paréntesis.",
   "Vypočítá celočíselný příklad nebo součet se závorkami.": "Evalúa expresiones enteras con paréntesis.",
   "Sečte celá čísla oddělená mezerami nebo středníky.": "Suma enteros separados por espacios o punto y coma.",
   "Vypočítá SHA-256 textu v UTF-8.": "Calcula el hash SHA-256 del texto UTF-8.",
@@ -1512,5 +1514,6 @@
   "Spočítej statistiky posledního sloupce CSV s tisíci oddělenými mezerou": "Calcular estadísticas de la última columna CSV con espacios como separadores de miles",
   "Neplatné uvozovky v CSV na řádku": "Comillas de CSV no válidas en la línea",
   "Ověř měření včetně mezí a převeď jednotky": "Comprobar una medida con límites incluidos y convertir unidades",
-  "Vyhodnoť jednoduchý dotaz nad jedním sloupcem CSV": "Responder a una pregunta sencilla sobre una columna CSV"
+  "Odvoď výsledek textové funkce v Pythonu bez spuštění kódu": "Predecir el resultado de una función de texto de Python sin ejecutar código",
+  "Vyhodnoť jednoduchý dotaz nad sloupcem CSV nebo porovnej dva číselné sloupce": "Responder a una pregunta sobre CSV o comparar dos columnas numéricas"
 }

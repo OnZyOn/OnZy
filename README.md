@@ -1,4 +1,4 @@
-# OnZy 0.6.9 · macOS & Windows
+# OnZy 0.6.10 · macOS & Windows
 
 [**Download · Stáhnout stabilní verzi pro Mac a Windows**](https://github.com/OnZyOn/OnZy/releases/latest) · [Telefon a ZeroTier](docs/telefon.md)
 
@@ -10,7 +10,7 @@
 
 V prohlížeči telefonu můžete pokračovat v chatu, měnit Effort i modely, používat šablony, sledovat průběh úloh a upravovat Bibli projektu. V **Nastavení → Telefon** vyberte Wi-Fi nebo ZeroTier a naskenujte jednorázový QR kód.
 
-**OnZy 0.6.9 je multiplatformní aplikace v Rustu.**
+**OnZy 0.6.10 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
 
@@ -93,7 +93,42 @@ Když se místní agent při převodu součtu časů na celé jednotky zeptá na
 
 ## Skripty
 
-Verze 0.6.9 rozpozná jednoduché dotazy nad jedním sloupcem CSV a porovná měření s mezemi včetně převodu jednotek. Například příkaz `Rozsah 1 až 3 m včetně. Naměřeno 125 cm. Při shodě vrať OK, jinak STOP.` vrátí `OK`. U krátkých samostatných otázek nad CSV a návratovou hodnotou Pythonu OnZy vynechává samostatné volání pro plánování. Pokud úlohu převezme tým, řídicí model výsledek zkontroluje.
+Příkaz `/calc: (3 + 4) * -2` vrátí `-14`. OnZy respektuje přednost násobení a dělení. Každý mezivýsledek musí být celé číslo v rozsahu i64. Příklady zakončené rovnítkem lze psát přímo do chatu. Skript `/boolean: not (True and False)` zpracuje logické výrazy s operátory NOT, AND a OR.
+
+Příkaz `/sort-words: dub buk dub` vrátí `buk dub dub`. Slova se řadí podle Unicode, včetně duplicit. Pro řazení podle českých jazykových pravidel zadejte požadavek modelu.
+
+Když je vybrán jediný místní model, OnZy u jednoduchých anglických výčtů s požadavkem na samotné číslo umí oddělit rozpoznání kategorie od součtu. Například u dotazu „I have two cars, a pear and three buses. How many vehicles do I have? Return only the number.“ model zařadí položky a Rust sečte jejich množství. Zařazení do kategorie může být chybné.
+
+Verze 0.6.10 rozpozná jednoduché dotazy nad jedním sloupcem CSV a porovná měření s mezemi včetně převodu jednotek. Například příkaz `Rozsah 1 až 3 m včetně. Naměřeno 125 cm. Při shodě vrať OK, jinak STOP.` vrátí `OK`. U krátkých samostatných otázek nad CSV a návratovou hodnotou Pythonu OnZy vynechává samostatné volání pro plánování. Pokud úlohu převezme tým, řídicí model výsledek zkontroluje.
+
+V příkazové řádce můžete zadat `onzy --script-only -- "/words: OnZy umí Rust"`. Při nerozpoznaném zadání skončí příkaz chybou bez volání modelu. Lze použít i `onzy --script-only --input data.csv -- /csv-count`. Samotná proměnná `ONZY_OFFLINE` běžná volání poskytovatelů přes CLI neblokuje.
+
+Skript `/csv-query` umí také porovnat dva číselné sloupce po řádcích. Například následující dotaz vrátí `1` bez volání modelu.
+
+```text
+CSV:
+Kolik řádků má výdaje > příjmy?
+příjmy;výdaje
+50;60
+40;40
+35;20
+```
+
+Názvy sloupců musí být jednoznačné a bez mezer. Použijte `>`, `<` nebo `=` a pro desetinná čísla tečku. Při chybějících nebo nečíselných hodnotách OnZy automatický výpočet přeskočí. Pro vynucení místního výpočtu bez předání modelu začněte příkazem `/csv-query:`.
+
+Dotaz `Which product has the lowest price?` nad sloupci `product,price` vrátí název výrobku, pokud je nejnižší cena jednoznačná. Při shodě více řádků na prvním místě automatický výpočet předá rozhodnutí modelu. Použijete-li `--script-only`, OnZy místo toho oznámí chybu.
+
+Příkaz `/python-literal` umí určit návratovou hodnotu jednoduché textové funkce. Například pro následující vstup vrátí `"RUST"`.
+
+```text
+Co vrátí tato funkce?
+def normalize(word):
+    return word.strip().upper()
+
+normalize(' Rust ')
+```
+
+OnZy přečte podporované operace v Rustu bez spouštění Pythonu. Podporuje jednořádkové výrazy s řetězci ASCII, jednoduché seznamy, přiřazení a vybrané metody jako `strip`, `replace`, `join`, `find` a `count`. Mez je 4 096 bajtů vstupu a 12 příkazů v těle funkce. U větvení, cyklů, importů nebo neznámých metod se běžný dotaz předá modelu. Pro čistě lokální zpracování použijte `--script-only`.
 
 V pravém panelu zvolte **Skripty → Použít**. Příkaz se vloží před rozepsaný text. Na spárovaném telefonu najdete stejný seznam v záložce **Skripty**. Samostatný příkaz běží v Rustu bez modelu, účtu a tokenů. Výsledek zůstane v historii chatu.
 
@@ -238,7 +273,7 @@ Všechny standardní instalátory a sestavení aplikace zahrnují angličtinu, �
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.9.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.10.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -253,7 +288,7 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Verze 0.6.9 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.6.10 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
 ## Modely a stahování
 

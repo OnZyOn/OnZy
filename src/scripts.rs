@@ -101,6 +101,8 @@ mod bulk;
 mod data;
 mod learning;
 mod lines;
+mod literal;
+mod logic;
 mod math;
 mod range;
 pub mod suggest;
@@ -137,10 +139,24 @@ const CORE: &[Operation] = &[
             .ok_or_else(|| tr("Neplatná hodnota.").into())
     ),
     tool!(
+        "python-literal",
+        "Odvoď výsledek textové funkce v Pythonu bez spuštění kódu",
+        "Co vrátí tato funkce?\ndef uppercase(word):\n    return word.upper()\nuppercase('rust')",
+        "\"RUST\"",
+        |s| literal::answer(s).ok_or_else(|| tr("Neplatná hodnota.").into())
+    ),
+    op!(
         "csv-query",
-        "Vyhodnoť jednoduchý dotaz nad jedním sloupcem CSV",
+        "Vyhodnoť jednoduchý dotaz nad sloupcem CSV nebo porovnej dva číselné sloupce",
         "CSV:\nWhat is the maximum price?\nprice\n7\n12",
         "12",
+        [
+            "Vyhodnoť jednoduchý dotaz nad jedním sloupcem CSV",
+            "Answer a simple question about one CSV column",
+            "Répondre à une question simple sur une colonne CSV",
+            "Einfache Frage zu einer einzelnen CSV-Spalte beantworten",
+            "Responder a una pregunta sencilla sobre una columna CSV"
+        ],
         |s| tabular::answer(s).ok_or_else(|| tr("Neplatná hodnota.").into())
     ),
     op!(
@@ -237,6 +253,25 @@ const CORE: &[Operation] = &[
             "sort lines ascending"
         ],
         |x| Ok(sorted(x, false))
+    ),
+    op!(
+        "sort-words",
+        "Seřadí slova podle Unicode a oddělí je mezerami.",
+        "lime apple lime",
+        "apple lime lime",
+        [
+            "sort words",
+            "sort words alphabetically",
+            "sort the following words alphabetically",
+            "seřaď slova",
+            "seřaď slova podle abecedy",
+            "seřaď následující slova podle abecedy"
+        ],
+        |x| {
+            let mut words = x.split_whitespace().collect::<Vec<_>>();
+            words.sort_unstable();
+            Ok(words.join(" "))
+        }
     ),
     op!(
         "desc",
@@ -367,6 +402,13 @@ const CORE: &[Operation] = &[
             }
             Ok(String::from_utf8(out)?)
         }
+    ),
+    tool!(
+        "boolean",
+        "Vyhodnotí logický výraz s True, False, NOT, AND, OR a závorkami.",
+        "not (true and false)",
+        "True",
+        |x| Ok(logic::answer(x).ok_or(tr("Neplatná hodnota."))?.to_owned())
     ),
     op!(
         "calc",
@@ -597,9 +639,27 @@ pub(crate) fn parse(task: &str, natural: bool) -> Option<Call<'_>> {
         if !natural {
             return None;
         }
+        if logic::answer(task).is_some() {
+            return Some(Call {
+                keys: vec!["boolean".into()],
+                input: task,
+            });
+        }
+        if task.trim_end().ends_with('=') && engine::integer_answer(task).is_some() {
+            return Some(Call {
+                keys: vec!["calc".into()],
+                input: task,
+            });
+        }
         if range::evaluate(task).is_some() {
             return Some(Call {
                 keys: vec!["check-range".into()],
+                input: task,
+            });
+        }
+        if literal::answer(task).is_some() {
+            return Some(Call {
+                keys: vec!["python-literal".into()],
                 input: task,
             });
         }
@@ -618,6 +678,26 @@ pub(crate) fn parse(task: &str, natural: bool) -> Option<Call<'_>> {
             if let Some(keys) = named_commands(&task[..i].trim().to_lowercase()) {
                 if input.trim().is_empty() {
                     return None;
+                }
+                // Only infer alphabetic ordering for a plain, single-case list.
+                // Mixed case and accents require a locale or explicit /sort-words.
+                if keys.len() == 1 && keys[0] == "sort-words" {
+                    let words = input.trim();
+                    let words = words
+                        .strip_prefix("List:")
+                        .or_else(|| words.strip_prefix("Seznam:"))
+                        .unwrap_or(words)
+                        .trim();
+                    if words.is_empty()
+                        || !words.split_whitespace().all(|w| {
+                            w.starts_with(|c: char| c.is_ascii_lowercase())
+                                && w.bytes()
+                                    .all(|b| b.is_ascii_lowercase() || b"'&-".contains(&b))
+                        })
+                    {
+                        return None;
+                    }
+                    return Some(Call { keys, input: words });
                 }
                 return Some(Call {
                     keys,
@@ -1381,3 +1461,22 @@ fn old_profile_and_bounded_hints() -> Result<()> {
 
 #[cfg(test)]
 mod live;
+
+#[test]
+fn natural_word_lists_and_arithmetic_do_not_swallow_extra_requests() {
+    let list = parse("Sort words alphabetically: List: lime apple lime", true).unwrap();
+    assert_eq!(list.keys, ["sort-words"]);
+    assert_eq!(list.input, "lime apple lime");
+    assert!(accepts("Seřaď slova: dub buk", true));
+    assert!(accepts("(7 + 4) * -3 =", true));
+    for q in [
+        "Sort words: List:",
+        "Sort words: dog cat. Then translate.",
+        "Seřaď slova: čáp pes",
+        "3/2 =",
+        "2 + 2 = 5",
+        "Why is 2 + 2 =",
+    ] {
+        assert!(!accepts(q, true), "{q}");
+    }
+}

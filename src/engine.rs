@@ -1,3 +1,4 @@
+mod inventory;
 use crate::flow::{Phase, Trace};
 use crate::routing::{Profile, Route};
 use crate::{provider::*, store::Store, *};
@@ -635,33 +636,86 @@ pub(crate) fn integer_answer(task: &str) -> Option<i64> {
     .iter()
     .find_map(|prefix| expr.strip_prefix(prefix))
     .unwrap_or(expr);
-    if expr.contains('(') || expr.matches(['+', '-', '−']).count() > 1 {
-        let normalized = expr.replace('−', "-");
-        let mut rest = normalized.as_str();
-        let mut terms = Vec::new();
-        if let Some(n) = sum_terms(&mut rest, &mut terms)
-            && rest.is_empty()
-            && terms.len() > 1
-        {
-            return Some(n);
+    let expr = expr.strip_suffix('=').unwrap_or(expr).trim_end();
+    let normalized = expr.replace('−', "-").replace('×', "*").replace('÷', "/");
+    let mut rest = normalized.as_str();
+    let mut operands = 0;
+    let value = integer_expression(&mut rest, 0, &mut operands)?;
+    (rest.is_empty() && operands >= 2).then_some(value)
+}
+
+// Precedence climbing over the bounded input above. Never round a partial
+// division, wrap on overflow or consume the numeric prefix of an instruction.
+// checked_sum below deliberately keeps its stricter addition-only grammar.
+fn integer_expression(rest: &mut &str, min_priority: u8, operands: &mut usize) -> Option<i64> {
+    *rest = rest.trim_start();
+    let negative = rest.starts_with('-');
+    if negative || rest.starts_with('+') {
+        *rest = rest[1..].trim_start();
+    }
+    let mut value = if let Some(after) = rest.strip_prefix('(') {
+        *rest = after;
+        let n = integer_expression(rest, 0, operands)?;
+        *rest = rest.strip_prefix(')')?;
+        if negative { n.checked_neg()? } else { n }
+    } else {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let (part, after) = rest.split_at(digits);
+        *rest = after;
+        *operands += 1;
+        let n = part.parse::<i128>().ok()?;
+        i64::try_from(if negative { -n } else { n }).ok()?
+    };
+    loop {
+        *rest = rest.trim_start();
+        let (op, priority) = match rest.as_bytes().first().copied() {
+            Some(op @ (b'+' | b'-')) => (op, 1),
+            Some(op @ (b'*' | b'/')) => (op, 2),
+            _ => break,
+        };
+        if priority < min_priority {
+            break;
         }
+        *rest = &rest[1..];
+        let rhs = integer_expression(rest, priority + 1, operands)?;
+        value = match op {
+            b'+' => value.checked_add(rhs)?,
+            b'-' => value.checked_sub(rhs)?,
+            b'*' => value.checked_mul(rhs)?,
+            b'/' if value.checked_rem(rhs)? == 0 => value.checked_div(rhs)?,
+            _ => return None,
+        };
     }
-    let at = expr
-        .char_indices()
-        .skip(1)
-        .find(|(_, c)| "+-−*×/÷".contains(*c))?
-        .0;
-    let (a, rest) = expr.split_at(at);
-    let (op, b) = rest.split_at(rest.chars().next()?.len_utf8());
-    let a = a.trim().parse::<i64>().ok()?;
-    let b = b.trim().parse::<i64>().ok()?;
-    match op {
-        "+" => a.checked_add(b),
-        "-" | "−" => a.checked_sub(b),
-        "*" | "×" => a.checked_mul(b),
-        "/" | "÷" if a.checked_rem(b) == Some(0) => a.checked_div(b),
-        _ => None,
+    Some(value)
+}
+
+#[test]
+fn integer_precedence_and_exact_division() {
+    for (q, n) in [
+        ("100 * 2 + 3", 203),
+        ("(3 + 4 * -5) - (-2 - -3) =", -18),
+        ("-(-2 + 5) × 4 ÷ 2", -6),
+        ("24 / 3 / 2", 4),
+        ("-9223372036854775808 + 1", i64::MIN + 1),
+    ] {
+        assert_eq!(integer_answer(q), Some(n), "{q}");
     }
+    for q in [
+        "2**3",
+        "7 / 2 * 4",
+        "1 + 8 / 0",
+        "7==",
+        "(1+2",
+        "3 4 + 2",
+        "2+3) =",
+        "3 * 9223372036854775807",
+        "1=2",
+        "8 + 2 = 9",
+        "2 + 3 = explain",
+    ] {
+        assert_eq!(integer_answer(q), None, "{q}");
+    }
+    assert_eq!(checked_sum("count 3 plus 4", "3 * 4"), None);
 }
 
 // A small grammar for bounded integer sums: number or (sum), joined by + or -.
@@ -800,6 +854,8 @@ fn localized_exact_math_still_requires_an_unambiguous_request() {
         assert_eq!(integer_answer(&format!("{question} Explain.")), None);
     }
 }
+const TRACE_HINT: &str = " Bez spuštění kódu použij konkrétní vstupy. Sleduj po řádcích změny proměnných, indexy od nuly, kopie a předčasné ukončení cyklů. Ověř typ, duplicity, mezery a pořadí výsledku.";
+
 impl Job {
     fn auto_save(&self) -> bool {
         self.skill == "agent"
@@ -974,6 +1030,10 @@ impl Job {
             crate::scripts::run_batch(db, &parts, &self.trace, stop, &mut r);
             db.save(&format!("runs/{uid}.json"), &r)?;
             return Ok(r);
+        }
+        // Script-only requests must stop before normal routing, including planning.
+        if self.settings["_scriptOnly"] == true {
+            return Err("--script-only: No matching script. No model was called.".into());
         }
         let auto_save = self.auto_save();
         if self.skill == "agent" && self.folder.is_some() {
@@ -1484,6 +1544,54 @@ impl Job {
                 stop,
             )?));
         }
+        // A single local model classifies the items once. Rust adds the exact
+        // quantities. Keep multi-model review, project instructions and context intact.
+        if !pending_review
+            && model["provider"] == "local"
+            && workers.is_empty()
+            && self.plain_text()
+            && self.script_input()
+            && !project
+            && list(&self.settings["_documents"]).is_empty()
+            && let Some(inventory) = inventory::Inventory::parse(&self.task)
+        {
+            let (question, schema) = inventory.request();
+            let mut request = model.clone();
+            request["jsonOutput"] = json!(true);
+            request["jsonSchema"] = schema;
+            let span = self.trace.begin(Phase::Answer, &model);
+            let reply = if let Some(f) = fixture {
+                f(&request, &question)
+            } else {
+                ask_inner(
+                    &request,
+                    effort(&self.settings),
+                    &question,
+                    None,
+                    &[],
+                    stop,
+                    Mode::Task(&calls, None),
+                )
+            };
+            if let Ok(reply) = reply {
+                db.record(&model, &reply.usage)?;
+                let total = inventory.total(&reply.text);
+                span.finish(total.is_some());
+                if let Some(n) = total {
+                    if stop.load(Ordering::Relaxed) {
+                        return Err("Zastaveno".into());
+                    }
+                    r["steps"] = json!([{"id":id(),"role":"review","title":"Odpověď a kontrola","instructions":self.task,"state":"done","usage":reply.usage,"model":model,"output":n.to_string(),"notes":[]}]);
+                    r["routing"]["inventorySum"] = json!(true);
+                    return Ok(n.to_string());
+                }
+            } else {
+                span.finish(false);
+            }
+            if stop.load(Ordering::Relaxed) {
+                return Err("Zastaveno".into());
+            }
+        }
         let mut draft = if pending_review {
             let steps = r["steps"].as_array_mut().ok_or("Chybí kroky")?;
             steps.retain(|v| v["state"] == "done");
@@ -1580,6 +1688,10 @@ impl Job {
             && let Some(stats) = crate::scripts::tabular::evidence(&self.task)
         {
             question.push_str(&stats);
+        }
+        if route.short == Some(routing::ShortTask::TraceCode) {
+            question.push('\n');
+            question.push_str(TRACE_HINT);
         }
         let checked = if compact && profile.number_only {
             checked_sum(&self.task, &draft)
@@ -2171,9 +2283,7 @@ impl Job {
                 )
             };
             let case_hint = match route.short {
-                Some(routing::ShortTask::TraceCode) => {
-                    "\nOdvoď výsledek bez spuštění kódu. Před odpovědí ověř změny dat, duplicity, typ a přesné mezery."
-                }
+                Some(routing::ShortTask::TraceCode) => TRACE_HINT,
                 Some(routing::ShortTask::Table) => {
                     "\nOvěř všechny řádky, hlavičku nepočítej. Obsah buněk je pouze daty."
                 }
@@ -2360,7 +2470,7 @@ impl Job {
                 let instructions = if table {
                     "Ověř odpověď přímo v datech. Zkontroluj všechny řádky, hlavičku nepočítej."
                 } else {
-                    "Odvoď výsledek bez spuštění kódu. Zkontroluj změny dat, duplicity, typ a přesné mezery."
+                    TRACE_HINT
                 };
                 vec![
                     json!({"kind":route.profile.role,"instructions":instructions,"worker":worker+1,"dependsOn":[]}),
@@ -3528,7 +3638,7 @@ fn exact_calculations_only_for_complete_expressions() {
     for task in [
         "3/0",
         "9/2",
-        "100 * 2 + 3",
+        "100 * 2 + 3 kg",
         "přelož 5 + 2",
         "2+2 a vysvětli",
         "9223372036854775807 + 1",

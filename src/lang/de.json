@@ -1297,6 +1297,7 @@
   "Nahradí mezery a konce řádků jednoduchou mezerou.": "Ersetzt Leerraum und Zeilenumbrüche durch einzelne Leerzeichen.",
   "Odstraní prázdné řádky.": "Entfernt Leerzeilen.",
   "Odstraní duplicitní řádky a zachová první výskyt.": "Entfernt doppelte Zeilen und behält jeweils die erste.",
+  "Seřadí slova podle Unicode a oddělí je mezerami.": "Sortiert Wörter nach Unicode und trennt sie durch Leerzeichen.",
   "Seřadí řádky vzestupně podle Unicode.": "Sortiert Zeilen aufsteigend nach Unicode.",
   "Seřadí řádky sestupně podle Unicode.": "Sortiert Zeilen absteigend nach Unicode.",
   "Obrátí pořadí řádků.": "Kehrt die Zeilenreihenfolge um.",
@@ -1308,6 +1309,7 @@
   "Zkomprimuje JSON do jednoho řádku.": "Reduziert JSON auf eine Zeile.",
   "Zakóduje hodnotu do dotazu URL. Mezera se změní na +.": "Kodiert einen URL-Parameterwert. Leerzeichen werden zu +.",
   "Dekóduje hodnotu dotazu URL včetně znaku +.": "Dekodiert einen URL-Parameterwert einschließlich +.",
+  "Vyhodnotí logický výraz s True, False, NOT, AND, OR a závorkami.": "Wertet logische Ausdrücke mit True, False, NOT, AND, OR und Klammern aus.",
   "Vypočítá celočíselný příklad nebo součet se závorkami.": "Berechnet ganzzahlige Ausdrücke mit Klammern.",
   "Sečte celá čísla oddělená mezerami nebo středníky.": "Addiert durch Leerzeichen oder Semikolon getrennte ganze Zahlen.",
   "Vypočítá SHA-256 textu v UTF-8.": "Berechnet den SHA-256-Hash von UTF-8-Text.",
@@ -1512,5 +1514,6 @@
   "Spočítej statistiky posledního sloupce CSV s tisíci oddělenými mezerou": "Statistik für die letzte CSV-Spalte mit Leerzeichen als Tausendertrennzeichen berechnen",
   "Neplatné uvozovky v CSV na řádku": "Ungültige CSV-Anführungszeichen in Zeile",
   "Ověř měření včetně mezí a převeď jednotky": "Messwert mit Einheitenumrechnung und einschließlich der Grenzwerte prüfen",
-  "Vyhodnoť jednoduchý dotaz nad jedním sloupcem CSV": "Einfache Frage zu einer einzelnen CSV-Spalte beantworten"
+  "Odvoď výsledek textové funkce v Pythonu bez spuštění kódu": "Ergebnis einer Python-Textfunktion ohne Codeausführung bestimmen",
+  "Vyhodnoť jednoduchý dotaz nad sloupcem CSV nebo porovnej dva číselné sloupce": "Einfache CSV-Frage beantworten oder zwei Zahlenspalten vergleichen"
 }
