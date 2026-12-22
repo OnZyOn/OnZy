@@ -1080,26 +1080,32 @@ pub(crate) fn planner_hint(task: &str, custom: &[Script]) -> String {
     )
 }
 
+// The parallel planner repeats the heading for each item. Only strip
+// neutral list headings, never instructions such as "Translate:".
+fn mixed_item(text: &str) -> Option<&str> {
+    let Some((heading, line)) = text.split_once(":\n") else {
+        return Some(text);
+    };
+    (matches!(
+        without_accents(&heading.to_lowercase()).as_str(),
+        "nezavisle ukoly"
+            | "nezavisle prikazy"
+            | "nezavisle body"
+            | "ukoly"
+            | "prikazy"
+            | "independent tasks"
+            | "independent requests"
+            | "tasks"
+    ))
+    .then_some(line)
+}
+
 // Preserve the literal arguments of explicit, independent list items. The
 // planner can still choose the model for non-script items and add dependencies.
 pub(crate) fn mixed_parts(task: &str, custom: &[Script]) -> Option<Vec<V>> {
     let mut parts = crate::parallel::parts(task)?;
     // A heading like "Translate:" changes the meaning of every line.
-    if let Some((heading, _)) = s(&parts[0]["instructions"]).split_once(":\n")
-        && !matches!(
-            without_accents(&heading.to_lowercase()).as_str(),
-            "nezavisle ukoly"
-                | "nezavisle prikazy"
-                | "nezavisle body"
-                | "ukoly"
-                | "prikazy"
-                | "independent tasks"
-                | "independent requests"
-                | "tasks"
-        )
-    {
-        return None;
-    }
+    mixed_item(s(&parts[0]["instructions"]))?;
     let mut count = 0;
     for node in &mut parts {
         let text = s(&node["instructions"]);
@@ -1161,7 +1167,9 @@ impl MixedReview {
             if item["role"] != "script" {
                 let task = s(&part["instructions"]);
                 let entry = &mut editable[(outputs.len() + 1).to_string()];
-                if let Some(facts) = crate::routing::numeric_exception_review(task) {
+                if let Some(facts) =
+                    mixed_item(task).and_then(crate::routing::numeric_exception_review)
+                {
                     *entry = json!({"task":task,"independent":facts});
                 } else {
                     *entry = json!({"task":task,"answer":item["output"]});
@@ -1431,7 +1439,7 @@ mod tests {
 
     #[test]
     fn numeric_exception_review_is_blind_and_can_fix_either_code() {
-        let task = "Use T4 for invoices and Z2 for refunds. Exception: invoices over 120 EUR go to Z2. Please check an invoice of 120 EUR. Choose Z2 or T4. Return only the code.";
+        let task = "Use T4 for invoices and Z2 for refunds. Exception: invoices over 120 EUR go to Z2. Please check an invoice of 121 EUR. Choose Z2 or T4. Return only the code.";
         let mut prompts = Vec::new();
         for draft in ["T4", "Z2"] {
             let parts = mixed_parts(&format!("Tasks:\n- /sum: 146 99\n- {task}"), &[]).unwrap();
@@ -1441,7 +1449,7 @@ mod tests {
             ];
             let review = MixedReview::from_records(&records, &parts).unwrap();
             let prompt = review.prompt();
-            assert!(prompt.contains("120 > 120 is false"));
+            assert!(prompt.contains("121 > 120 is true"));
             assert!(!prompt.contains("146") && !prompt.contains("245"));
             assert_eq!(
                 review.schema()["properties"]["2"]["enum"],
