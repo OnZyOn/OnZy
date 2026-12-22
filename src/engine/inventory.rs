@@ -91,16 +91,23 @@ impl Inventory {
             .iter()
             .map(|name| (name.clone(), json!({"type":"boolean"})))
             .collect();
-        let schema = json!({"type":"object","properties":properties,"required":self.names,"additionalProperties":false});
-        (
-            format!(
-                "Classify each item independently. Category: {}. All items may belong. Exclude an item only if it is outside this category. Return a JSON object with every exact item name as a key and true for members of that category, false for all others. Items: {}",
-                self.category,
-                json!(self.names)
-            ),
-            schema,
-        )
+        // Match the exact key order in the constrained decoder. Repeating the
+        // category per item helps small models avoid skipping plural nouns.
+        let names = properties.keys().collect::<Vec<_>>();
+        let mut question = format!(
+            "Category: {}. Decide whether each of the following is in the category. Respond using JSON booleans. True means yes. It is possible that all answers are true.",
+            self.category
+        );
+        for name in &names {
+            question.push_str(&format!(
+                "\nIs \"{name}\" in the category \"{}\"? ",
+                self.category
+            ));
+        }
+        let schema = json!({"type":"object","properties":properties,"required":names,"additionalProperties":false});
+        (question, schema)
     }
+
     pub(super) fn total(&self, raw: &str) -> Option<u64> {
         let answers: std::collections::BTreeMap<String, bool> = serde_json::from_str(raw).ok()?;
         if answers.len() != self.names.len() {
@@ -120,6 +127,12 @@ impl Inventory {
 fn classification_requires_complete_inventory() {
     let text = "We have four trucks, a pear and 11 buses. How many vehicles do we have? Return only the number.";
     let inv = Inventory::parse(text).unwrap();
+    let (prompt, schema) = inv.request();
+    let fields = schema["required"].as_array().unwrap();
+    assert_eq!(fields.len(), 3);
+    for (field, question) in fields.iter().zip(prompt.lines().skip(1)) {
+        assert!(question.starts_with(&format!("Is {field} in the category")));
+    }
     assert_eq!(
         inv.total(r#"{"pear":false,"buses":true,"trucks":true}"#),
         Some(15)

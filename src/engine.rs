@@ -1573,23 +1573,29 @@ impl Job {
                     Mode::Task(&calls, None),
                 )
             };
-            if let Ok(reply) = reply {
-                db.record(&model, &reply.usage)?;
-                let total = inventory.total(&reply.text);
-                span.finish(total.is_some());
-                if let Some(n) = total {
-                    if stop.load(Ordering::Relaxed) {
-                        return Err("Zastaveno".into());
-                    }
-                    r["steps"] = json!([{"id":id(),"role":"review","title":"Odpověď a kontrola","instructions":self.task,"state":"done","usage":reply.usage,"model":model,"output":n.to_string(),"notes":[]}]);
-                    r["routing"]["inventorySum"] = json!(true);
-                    return Ok(n.to_string());
+            // A busy local slot or transport error must not silently switch
+            // this request to a second, unconstrained generation.
+            let reply = match reply {
+                Ok(reply) => reply,
+                Err(err) => {
+                    span.finish(false);
+                    return Err(err);
                 }
-            } else {
-                span.finish(false);
-            }
+            };
+            db.record(&model, &reply.usage)?;
+            let total = inventory.total(&reply.text);
+            span.finish(total.is_some());
             if stop.load(Ordering::Relaxed) {
                 return Err("Zastaveno".into());
+            }
+            if let Some(n) = total {
+                r["steps"] = json!([{
+                    "id":id(), "role":"review", "title":"Odpověď a kontrola",
+                    "instructions":self.task, "state":"done", "usage":reply.usage,
+                    "model":model, "output":n.to_string(), "notes":[]
+                }]);
+                r["routing"]["inventorySum"] = json!(true);
+                return Ok(n.to_string());
             }
         }
         let mut draft = if pending_review {
