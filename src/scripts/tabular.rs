@@ -67,23 +67,126 @@ fn numeric(s: &str) -> Option<f64> {
     super::math::real(s).ok()
 }
 
-fn word_match(question: &str, field: &str) -> bool {
-    let key = field.trim().replace('_', " ");
-    let key = key.trim_end_matches([' ', '€', '$', '£']).trim();
-    if key.is_empty() {
-        return false;
-    }
-    let q = format!(" {question} ");
+fn field_forms(field: &str) -> [String; 4] {
+    let name = field.trim().replace('_', " ");
+    let key = name.trim_end_matches([' ', '€', '$', '£']).trim();
     [
-        key.to_string(),
+        key.to_owned(),
         format!("{key}s"),
         format!("{key}es"),
         key.strip_suffix('y')
             .map(|stem| format!("{stem}ies"))
-            .unwrap_or_else(|| key.to_string()),
+            .unwrap_or_else(|| key.to_owned()),
     ]
-    .iter()
-    .any(|k| q.contains(&format!(" {k} ")))
+}
+
+fn word_match(question: &str, field: &str) -> bool {
+    let forms = field_forms(field);
+    let q = format!(" {question} ");
+    !forms[0].is_empty() && forms.iter().any(|k| q.contains(&format!(" {k} ")))
+}
+
+// Require the whole expression to name the supplied field. A word match
+// alone would silently discard qualifiers like "near Paris" or "last week".
+fn field_only(text: &str, field: &str) -> bool {
+    let text = text.trim();
+    let forms = field_forms(field);
+    if forms[0].is_empty() {
+        return false;
+    }
+    if forms.iter().any(|f| f == text) {
+        return true;
+    }
+    if forms[0] == "total" && matches!(text, "total cost" | "total stat" | "total stat value") {
+        return true;
+    }
+    ['€', '$', '£']
+        .into_iter()
+        .any(|unit| field.ends_with(unit) && text == format!("{} (in {unit})", forms[0]))
+}
+
+fn whole_table(text: &str) -> &str {
+    [
+        " in the dataset",
+        " in the sample",
+        " in the table",
+        " in the data",
+        " in the csv",
+        " in this csv",
+    ]
+    .into_iter()
+    .find_map(|end| text.strip_suffix(end))
+    .unwrap_or(text)
+}
+
+fn aggregate_field(text: &str, field: &str) -> bool {
+    let text = whole_table(text);
+    let text = text.strip_suffix(" found").unwrap_or(text);
+    let text = if let Some((head, entity)) = text.split_once(" of ") {
+        let entity = entity
+            .strip_prefix("the ")
+            .or_else(|| entity.strip_prefix("a "))
+            .or_else(|| entity.strip_prefix("an "))
+            .unwrap_or(entity);
+        let entity = if let Some((action, unit)) = entity.split_once(" in a single ") {
+            let Some((noun, verb)) = action.split_once(' ') else {
+                return false;
+            };
+            if !single_noun(unit)
+                || !matches!(verb, "bought" | "sold" | "ordered" | "recorded" | "shipped")
+            {
+                return false;
+            }
+            noun
+        } else {
+            entity
+        };
+        if !single_noun(entity) {
+            return false;
+        }
+        head
+    } else {
+        text
+    };
+    field_only(text, field)
+}
+
+fn single_noun(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(char::is_alphabetic)
+}
+
+// Only a subject, a connector and the measured column may precede a comparison.
+fn comparison_field(text: &str, field: &str) -> bool {
+    let Some(rest) = [
+        "how many ",
+        "kolik ",
+        "are there ",
+        "were there ",
+        "is there ",
+        "was there ",
+    ]
+    .into_iter()
+    .find_map(|start| text.strip_prefix(start)) else {
+        return false;
+    };
+    let rest = rest.strip_prefix("any ").unwrap_or(rest);
+    let rest = rest.strip_suffix(" of").unwrap_or(rest);
+    if field_only(rest, field) {
+        return true;
+    }
+    [" have ", " has ", " with ", " who paid ", " ma ", " maji "]
+        .into_iter()
+        .any(|link| {
+            let Some((subject, object)) = rest.split_once(link) else {
+                return false;
+            };
+            let object = object
+                .strip_prefix("the ")
+                .or_else(|| object.strip_prefix("a "))
+                .or_else(|| object.strip_prefix("an "))
+                .unwrap_or(object);
+            single_noun(subject) && field_only(object, field)
+        })
 }
 
 pub(super) fn answer(task: &str) -> Option<String> {
@@ -215,7 +318,13 @@ pub(super) fn answer(task: &str) -> Option<String> {
         let needle = tail.strip_suffix('\'')?;
         if needle.contains('\'')
             || needle.is_empty()
-            || !word_match(&without_accents(&before.trim().to_lowercase()), &field)
+            || !comparison_field(
+                without_accents(&before.trim().to_lowercase())
+                    .trim_end_matches(" is")
+                    .trim_end_matches(" equals")
+                    .trim_end_matches(" ="),
+                &field,
+            )
             || ![
                 "have ", "with ", "has ", "equals ", "is ", "= ", "maji ", "ma ",
             ]
@@ -242,14 +351,8 @@ pub(super) fn answer(task: &str) -> Option<String> {
         let field_name = q
             .splitn(if q.starts_with("kolik ") { 3 } else { 4 }, ' ')
             .last()?;
-        if word_match(field_name, &field)
-            && !words.clone().any(|w| {
-                matches!(
-                    w,
-                    "with" | "having" | "above" | "below" | "for" | "greater" | "less"
-                )
-            })
-        {
+        let text = whole_table(field_name);
+        if field_only(text.strip_suffix(" are there").unwrap_or(text), &field) {
             return Some(values.len().to_string());
         }
     }
@@ -276,12 +379,22 @@ pub(super) fn answer(task: &str) -> Option<String> {
         && !words.clone().any(|w| MODIFIERS.contains(&w))
     {
         if a.starts_with("most common ") || a.starts_with("nejcastejsi ") {
+            let text = a
+                .strip_prefix("most common ")
+                .or_else(|| a.strip_prefix("nejcastejsi "))?;
+            if !aggregate_field(text, &field) {
+                return None;
+            }
             let top = values.values().max()?;
             let mut winners = values.iter().filter(|(_, n)| *n == top);
             let name = winners.next()?.0;
             return winners.next().is_none().then(|| name.clone());
         }
-        let max = match a.split_whitespace().next()? {
+        let (operation, text) = a.split_once(' ')?;
+        if !aggregate_field(text, &field) {
+            return None;
+        }
+        let max = match operation {
             "maximum" | "highest" | "largest" | "nejvetsi" | "nejvyssi" | "maximalni" => true,
             "minimum" | "lowest" | "smallest" | "nejmensi" | "nejnizsi" | "minimalni" => false,
             _ => return None,
@@ -302,7 +415,9 @@ pub(super) fn answer(task: &str) -> Option<String> {
     let last = tokens.next()?;
     let (cmp, n) = if let Some((left, ord)) = q.rsplit_once(" in the ")
         && word_match(ord, &field)
-        && !left.contains(" with ")
+        && left
+            .strip_prefix("how many ")
+            .is_some_and(|s| single_noun(s.strip_suffix(" are there").unwrap_or(s)))
         && !digits
         && ord.split_whitespace().count() == 2
     {
@@ -333,13 +448,8 @@ pub(super) fn answer(task: &str) -> Option<String> {
             "=" | "equals" => "=",
             _ => return None,
         };
-        if tokens.any(|w| {
-            w.contains(|c: char| c.is_ascii_digit())
-                || matches!(
-                    w,
-                    "unique" | "distinct" | "maximum" | "minimum" | "average" | "mean" | "count"
-                )
-        }) {
+        let subject = tokens.rev().collect::<Vec<_>>().join(" ");
+        if !comparison_field(&subject, &field) {
             return None;
         }
         (op, n)
@@ -424,6 +534,15 @@ mod tests {
                 "CSV:\nHow many orders have status 'open'?\nstatus\nopen\nclosed\nopen",
                 "2",
             ),
+            (
+                "CSV:\nWhat is the highest quantity of items sold in a single order?\nquantity\n3\n9",
+                "9",
+            ),
+            (
+                "CSV:\nHow many unique cities are there in the sample?\ncity\nA\nA\nB",
+                "2",
+            ),
+            ("CSV:\nHow many rows have cost above 8?\ncost\n2\n9", "1"),
             ("CSV:\nJaká je nejvyšší cena?\ncena\n3\n2\n7", "7"),
             (
                 "CSV:\nWhat is the most common tag?\ntag\n\"a,b\"\nx\n\"a,b\"",
@@ -436,6 +555,11 @@ mod tests {
     #[test]
     fn ambiguous_tables_are_delegated() {
         for text in [
+            "CSV:\nWhat is the highest price near Paris?\nprice\n4\n7",
+            "CSV:\nWhat is the most common tag last week?\ntag\nA\nA",
+            "CSV:\nHow many unique codes this month?\ncode\na\nb",
+            "CSV:\nHow many rows across Europe have price above 3?\nprice\n4\n7",
+            "CSV:\nHow many orders near Paris have status 'open'?\nstatus\nopen",
             "CSV:\nWhat is the highest price in London?\nprice\n4\n7",
             "CSV:\nHow many unique codes in April?\ncode\na\nb",
             "CSV:\nWhat is the maximum price converted to USD?\nprice\n4\n7",

@@ -47,7 +47,7 @@ async function exercise(browser) {
   await page.fill('#scriptSearch','/from-binary');
   assert.equal(await page.locator('#scriptItems .row:visible').count(),1);
   await page.fill('#scriptSearch','');
-  await page.locator('#scriptItems button').first().click();
+  await page.locator('#scriptItems button .grow:text-is("/words")').click();
   assert.equal(await page.locator('#text').inputValue(),'/words: Příliš žluťoučký kůň');
   await page.fill('#text','Příliš žluťoučký kůň');
   await tab('prompts');
