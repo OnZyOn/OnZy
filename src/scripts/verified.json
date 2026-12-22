@@ -1,0 +1,483 @@
+{
+  "clean-codes": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "nonempty",
+      "trim",
+      "upper",
+      "unique",
+      "sort"
+    ]
+  },
+  "discount-tax": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "discounted-base",
+      "include-base",
+      "rate-rounded"
+    ]
+  },
+  "duplicate-ids": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "nonempty",
+      "trim",
+      "lower",
+      "duplicates"
+    ]
+  },
+  "error-mass-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "to-grams",
+      "errors-only",
+      "sum-qty"
+    ]
+  },
+  "error-mass-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "to-grams",
+      "errors-only",
+      "sum-qty"
+    ]
+  },
+  "error-returns-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "to-grams",
+      "errors-only",
+      "returns-only",
+      "sum-qty"
+    ]
+  },
+  "error-returns-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "to-grams",
+      "errors-only",
+      "returns-only",
+      "sum-qty"
+    ]
+  },
+  "event-count": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "json-unique",
+      "json-size"
+    ]
+  },
+  "event-export": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "json-compact",
+      "json-unique",
+      "json-lines"
+    ]
+  },
+  "invoice-tax-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "invoice-base",
+      "rate-rounded"
+    ]
+  },
+  "invoice-tax-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "invoice-base",
+      "rate-rounded"
+    ]
+  },
+  "invoice-total-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "invoice-base",
+      "include-base",
+      "rate-rounded"
+    ]
+  },
+  "invoice-total-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "invoice-base",
+      "include-base",
+      "rate-rounded"
+    ]
+  },
+  "mass-net": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "to-grams",
+      "sum-qty"
+    ]
+  },
+  "mass-net-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "to-grams",
+      "sum-qty"
+    ]
+  },
+  "mass-returns": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "to-grams",
+      "returns-only",
+      "sum-qty"
+    ]
+  },
+  "mass-returns-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "to-grams",
+      "returns-only",
+      "sum-qty"
+    ]
+  },
+  "sla-count-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "sla-late",
+      "count-teams"
+    ]
+  },
+  "sla-count-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "sla-late",
+      "count-teams"
+    ]
+  },
+  "sla-error-count-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "sla-status-late",
+      "errors-only",
+      "count-teams"
+    ]
+  },
+  "sla-error-count-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "sla-status-late",
+      "errors-only",
+      "count-teams"
+    ]
+  },
+  "sla-error-excess-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "sla-status-late",
+      "errors-only",
+      "sum-excess"
+    ]
+  },
+  "sla-error-excess-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "sla-status-late",
+      "errors-only",
+      "sum-excess"
+    ]
+  },
+  "sla-excess-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "sla-late",
+      "sum-excess"
+    ]
+  },
+  "sla-excess-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "sla-late",
+      "sum-excess"
+    ]
+  },
+  "status-counts": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "nonempty",
+      "trim",
+      "lower",
+      "line-counts"
+    ]
+  },
+  "stock-net": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "sum-qty"
+    ]
+  },
+  "stock-net-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "sum-qty"
+    ]
+  },
+  "tax-only": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "discounted-base",
+      "rate-rounded"
+    ]
+  },
+  "team-error-returns-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "to-grams",
+      "errors-only",
+      "returns-only",
+      "count-teams"
+    ]
+  },
+  "team-error-returns-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "to-grams",
+      "errors-only",
+      "returns-only",
+      "count-teams"
+    ]
+  },
+  "team-errors": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "errors-only",
+      "count-teams"
+    ]
+  },
+  "team-errors-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "errors-only",
+      "count-teams"
+    ]
+  },
+  "team-returns-jsonl": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "from-jsonl",
+      "json-compact",
+      "distinct-id",
+      "to-grams",
+      "returns-only",
+      "count-teams"
+    ]
+  },
+  "team-returns-tsv": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "distinct-id",
+      "to-grams",
+      "returns-only",
+      "count-teams"
+    ]
+  },
+  "total-discount": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "collect-rate",
+      "remaining-rate",
+      "apply-rate"
+    ]
+  },
+  "total-share": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "collect-rate",
+      "apply-rate"
+    ]
+  },
+  "tsv-export": {
+    "sources": [
+      "claude",
+      "chatgpt"
+    ],
+    "steps": [
+      "tsv-json",
+      "json-unique",
+      "json-lines"
+    ]
+  }
+}

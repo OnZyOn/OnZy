@@ -1,7 +1,9 @@
 mod inventory;
+mod numeric;
 use crate::flow::{Phase, Trace};
 use crate::routing::{Profile, Route};
 use crate::{provider::*, store::Store, *};
+pub(crate) use numeric::number_only_question;
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -637,25 +639,50 @@ pub(crate) fn integer_answer(task: &str) -> Option<i64> {
     .find_map(|prefix| expr.strip_prefix(prefix))
     .unwrap_or(expr);
     let expr = expr.strip_suffix('=').unwrap_or(expr).trim_end();
+    exact_expression::<0>(expr)
+}
+
+// User-entered integer calculations always use zero decimal places. For
+// model formulas a fixed scale also handles prices, without float rounding.
+fn exact_expression<const PLACES: u32>(expr: &str) -> Option<i64> {
+    if expr.len() > 128 {
+        return None;
+    }
     let normalized = expr.replace('−', "-").replace('×', "*").replace('÷', "/");
     let mut rest = normalized.as_str();
     let mut operands = 0;
-    let value = integer_expression(&mut rest, 0, &mut operands)?;
+    let value = scaled_expression::<PLACES>(&mut rest, 0, &mut operands)?;
     (rest.is_empty() && operands >= 2).then_some(value)
+}
+
+pub(crate) fn format_micros(fixed: i128) -> String {
+    let abs = fixed.unsigned_abs();
+    let sign = if fixed < 0 { "-" } else { "" };
+    let value = format!("{sign}{}.{:06}", abs / 1_000_000, abs % 1_000_000);
+    value.trim_end_matches('0').trim_end_matches('.').into()
+}
+
+pub(crate) fn decimal_answer(expr: &str) -> Option<String> {
+    Some(format_micros(exact_expression::<6>(expr)?.into()))
 }
 
 // Precedence climbing over the bounded input above. Never round a partial
 // division, wrap on overflow or consume the numeric prefix of an instruction.
 // checked_sum below deliberately keeps its stricter addition-only grammar.
-fn integer_expression(rest: &mut &str, min_priority: u8, operands: &mut usize) -> Option<i64> {
+fn scaled_expression<const PLACES: u32>(
+    rest: &mut &str,
+    min_priority: u8,
+    operands: &mut usize,
+) -> Option<i64> {
     *rest = rest.trim_start();
     let negative = rest.starts_with('-');
     if negative || rest.starts_with('+') {
         *rest = rest[1..].trim_start();
     }
+    let scale = 10i128.checked_pow(PLACES)?;
     let mut value = if let Some(after) = rest.strip_prefix('(') {
         *rest = after;
-        let n = integer_expression(rest, 0, operands)?;
+        let n = scaled_expression::<PLACES>(rest, 0, operands)?;
         *rest = rest.strip_prefix(')')?;
         if negative { n.checked_neg()? } else { n }
     } else {
@@ -663,7 +690,16 @@ fn integer_expression(rest: &mut &str, min_priority: u8, operands: &mut usize) -
         let (part, after) = rest.split_at(digits);
         *rest = after;
         *operands += 1;
-        let n = part.parse::<i128>().ok()?;
+        let mut n = part.parse::<i128>().ok()?.checked_mul(scale)?;
+        if PLACES > 0
+            && let Some(fraction) = rest.strip_prefix('.')
+        {
+            let places = fraction.bytes().take_while(u8::is_ascii_digit).count();
+            let (tail, after) = fraction.split_at(places);
+            let multiplier = 10i128.checked_pow(PLACES.checked_sub(places as u32)?)?;
+            n = n.checked_add(tail.parse::<i128>().ok()?.checked_mul(multiplier)?)?;
+            *rest = after;
+        }
         i64::try_from(if negative { -n } else { n }).ok()?
     };
     loop {
@@ -677,16 +713,23 @@ fn integer_expression(rest: &mut &str, min_priority: u8, operands: &mut usize) -
             break;
         }
         *rest = &rest[1..];
-        let rhs = integer_expression(rest, priority + 1, operands)?;
+        let rhs = scaled_expression::<PLACES>(rest, priority + 1, operands)?;
         value = match op {
             b'+' => value.checked_add(rhs)?,
             b'-' => value.checked_sub(rhs)?,
-            b'*' => value.checked_mul(rhs)?,
-            b'/' if value.checked_rem(rhs)? == 0 => value.checked_div(rhs)?,
+            b'*' => exact_division(i128::from(value) * i128::from(rhs), scale)?,
+            b'/' => exact_division(i128::from(value).checked_mul(scale)?, i128::from(rhs))?,
             _ => return None,
         };
     }
     Some(value)
+}
+
+fn exact_division(n: i128, d: i128) -> Option<i64> {
+    if n.checked_rem(d)? != 0 {
+        return None;
+    }
+    i64::try_from(n.checked_div(d)?).ok()
 }
 
 #[test]
@@ -877,6 +920,9 @@ impl Job {
                 &[&report],
             ));
         }
+        if self.plain_text() && !self.task.trim().contains('\n') {
+            answer = routing::place_spelling(&self.task, &answer).to_owned();
+        }
         run["result"] = json!(answer);
         if !self.whole_mac
             && matches!(self.skill.as_str(), "" | "agent")
@@ -989,6 +1035,7 @@ impl Job {
             )
         } else if self.script_input() {
             crate::scripts::parse_input(&self.task, natural, attached)
+                .filter(|call| self.plain_text() || !call.is_numeric_question(&self.task))
         } else {
             None
         };
@@ -1531,21 +1578,8 @@ impl Job {
             r["verification"] = json!("Chybí další povolený model · bez nezávislé kontroly");
         }
         let mut calls = TaskCalls::default();
-        if model["provider"] == "local"
-            && fixture.is_none()
-            && self.plain_text()
-            && !route.direct
-            && !pending_review
-            && workers.iter().all(|w| w == &model)
-            && !self.direct_translation(&model, &workers)
-        {
-            calls.local = Some(std::sync::Mutex::new(LocalSession::open(
-                s(&model["model"]),
-                stop,
-            )?));
-        }
-        // A single local model classifies the items once. Rust adds the exact
-        // quantities. Keep multi-model review, project instructions and context intact.
+        // Use one structured local call for a numeric answer. Keep multi-model
+        // review, project instructions and context intact.
         if !pending_review
             && model["provider"] == "local"
             && workers.is_empty()
@@ -1553,9 +1587,9 @@ impl Job {
             && self.script_input()
             && !project
             && list(&self.settings["_documents"]).is_empty()
-            && let Some(inventory) = inventory::Inventory::parse(&self.task)
+            && let Some(numeric) = numeric::Numeric::parse(&self.task)
         {
-            let (question, schema) = inventory.request();
+            let (question, schema) = numeric.request();
             let mut request = model.clone();
             request["jsonOutput"] = json!(true);
             request["jsonSchema"] = schema;
@@ -1583,20 +1617,41 @@ impl Job {
                 }
             };
             db.record(&model, &reply.usage)?;
-            let total = inventory.total(&reply.text);
+            let total = numeric.answer(&reply.text);
             span.finish(total.is_some());
             if stop.load(Ordering::Relaxed) {
                 return Err("Zastaveno".into());
             }
-            if let Some(n) = total {
+            if let Some((kind, n)) = total {
                 r["steps"] = json!([{
                     "id":id(), "role":"review", "title":"Odpověď a kontrola",
                     "instructions":self.task, "state":"done", "usage":reply.usage,
-                    "model":model, "output":n.to_string(), "notes":[]
+                    "model":model, "output":n, "notes":[]
                 }]);
-                r["routing"]["inventorySum"] = json!(true);
-                return Ok(n.to_string());
+                r["routing"][kind] = json!(true);
+                return Ok(n);
             }
+            // If Rust can't evaluate the proposed formula, let the same
+            // model answer normally once, without a third self-review.
+            if matches!(numeric, numeric::Numeric::Problem(_)) {
+                route.direct = true;
+                r["routing"]["direct"] = json!(true);
+                r["routing"]["numericFallback"] = json!(true);
+            }
+        }
+        // A successful single-call answer above needs no warm session.
+        if model["provider"] == "local"
+            && fixture.is_none()
+            && self.plain_text()
+            && !route.direct
+            && !pending_review
+            && workers.iter().all(|w| w == &model)
+            && !self.direct_translation(&model, &workers)
+        {
+            calls.local = Some(std::sync::Mutex::new(LocalSession::open(
+                s(&model["model"]),
+                stop,
+            )?));
         }
         let mut draft = if pending_review {
             let steps = r["steps"].as_array_mut().ok_or("Chybí kroky")?;
@@ -1809,7 +1864,7 @@ impl Job {
                 self.read_path(review_copy.as_ref()),
                 &images,
                 stop,
-                Mode::Task(
+                Mode::Review(
                     &calls,
                     (!json_only && mixed.is_none() && self.skill.is_empty() && !project)
                         .then_some(&self.preview),
@@ -2120,9 +2175,27 @@ impl Job {
                     && lookup.is_none())
                 .then(|| routing::label_choices(instructions))
                 .flatten();
+                let short_format = (mixed_brief.is_some()
+                    && matches!(phase, Phase::Work(..))
+                    && model["provider"] == "local"
+                    && lookup.is_none()
+                    && labels.is_none())
+                .then(|| routing::answer_format(instructions))
+                .flatten();
+                let focus_label = labels.is_some()
+                    && self.context.is_empty()
+                    && self.skill.is_empty()
+                    && routing::focus_label(instructions);
+                let exception = if focus_label {
+                    routing::exception_request(instructions)
+                } else {
+                    None
+                };
+                let focus_label = focus_label && !exception.as_ref().is_some_and(|p| p.code_only);
                 let short_label = labels.is_some() && level != Effort::High;
                 let quick_text = recall
                     || labels.is_some()
+                    || short_format.is_some()
                     || compact
                         && (route.profile.role == "writing"
                             || (route.profile.number_only && matches!(phase, Phase::Work(..))));
@@ -2143,16 +2216,30 @@ impl Job {
                         |cases| level != Effort::High
                             && (cases.interval_math || cases.lookup.is_some())
                     ));
-                    if cases.is_some() || short_label {
+                    if cases.is_some() || short_label || short_format.is_some() {
                         planner["orderedValues"] = json!(true);
                     }
                     if let Some((_, schema)) = &lookup {
                         planner["jsonOutput"] = json!(true);
                         planner["jsonSchema"] = schema.clone();
                     }
+                    if short_format == Some(routing::ShortFormat::CzechPlace) {
+                        planner["jsonOutput"] = json!(true);
+                        planner["jsonSchema"] = json!({"type":"object","properties":{"cesky":{"type":"string"}},"required":["cesky"]});
+                    }
+                    if short_format == Some(routing::ShortFormat::Element) {
+                        planner["jsonOutput"] = json!(true);
+                        planner["jsonSchema"] = json!({"type":"string","pattern":"^[A-Z][a-z]?$"});
+                    }
                     if let Some(pair) = labels {
                         planner["jsonOutput"] = json!(true);
-                        planner["jsonSchema"] = json!({"type":"string","enum":pair});
+                        planner["jsonSchema"] = if focus_label && exception.is_some() {
+                            json!({"type":"object","properties":{"exception_applies":{"type":"boolean"},"label":{"type":"string","enum":pair}},"required":["exception_applies","label"],"additionalProperties":false})
+                        } else if focus_label {
+                            json!({"type":"object","properties":{"focus":{"type":"string","maxLength":96},"label":{"type":"string","enum":pair}},"required":["focus","label"],"additionalProperties":false})
+                        } else {
+                            json!({"type":"string","enum":pair})
+                        };
                         planner["briefWorker"] = json!(short_label);
                     }
                     if role == "planning" && (compact || mixed_brief.is_some()) {
@@ -2168,11 +2255,31 @@ impl Job {
                         .as_ref()
                         .map_or(question, |(prompt, _)| prompt.as_str());
                 if let Some([a, b]) = labels {
-                    if let Some(hint) = routing::classification_hint(instructions) {
+                    if let Some(ref prompt) = exception {
+                        question = reliability::header(&self.settings) + &prompt.text;
+                    } else if let Some(hint) = routing::classification_hint(instructions) {
                         question.push('\n');
                         question.push_str(&hint);
+                    } else if self.context.is_empty() && self.skill.is_empty() {
+                        // Only the standalone, non-script item is relevant to
+                        // this worker. Neighbouring commands can contain other
+                        // labels and unrelated identifiers.
+                        question = reliability::header(&self.settings)
+                            + &routing::classification_request(instructions);
+                    } else {
+                        question.push_str(&format!("\nVyber jeden štítek {a} nebo {b}."));
                     }
-                    question.push_str(&format!("\nVyber jeden štítek {a} nebo {b}."));
+                }
+                if let Some(format) = short_format {
+                    if format == routing::ShortFormat::CzechPlace {
+                        question = instructions
+                            .lines()
+                            .next_back()
+                            .unwrap_or(instructions)
+                            .to_owned();
+                    }
+                    question.push('\n');
+                    question.push_str(format.hint());
                 }
                 let span = self.trace.begin(phase, model);
                 let response = if let Some(f) = fixture {
@@ -2206,8 +2313,33 @@ impl Job {
                     if let Some(table) = table {
                         reply.text = table.decode(&reply.text).ok_or("Invalid label selection")?;
                     }
+                    if short_format == Some(routing::ShortFormat::CzechPlace) {
+                        let value = serde_json::from_str::<V>(reply.text.trim())?;
+                        let city = s(&value["cesky"]).trim();
+                        if city.is_empty() || city.lines().count() != 1 {
+                            return Err("Invalid city name".into());
+                        }
+                        reply.text = routing::place_spelling(instructions, city).to_owned();
+                    }
+                    if let Some(format @ routing::ShortFormat::Element) = short_format {
+                        let value = serde_json::from_str::<String>(reply.text.trim())?;
+                        if !format.valid(&value) {
+                            return Err("Invalid element symbol".into());
+                        }
+                        reply.text = value;
+                    }
                     if let Some(pair) = labels {
-                        let label = serde_json::from_str::<String>(reply.text.trim())?;
+                        // The case excerpt is local and transient. Only the validated
+                        // code can enter a response, review or task history.
+                        let label = if focus_label {
+                            let answer = serde_json::from_str::<V>(reply.text.trim())?;
+                            if exception.is_some() && !answer["exception_applies"].is_boolean() {
+                                return Err("Missing exception check".into());
+                            }
+                            s(&answer["label"]).to_owned()
+                        } else {
+                            serde_json::from_str::<String>(reply.text.trim())?
+                        };
                         if !pair.contains(&label.as_str()) {
                             return Err("Invalid label selection".into());
                         }
@@ -2421,11 +2553,20 @@ impl Job {
             {
                 question.push_str(&crate::scripts::planner_hint(&self.task, custom));
             }
+            // With a single local model and an already split independent list,
+            // there is no allocation decision. Keep the final model review.
+            let fixed_local_plan = mixed_brief.is_some()
+                && workers.len() == 1
+                && workers[0] == *leader
+                && leader["provider"] == "local"
+                && effort(&self.settings) != Effort::High;
             let planning = if let Some(saved) =
                 reliability::finished(journal.get_mut().unwrap(), "planning")
             {
                 Some(saved)
-            } else if route.short.is_some() && route.parts.is_empty() && limit == 1 {
+            } else if fixed_local_plan
+                || (route.short.is_some() && route.parts.is_empty() && limit == 1)
+            {
                 None
             } else {
                 let v = step(
@@ -2461,6 +2602,8 @@ impl Job {
                         json!({"kind":route.profile.role,"instructions":"Vyřeš celé původní zadání včetně všech bodů.","dependsOn":[]}),
                     ],
                 }
+            } else if fixed_local_plan {
+                route.parts.clone()
             } else {
                 // For short table questions use an eligible local reader before review.
                 // Keep the normal ranking for code. Never add a model to the pool.

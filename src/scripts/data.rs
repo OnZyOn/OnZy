@@ -1,10 +1,10 @@
 use super::*;
 
 fn parse_json(s: &str) -> Result<V> {
-    Ok(serde_json::from_str(s)?)
+    Ok(strict_json::parse(s)?)
 }
 fn array(s: &str) -> Result<Vec<V>> {
-    Ok(serde_json::from_str(s)?)
+    Ok(strict_json::array(s)?)
 }
 fn obj(s: &str) -> Result<serde_json::Map<String, V>> {
     if let V::Object(o) = parse_json(s)? {
@@ -13,9 +13,14 @@ fn obj(s: &str) -> Result<serde_json::Map<String, V>> {
         Err(tr("Očekávám objekt JSON.").into())
     }
 }
+// Some exporters add a single UTF-8 signature. Never strip it from
+// subsequent records, identifiers or quoted JSON strings.
+pub(super) fn without_bom(s: &str) -> &str {
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
 fn rows(s: &str) -> Result<Vec<Vec<&str>>> {
     let mut rows = Vec::<Vec<&str>>::new();
-    for line in s.lines() {
+    for line in without_bom(s).lines() {
         let row: Vec<_> = line.split('\t').collect();
         if let Some(first) = rows.first()
             && row.len() != first.len()
@@ -56,9 +61,7 @@ fn table(s: &str) -> Result<String> {
     out.pop();
     Ok(out)
 }
-fn records(s: &str) -> Result<String> {
-    let mut rows = rows(s)?.into_iter();
-    let headers = rows.next().unwrap();
+pub(super) fn check_headers(headers: &[&str]) -> Result<()> {
     let mut seen = HashSet::new();
     if headers
         .iter()
@@ -66,6 +69,12 @@ fn records(s: &str) -> Result<String> {
     {
         return Err(tr("Neplatná hlavička tabulky.").into());
     }
+    Ok(())
+}
+fn records(s: &str) -> Result<String> {
+    let mut rows = rows(s)?.into_iter();
+    let headers = rows.next().unwrap();
+    check_headers(&headers)?;
     // Avoid expanding a long heading once per row beyond the script limit.
     let mut out = String::from("[");
     for row in rows {
@@ -139,7 +148,8 @@ pub(super) const ITEMS: &[Operation] = &[
         "{\"a\":1}\n2",
         "[{\"a\":1},2]",
         |s| Ok(V::Array(
-            s.lines()
+            without_bom(s)
+                .lines()
                 .filter(|l| !l.trim().is_empty())
                 .map(parse_json)
                 .collect::<Result<Vec<_>>>()?

@@ -42,22 +42,7 @@ fn recipe(header: &str, attached: bool) -> Option<Vec<String>> {
         }
     }
     if attached {
-        for marker in [
-            "v prilozenem souboru",
-            "v souboru",
-            "z prilohy",
-            "z prilozenych dat",
-            "v priloze",
-            "in the attached file",
-            "in this file",
-            "from the attached file",
-        ] {
-            if let Some(rest) = name.strip_prefix(marker).and_then(|v| v.strip_prefix(' ')) {
-                name = rest
-            } else if let Some(rest) = name.strip_suffix(marker).and_then(|v| v.strip_suffix(' ')) {
-                name = rest
-            }
-        }
+        name = strip_file_reference(name).unwrap_or(name);
     }
     let name = name
         .replace(", pak ", "|")

@@ -1,4 +1,4 @@
-# OnZy 0.6.11 · macOS & Windows
+# OnZy 0.6.12 · macOS & Windows
 
 [**Download · Stáhnout stabilní verzi pro Mac a Windows**](https://github.com/OnZyOn/OnZy/releases/latest) · [Telefon a ZeroTier](docs/telefon.md)
 
@@ -10,9 +10,11 @@
 
 V prohlížeči telefonu můžete pokračovat v chatu, měnit Effort i modely, používat šablony, sledovat průběh úloh a upravovat Bibli projektu. V **Nastavení → Telefon** vyberte Wi-Fi nebo ZeroTier a naskenujte jednorázový QR kód.
 
-**OnZy 0.6.11 je multiplatformní aplikace v Rustu.**
+**OnZy 0.6.12 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
+
+**Novinky v 0.6.12** · V záložce Skripty najdete 38 ověřených postupů pro úpravy dat, faktury, sklady a kontrolu časových limitů. Fungují i bez připojení. Při kombinaci s modelem zůstanou výsledky skriptů při závěrečné kontrole zachované.
 
 **Claude 5.6** · V panelu **Modely** zapněte Opus 5.6 pro rozbor a kontrolu nebo Sonnet 5.6 pro kód a psaní. Můžete zapnout oba. Hvězda označuje řídicí model. Výběr se ukládá pro každý režim Effort zvlášť. Tlačítko **Test** prověří všechny připojené služby a může čerpat jejich kvóty. Kliknutím na zelenou značku u Claude zjistíte také identifikátor modelu, pokud ho služba vrátila jednoznačně.
 
@@ -142,7 +144,115 @@ Na počítači zvolte **+ Nový skript**, pojmenujte příkaz, popište jeho ú�
 
 U kombinovaných textových úloh může řídící model dostat názvy a popisy relevantních skriptů a zadat jim samostatnou část práce nad úryvkem zprávy. Do popisů proto nevkládejte tajné údaje. Za plánování a další kroky provedené modely se tokeny spotřebují obvyklým způsobem.
 
+### Ověřené postupy od Claude a ChatGPT
+
+Novému uživateli stačí otevřít **Skripty**. Vestavěné postupy fungují bez přihlášení i offline. V chatu bez pravidel Bible můžete například připojit soubor se stavy objednávek a zadat „Spočítej výskyty stavů“. S textem přímo ve zprávě oddělte zadání od dat novým řádkem.
+
+| Příkaz | Co provede |
+| --- | --- |
+| `/clean-codes` | Ořízne a sjednotí kódy na velká písmena, odstraní prázdné řádky a duplicity a kódy seřadí podle Unicode. |
+| `/duplicate-ids` | Vypíše opakovaná ID malými písmeny podle druhého výskytu. |
+| `/status-counts` | Sečte výskyty stavů a vypíše počty a názvy oddělené tabulátorem. |
+| `/event-count` | Spočítá různé hodnoty JSONL kromě `null`. |
+| `/event-export` | Převede pole JSON na JSONL, vynechá `null` a zachová první výskyty. |
+| `/tsv-export` | Převede tabulku TSV s hlavičkou na JSONL, zachová textové hodnoty a vynechá opakované řádky. |
+| `/stock-net` a `/stock-net-tsv` | Sečtou příjmy a výdeje podle `sku`. Každý pohyb má textové `id`, textové `sku` a celé číslo `qty` se znaménkem. |
+| `/team-errors` a `/team-errors-tsv` | Spočítají události se stavem `error` podle týmu. Záznam má textové `id`, `team` a `status` s hodnotou `ok` nebo `error`. |
+| `/mass-net` a `/mass-net-tsv` | Sečtou čistou změnu hmotnosti v gramech podle `sku`. Nulový součet ponechají. |
+| `/mass-returns` a `/mass-returns-tsv` | Sečtou pouze vratky podle `sku` a vrátí jejich hmotnost jako kladný počet gramů. |
+| `/error-mass-jsonl` a `/error-mass-tsv` | Sečtou čistou hmotnost pohybů se stavem `error` v gramech podle SKU včetně nulových součtů. |
+| `/error-returns-jsonl` a `/error-returns-tsv` | Ze záznamů se stavem `error` sečtou jen vratky a uvedou je v kladných gramech podle SKU. |
+| `/team-returns-jsonl` a `/team-returns-tsv` | Spočítají události vrácení zboží podle týmu bez ohledu na stav. |
+| `/team-error-returns-jsonl` a `/team-error-returns-tsv` | Spočítají podle týmu jen vratky se stavem `error`. |
+| `/sla-count-jsonl` a `/sla-count-tsv` | Spočítají podle týmu, kolikrát doba zpracování překročila sjednaný limit. |
+| `/sla-excess-jsonl` a `/sla-excess-tsv` | Sečtou podle týmu jen čas nad limitem v milisekundách. |
+| `/sla-error-count-jsonl` a `/sla-error-count-tsv` | Spočítají podle týmu překročení limitu pouze u požadavků se stavem `error`. |
+| `/sla-error-excess-jsonl` a `/sla-error-excess-tsv` | Sečtou podle týmu čas nad limitem v milisekundách pouze u požadavků se stavem `error`. |
+| `/total-share` | Vypočítá zadané procento ze součtu částek. |
+| `/total-discount` | Od součtu odečte procentní slevu a vrátí zbývající částku. |
+| `/discount-tax` | Odečte slevu a připočte daň ze zlevněné částky. |
+| `/tax-only` | Vrátí pouze daň ze zlevněné částky. |
+| `/invoice-total-tsv` a `/invoice-total-jsonl` | Spočítají celkovou cenu faktury po slevách na jednotlivých řádcích včetně daně. |
+| `/invoice-tax-tsv` a `/invoice-tax-jsonl` | Vrátí pouze daň ze součtu zlevněných položek. |
+
+Pro SLA uveďte textové `id` a `team`, nezápornou celočíselnou dobu `duration` s jednotkou `unit` a nezáporný celočíselný limit `limit` s jednotkou `limitUnit`. Každá z jednotek může být `ms`, `s`, `min` nebo `h`. Například při době 62 s a limitu 1 min se započítá jedno překročení a 2 000 ms. Přesné splnění limitu se vynechá. Příkazy `/sla-error-…` navíc vyžadují na každém řádku pole `status` s hodnotou `ok` nebo `error`. Kontrolují i časové údaje požadavků se stavem `ok`. Stejný záznam se počítá jednou, rozdílné údaje pod stejným ID výpočet zastaví.
+
+Pro `/total-share` a `/total-discount` uveďte na prvním řádku sazbu od 0 do 100 se znakem `%`. Níže napište částky oddělené mezerou nebo novým řádkem. Sazba i částky mohou mít až dvě desetinná místa. Mezera mezi čísly vždy odděluje částky. Nepoužívejte oddělovače tisíců ani označení měny. Výsledek se nezaokrouhluje na haléře.
+
+```text
+/total-discount: 12,5 %
+200 80 -20
+```
+
+Toto zadání vrátí `227.5`. Stejné hodnoty s `/total-share` vrátí `32.5`. Aplikace rozumí i některým navazujícím příkazům bez uvedení názvu postupu.
+
+```text
+Úkoly:
+- /sum: 200 80 -20
+- Z této částky odečti 12,5 %. Vrať pouze výsledné číslo.
+```
+
+U `/discount-tax` a `/tax-only` napište na první řádek dvě sazby oddělené mezerou. První je sleva, druhá daň. Obě zadejte v rozmezí 0 až 100 % s nejvýše dvěma desetinnými místy. Níže zadejte částky před slevou a daní. Zaokrouhluje se jen konečný výsledek na setiny, přesná polovina směrem od nuly.
+
+```text
+/discount-tax: 12,5 % 21 %
+100 -0,05
+```
+
+Celková cena je `105.82`. Příkaz `/tax-only` se stejnými hodnotami vrátí `18.37`.
+
+Pro jednu fakturu použijte TSV s hlavičkou nebo JSONL s jedním objektem na řádek. Hodnoty všech pěti povinných polí jsou textové. Každá položka má vlastní `id`, částku před slevou a daní `amount`, měnu `currency` ve tvaru tří velkých písmen, procentní slevu `discount` a procentní sazbu `tax`. Slevy se mohou lišit, měna a sazba daně musí být společné. Částky i procenta mohou mít nejvýše dvě desetinná místa. Daň se počítá až ze součtu a zaokrouhluje se jen konečný výsledek na setiny, poloviny směrem od nuly.
+
+```text
+/invoice-total-jsonl:
+{"id":"A","amount":"10","currency":"CZK","discount":"10%","tax":"21%"}
+{"id":"B","amount":"5","currency":"CZK","discount":"20%","tax":"21%"}
+```
+
+Výsledek je `15.73`. Příkaz `/invoice-tax-jsonl` pro stejná data vrátí `2.73`. Opakované shodné řádky se počítají jen jednou. Rozdíl u stejného ID i v doplňkovém sloupci výpočet zastaví. Samostatné hodnoty `null` v JSONL se přeskočí.
+
+U přehledů počtu vratek se každé záporné `qty` počítá jako jedna událost bez ohledu na hmotnost. Vstup obsahuje `id`, `team`, `sku`, celé `qty` a jednotku `unit` (g, kg nebo t). Varianta s filtrem potřebuje také stav `status` na všech řádcích. Například dva různé záznamy stejného týmu s hodnotami −3 kg a −200 g dávají počet 2.
+
+U přehledů chybných pohybů přidejte k polím `id`, `sku`, `qty` a `unit` také `status` s hodnotou `ok` nebo `error`. Před výběrem chyb se ověří všechny řádky včetně jednotek (g, kg, t) a shody každého opakovaného ID. Stejná událost se započítá pouze jednou.
+
+Příkazy `/stock-net`, `/stock-net-tsv` a `/sum-qty` kontrolují jednotky pro každé SKU samostatně. Pokud u některého záznamu stejného SKU uvedete `unit`, musí ji se stejnou hodnotou obsahovat i ostatní záznamy tohoto SKU.
+
+Pro pohyby s různými jednotkami použijte `mass-net` nebo `mass-returns`. Vyžadují textová pole `id`, `sku`, celočíselné `qty` a jednotku `unit` ve tvaru `g`, `kg` nebo `t`. Kladná množství znamenají příjem, záporná vratku. Kontrola ID předchází převodu i výběru vratek. Záznamy se stejným ID a rozdílným zápisem hmotnosti jsou rozporné i při shodě počtu gramů. Opakované klíče ve vstupních objektech JSON výpočet zastaví.
+
+Například pro export se dvěma pohyby
+
+```jsonl
+{"id":"S1","sku":"K","qty":2,"unit":"kg"}
+{"id":"S2","sku":"K","qty":-300,"unit":"g"}
+```
+
+vrátí `/mass-net` výsledek `{"K":1700}` a `/mass-returns` výsledek `{"K":300}`.
+
+U skladových pohybů a incidentů použijte JSONL nebo variantu `-tsv` s hlavičkou. Přesná opakování téhož ID se započítají jednou. Rozdílné údaje u stejného ID zastaví celý výpočet, i když jde jen o změnu v doplňkovém sloupci. V JSONL se vynechávají prázdné řádky a hodnoty `null`.
+
+První tři příkazy ignorují prázdné řádky a mezery na okrajích. Oba exporty vyžadují vstup do 128 KiB. Ostatní postupy včetně všech čtyř procentních výpočtů umožňují číst přílohy do 64 MiB po částech. U číselných vstupů je povolen jeden podpis UTF-8 (BOM) na začátku souboru. Při seskupování platí limit jednoho milionu různých položek. Výsledek smí mít nejvýše 128 KiB. U JSONL a TSV je limit jednoho řádku 128 KiB. Příklad z terminálu používá výhradně místní skripty.
+
+```sh
+onzy --script-only --input stavy.txt -- "Spočítej výskyty stavů"
+```
+
+**Pro správce knihovny** je určen samostatný příkaz `onzy --learn-procedures`. Spotřebovává kvótu zapnutých služeb Claude a ChatGPT. Nejprve znovu ověří místní a vestavěné postupy. Oběma službám předá jen chybějící cvičení z pevné sady v kódu. Pokud má všechna řešení, žádný model nezavolá. Nečte zadání z historie ani osobní dokumenty. Každý návrh musí používat povolené operace a projít kontrolou na nezveřejněných příkladech. Při shodě chyb obou modelů nebo chybějícím řešení se neúplná sada neuloží.
+
+Po získání nových řešení uloží ověřenou sadu v aktuálním profilu do `learned-procedures.json` a vypíše ji na standardní výstup. Pro sdílení s dalšími uživateli zkontrolujte tento výstup v samostatném souboru, nahraďte jím `src/scripts/verified.json` a spusťte `scripts/test.sh`. Výstup nepřesměrovávejte přímo do zdrojového souboru, protože při neúspěchu by se vyprázdnil. Uživatelé získají zkontrolovanou sadu s novým sestavením. Žádné konverzace se mezi profily nesynchronizují.
+
+### Přesné vyhodnocení limitů
+
+Skript `/threshold-code` rozpozná i některé běžné formulace v češtině a angličtině. Pro celočíselný podíl vad porovnává součiny bez zaokrouhlení. Pro stav a naměřenou hodnotu rozlišuje spojky „a“ a „nebo“ a vyžaduje shodné jednotky. Při shodě s limitem není splněna podmínka „přesáhne“. Kódy musí být dvě různá slova o 2 až 32 znacích, začínat velkým písmenem A–Z a obsahovat jen velká písmena A–Z, číslice nebo podtržítko. Při dalších podmínkách nebo nejednoznačnosti se automatický skript nepoužije.
+
+```sh
+onzy --script-only -- "250 ks, z toho 8 vadných. Pokud podíl vad přesáhne 3 %, vrať STOP, jinak OK. Vrať pouze kód."
+```
+
 ### Souběžné skripty a modely
+
+OnZy rozpozná také některé obměny ověřených příkazů, například „Prosím, spočítej četnosti stavů“ nebo „Could you please clean and sort product codes?“. U přílohy můžete doplnit „v přiloženém souboru“. Samostatný skript musí pokrýt celé zadání. Pro úlohu s dalším požadavkem, například vysvětlením příčin, použijte samostatné body.
+
+Pokud mají nezávislé body předem určené skripty a k dispozici je jediný lokální model, OnZy je mimo režim High rozdělí přímo. Model řeší zbývající textové body a provádí závěrečnou kontrolu. Odpadá jedno volání pro výběr pracovníka.
 
 V chatu bez připojené složky, nástrojů, příloh a pravidel Bible můžete poslat dva až šest nezávislých bodů. Každý bod napište na vlastní řádek, například
 
@@ -275,7 +385,7 @@ Všechny standardní instalátory a sestavení aplikace zahrnují angličtinu, �
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.11.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.12.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -290,7 +400,7 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Verze 0.6.11 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.6.12 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
 ## Modely a stahování
 

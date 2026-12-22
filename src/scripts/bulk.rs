@@ -252,6 +252,7 @@ pub(super) fn reduce(mut input: impl BufRead, key: &str, stop: &AtomicBool) -> R
     }
     use sha2::Digest;
     let mut hash = sha2::Sha256::new();
+    let mut first = true;
     let mut buf = String::new();
     let (mut count, mut sum, mut min, mut max) = (0usize, 0i128, i64::MAX, i64::MIN);
     loop {
@@ -269,7 +270,10 @@ pub(super) fn reduce(mut input: impl BufRead, key: &str, stop: &AtomicBool) -> R
             "letters" => count += buf.chars().filter(|c| c.is_alphabetic()).count(),
             "sha256" => hash.update(buf.as_bytes()),
             _ => {
-                for w in buf
+                // Only a leading file signature may be removed, never an embedded one.
+                let line = if first { data::without_bom(&buf) } else { &buf };
+                first = false;
+                for w in line
                     .split(|c: char| c.is_whitespace() || c == ';')
                     .filter(|w| !w.is_empty())
                 {
@@ -336,13 +340,77 @@ pub(super) fn count_lines(mut input: impl BufRead, key: &str, stop: &AtomicBool)
     Ok((count + seen.len()).to_string())
 }
 
+// Fuse the final aggregation for large attachments. Only split at line
+// boundaries. A global set is necessary for duplicates across chunks.
+fn reduce_recipe(mut input: impl BufRead, steps: &[String], stop: &AtomicBool) -> Result<String> {
+    if let Some((head, tail)) = steps.split_first()
+        && matches!(head.as_str(), "collect-rate" | "discounted-base")
+    {
+        let pair = rates::reduce(input, head == "discounted-base", stop)?;
+        return run(tail, &pair);
+    }
+    let (last, prefix) = steps.split_last().ok_or(tr("Neznámý krok skriptu."))?;
+    if !matches!(
+        last.as_str(),
+        "sort" | "unique" | "duplicates" | "line-counts"
+    ) || !prefix.iter().all(|s| {
+        matches!(
+            s.as_str(),
+            "trim" | "nonempty" | "lower" | "upper" | "sort" | "unique"
+        )
+    }) {
+        return Err(tr("Pro tento skript je vstup příliš velký.").into());
+    }
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    let mut duplicates = Vec::new();
+    let mut chunk = String::new();
+    let mut first = true;
+    loop {
+        check(stop)?;
+        chunk.clear();
+        while chunk.len() < 16384 && input.read_line(&mut chunk)? != 0 {}
+        if chunk.is_empty() {
+            break;
+        }
+        let text = if first {
+            data::without_bom(&chunk)
+        } else {
+            &chunk
+        };
+        first = false;
+        let part = run(prefix, text)?;
+        for value in part.lines() {
+            let n = counts.entry(value.to_owned()).or_default();
+            *n += 1;
+            if last == "duplicates" && *n == 2 {
+                duplicates.push(value.to_owned())
+            }
+            if counts.len() > 1_000_000 {
+                return Err(tr("Překročen limit skriptu.").into());
+            }
+        }
+    }
+    Ok(match last.as_str() {
+        "duplicates" => duplicates.join("\n"),
+        "line-counts" => counts
+            .into_iter()
+            .map(|(key, n)| format!("{n}\t{key}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => counts.into_keys().collect::<Vec<_>>().join("\n"),
+    })
+}
+
 impl Call<'_> {
     pub(crate) fn process_input(&self, db: &Store, paths: &[V], stop: &AtomicBool) -> Result<V> {
-        if paths.is_empty() && self.input.len() <= MAX {
-            return self.direct(db);
-        }
         let custom = load(db)?;
         let steps = self.steps(&custom)?;
+        let key = steps.first().ok_or(tr("Neznámý krok skriptu."))?;
+        let reduction = teachers::resolve(db, key)
+            .and_then(|recipe| records::Reduction::for_steps(&recipe).map(|mode| (mode, recipe)));
+        if paths.is_empty() && self.input.len() <= MAX && reduction.is_none() {
+            return self.execute(db, &custom);
+        }
         let mut file;
         let mut inline = self.input.as_bytes();
         let size;
@@ -368,7 +436,19 @@ impl Call<'_> {
         }
         check(stop)?;
         let mut source = BufReader::new(reader.take(size + 1));
-        let mut record = if size <= MAX as u64 {
+        let mut record = if let Some((mode, recipe)) = reduction {
+            let out = mode.execute(&mut source, stop)?;
+            if source.get_ref().limit() != 1 {
+                return Err(tr("Neplatná hodnota.").into());
+            }
+            check(stop)?;
+            if steps.len() == 1 {
+                let len = recipe.len();
+                self.finish(db, &custom, recipe, len, &out)?
+            } else {
+                self.finish(db, &custom, steps, 1, &out)?
+            }
+        } else if size <= MAX as u64 {
             let mut input = String::new();
             source.read_to_string(&mut input)?;
             if input.len() as u64 != size {
@@ -380,7 +460,19 @@ impl Call<'_> {
             }
             .execute(db, &custom)?
         } else {
-            let (out, start) = if fused(&steps) {
+            let (out, start) = if matches!(
+                steps[0].as_str(),
+                "clean-codes"
+                    | "duplicate-ids"
+                    | "status-counts"
+                    | "discount-tax"
+                    | "tax-only"
+                    | "total-share"
+                    | "total-discount"
+            ) {
+                let recipe = teachers::resolve(db, &steps[0]).ok_or(tr("Neznámý krok skriptu."))?;
+                (reduce_recipe(&mut source, &recipe, stop)?, 1)
+            } else if fused(&steps) {
                 (count_lines(&mut source, &steps[0], stop)?, steps.len())
             } else {
                 (reduce(&mut source, &steps[0], stop)?, 1)
@@ -399,6 +491,40 @@ impl Call<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lesson_signatures_are_only_consumed_at_the_start() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let db = Store::init(temp.path().join("profile"), None)?;
+        let path = temp.path().join("export.txt");
+        let stop = AtomicBool::new(false);
+        for (command, body, expected) in [
+            ("clean-codes", "ř3\nŘ3", "Ř3"),
+            ("duplicate-ids", "J1\n\u{feff}J1\nA2\na2", "a2"),
+            ("status-counts", "OK\nok", "2\tok"),
+            ("event-export", "[\"Ž\",null,\"Ž\"]", "\"Ž\""),
+            ("bytes", "ABC", "6"),
+        ] {
+            let text = format!("\u{feff}{body}");
+            std::fs::write(&path, &text)?;
+            let task = format!("/{command}");
+            let record = parse(&task, true)
+                .unwrap()
+                .process_input(&db, &[json!(path)], &stop)?;
+            assert_eq!(record["output"], expected, "{command}");
+            assert_eq!(record["inputBytes"], text.len());
+            assert_eq!(run(&[command.into()], &text)?, expected);
+        }
+        // Exactly 16 KiB including the first BOM, so the second marker
+        // starts the next chunk and must survive as part of the value.
+        let chunk = format!("\u{feff}{}\n\u{feff}ok\n", "ok\n".repeat(5460));
+        let steps = teachers::resolve(&db, "status-counts").unwrap();
+        assert_eq!(
+            reduce_recipe(chunk.as_bytes(), &steps, &stop)?,
+            "5460\tok\n1\t\u{feff}ok"
+        );
+        Ok(())
+    }
+
     #[test]
     fn incomplete_exports_must_not_return_totals() -> Result<()> {
         let stop = AtomicBool::new(false);
@@ -499,6 +625,45 @@ mod tests {
             crate::store::context_for(&[big], &[], &V::Null, (&thread, "next"), "", false, None);
         assert!(!history.contains("PRIVATE"));
         assert!(!db.0.join("usage.jsonl").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn amounts_accept_a_single_utf8_signature_and_validate_the_last_row() -> Result<()> {
+        let stop = AtomicBool::new(false);
+        for key in ["sum", "min", "max", "mean", "range"] {
+            let input = "\u{feff}2\r\n-4 9";
+            assert_eq!(
+                reduce(input.as_bytes(), key, &stop)?,
+                run(&[key.to_owned()], "2 -4 9")?
+            );
+            for bad in ["\n\u{feff}2", "\u{feff}\u{feff}3", "3\n\u{feff}4"] {
+                assert!(reduce(bad.as_bytes(), key, &stop).is_err());
+                assert!(run(&[key.to_owned()], bad).is_err());
+            }
+        }
+        let dbdir = tempfile::tempdir()?;
+        let db = Store::init(dbdir.path().to_owned(), None)?;
+        for (key, header, expected) in [
+            ("total-share", "12.5%", "6250"),
+            ("total-discount", "12.5%", "43750"),
+            ("discount-tax", "12.5% 21%", "52937.5"),
+            ("tax-only", "12.5% 21%", "9187.5"),
+        ] {
+            let input = format!("\u{feff}{header}\r\n{}", "1.25\r\n".repeat(40000));
+            let small = format!("\u{feff}{header}\r\n50000");
+            assert_eq!(run(&[key.to_owned()], &small)?, expected);
+            let check = |input: &str, stop: &AtomicBool| {
+                Call {
+                    keys: vec![key.to_owned()],
+                    input,
+                }
+                .process_input(&db, &[], stop)
+            };
+            assert_eq!(check(&input, &stop)?["output"], expected);
+            assert!(check(&format!("{input}\u{feff}3"), &stop).is_err());
+            assert!(check(&input, &AtomicBool::new(true)).is_err());
+        }
         Ok(())
     }
 

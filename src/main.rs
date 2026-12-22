@@ -35,7 +35,7 @@ fn start() -> Result<()> {
         .is_some_and(|p| p.ends_with("onzy-cli") || p.ends_with("onzy-cli.exe"));
     if args.first().is_some_and(|x| x == "--help") {
         println!(
-            "onzy --script-only [--input FILE] -- TASK\nonzy [--compact] [--phone-check lan|zerotier] [--status] [--catalog] [--local KATEGORIE] [--input SOUBOR] [--download ID] [--all-models] [--allow HOST] [--folder CESTA] [--thread UUID] [--build-app | --retry-app UUID] [--skill agent|grilling|domainModeling|graphify|playwright|graphify+playwright] [--apply] [--multi | --parallel] [--effort Free|Medium|High|Custom] [--photo SOUBOR] [zadání]"
+            "onzy --learn-procedures (Claude + ChatGPT, uses tokens)\nonzy --script-only [--input FILE] -- TASK\nonzy [--compact] [--phone-check lan|zerotier] [--status] [--catalog] [--local KATEGORIE] [--input SOUBOR] [--download ID] [--all-models] [--allow HOST] [--folder CESTA] [--thread UUID] [--build-app | --retry-app UUID] [--skill agent|grilling|domainModeling|graphify|playwright|graphify+playwright] [--apply] [--multi | --parallel] [--effort Free|Medium|High|Custom] [--photo SOUBOR] [zadání]"
         );
         #[cfg(target_os = "macos")]
         println!(
@@ -81,6 +81,14 @@ fn start() -> Result<()> {
         return Ok(());
     }
     let db = Store::open()?;
+    if args.peek().is_some_and(|s| s == "--learn-procedures") {
+        if args.len() != 1 {
+            return Err("onzy --learn-procedures".into());
+        }
+        let pack = scripts::teachers::learn(&db, &AtomicBool::new(false))?;
+        println!("{}", serde_json::to_string_pretty(&pack)?);
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if args
         .peek()
@@ -271,9 +279,12 @@ fn start() -> Result<()> {
     }
     job.task = task.join(" ");
     if let Some(path) = file {
-        if !onzy::scripts::accepts(&job.task, false) {
+        if !onzy::scripts::file_supported(&path) || !onzy::scripts::accepts_file(&job.task, true) {
             return Err(onzy::lang::tr(onzy::scripts::TEXT_ONLY).into());
         }
+        // --input is for local scripts only. A conflicting tool or project
+        // rule must not send an attachment to a provider instead.
+        job.settings["_scriptOnly"] = json!(true);
         job.settings["_documents"] = json!([path]);
     }
     if !job.thread.is_empty() {

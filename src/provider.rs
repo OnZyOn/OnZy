@@ -718,7 +718,31 @@ pub(crate) enum Mode<'a> {
     Standard,
     Check,
     Task(&'a TaskCalls, Option<&'a AnswerPreview>),
+    Review(&'a TaskCalls, Option<&'a AnswerPreview>),
 }
+
+impl Mode<'_> {
+    // All workers sharing this local session run under its exclusive guard.
+    // Keep the model for the next worker or review, regardless of how many
+    // calls preceded this one. Drop still covers cancellation and early exits.
+    fn keep_local(self) -> bool {
+        matches!(self, Self::Task(..))
+    }
+}
+
+#[test]
+fn shared_local_workers_keep_the_model_until_review() {
+    let calls = TaskCalls::default();
+    let worker = Mode::Task(&calls, None);
+    let review = Mode::Review(&calls, None);
+    assert_eq!(
+        [worker, worker, worker, review].map(Mode::keep_local),
+        [true, true, true, false]
+    );
+    assert!(!Mode::Check.keep_local());
+    assert!(!Mode::Standard.keep_local());
+}
+
 pub(crate) fn ask_inner(
     model: &V,
     effort: Effort,
@@ -730,7 +754,7 @@ pub(crate) fn ask_inner(
 ) -> Result<Reply> {
     let checking = matches!(mode, Mode::Check);
     let (scope, preview) = match mode {
-        Mode::Task(scope, p) => (Some(scope), p),
+        Mode::Task(scope, p) | Mode::Review(scope, p) => (Some(scope), p),
         _ => (None, None),
     };
     let service = s(&model["provider"]);
@@ -738,7 +762,7 @@ pub(crate) fn ask_inner(
         && let Some(local) = scope.and_then(|scope| scope.local.as_ref())
     {
         let session = local.lock().unwrap_or_else(|e| e.into_inner());
-        return session.generate(model, effort, prompt, stop, preview, !session.warm.get());
+        return session.generate(model, effort, prompt, stop, preview, mode.keep_local());
     }
     if service == "groq" {
         if folder.is_some() || !images.is_empty() {
@@ -1094,6 +1118,10 @@ impl LocalSession {
         }
         if model["briefWorker"] == true && name.starts_with("gemma4:") {
             request["think"] = json!(false);
+            // Bound short binary responses even if structured generation stalls.
+            if model["jsonSchema"]["properties"]["label"]["enum"].is_array() {
+                request["options"]["num_predict"] = json!(192);
+            }
         }
         if model["orderedValues"] == true {
             request["options"]["temperature"] = json!(0);
@@ -1137,7 +1165,7 @@ impl LocalSession {
         // Leave any other resident model alone. The short TTL also bounds
         // residency if Ollama is unreachable or our process exits.
         if self.warm.replace(false)
-            && resident_models(false).is_ok_and(|names| names == [self.name.as_str()])
+            && resident_models(false, None).is_ok_and(|names| names == [self.name.as_str()])
         {
             let _ = crate::system::curl_command()
                 .args(["-q", "--noproxy", "*", "-fsS", "--max-time", "2", "--json"])
@@ -1295,25 +1323,47 @@ pub(crate) fn wait_for_ollama(stop: &AtomicBool, media: bool) -> Result<()> {
     wait_for_slot(stop, media, None)
 }
 
-fn resident_models(media: bool) -> Result<Vec<String>> {
-    let result = crate::system::curl_command()
-        .args([
-            "-q",
-            "--noproxy",
-            "*",
-            "-fsS",
-            "--max-time",
-            "3",
-            "http://127.0.0.1:11434/api/ps",
-        ])
-        .output()?;
-    if media && result.status.code() == Some(7) {
+fn resident_models(media: bool, stop: Option<&AtomicBool>) -> Result<Vec<String>> {
+    read_residents(media, stop, || {
+        let result = crate::system::curl_command()
+            .args([
+                "-q",
+                "--noproxy",
+                "*",
+                "-fsS",
+                "--max-time",
+                "3",
+                "http://127.0.0.1:11434/api/ps",
+            ])
+            .output()?;
+        Ok((result.status.code(), result.stdout))
+    })
+}
+
+// Ollama can briefly stop answering /api/ps while unloading. Retry only
+// the read-only status check, never generation or the cleanup in Drop.
+fn read_residents(
+    media: bool,
+    stop: Option<&AtomicBool>,
+    mut query: impl FnMut() -> Result<(Option<i32>, Vec<u8>)>,
+) -> Result<Vec<String>> {
+    let mut result = query()?;
+    if result.0 == Some(28)
+        && let Some(stop) = stop
+    {
+        if stop.load(Ordering::Relaxed) {
+            return Err("Zrušeno".into());
+        }
+        result = query()?;
+    }
+    let (code, body) = result;
+    if media && code == Some(7) {
         return Ok(Vec::new());
     }
-    if !result.status.success() {
+    if code != Some(0) {
         return Err(crate::lang::tr("Nelze ověřit stav Ollamy").into());
     }
-    let data: V = serde_json::from_slice(&result.stdout)?;
+    let data: V = serde_json::from_slice(&body)?;
     let invalid = crate::lang::tr("Chybná odpověď Ollamy");
     data["models"]
         .as_array()
@@ -1330,6 +1380,38 @@ fn resident_models(media: bool) -> Result<Vec<String>> {
 
 fn slot_available(names: &[String], own: Option<&str>) -> bool {
     names.is_empty() || matches!(names, [name] if Some(name.as_str()) == own)
+}
+
+#[test]
+fn retry_a_busy_local_status_check_without_assuming_the_slot_is_free() -> Result<()> {
+    let stop = AtomicBool::new(false);
+    let mut replies = [
+        (Some(28), Vec::new()),
+        (Some(0), br#"{"models":[{"name":"busy"}]}"#.to_vec()),
+    ]
+    .into_iter();
+    let names = read_residents(false, Some(&stop), || Ok(replies.next().unwrap()))?;
+    assert!(!slot_available(&names, Some("mine")));
+    assert!(slot_available(&names, Some("busy")));
+    for (code, cancel, cleanup, expected) in [
+        (28, false, false, 2),
+        (28, true, false, 1),
+        (28, false, true, 1),
+        (22, false, false, 1),
+        (0, false, false, 1),
+    ] {
+        let mut calls = 0;
+        stop.store(cancel, Ordering::Relaxed);
+        assert!(
+            read_residents(false, (!cleanup).then_some(&stop), || {
+                calls += 1;
+                Ok((Some(code), Vec::new()))
+            })
+            .is_err()
+        );
+        assert_eq!(calls, expected);
+    }
+    Ok(())
 }
 
 #[test]
@@ -1384,7 +1466,7 @@ fn wait_for_slot(stop: &AtomicBool, media: bool, own: Option<&str>) -> Result<()
         if stop.load(Ordering::Relaxed) {
             return Err("Zrušeno".into());
         }
-        if slot_available(&resident_models(media)?, own) {
+        if slot_available(&resident_models(media, Some(stop))?, own) {
             return Ok(());
         }
         std::thread::sleep(pause);

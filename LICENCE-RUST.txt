@@ -74,11 +74,15 @@ httpdate v1.0.4	MIT OR Apache-2.0	52,53
 iana-time-zone v0.1.65	MIT OR Apache-2.0	54,55
 icu_collections v2.4.0	Unicode-3.0	56
 icu_locale_core v2.4.0	Unicode-3.0	56
+icu_locale_fallback v2.4.0	Unicode-3.0	56
+icu_locale_fallback_data v2.4.0	Unicode-3.0	56
 icu_normalizer v2.4.0	Unicode-3.0	56
 icu_normalizer_data v2.4.0	Unicode-3.0	56
 icu_properties v2.4.0	Unicode-3.0	56
 icu_properties_data v2.4.0	Unicode-3.0	56
 icu_provider v2.4.0	Unicode-3.0	56
+icu_segmenter v2.4.0	Unicode-3.0	56
+icu_segmenter_data v2.4.0	Unicode-3.0	56
 idna v1.1.0	MIT OR Apache-2.0	5,57
 idna_adapter v1.2.2	Apache-2.0 OR MIT	5,58
 image v0.25.10	MIT OR Apache-2.0	1,41
@@ -3887,11 +3891,15 @@ DEALINGS IN THE SOFTWARE.
 ===== 56 =====
 icu_collections v2.4.0 / LICENSE
 icu_locale_core v2.4.0 / LICENSE
+icu_locale_fallback v2.4.0 / LICENSE
+icu_locale_fallback_data v2.4.0 / LICENSE
 icu_normalizer v2.4.0 / LICENSE
 icu_normalizer_data v2.4.0 / LICENSE
 icu_properties v2.4.0 / LICENSE
 icu_properties_data v2.4.0 / LICENSE
 icu_provider v2.4.0 / LICENSE
+icu_segmenter v2.4.0 / LICENSE
+icu_segmenter_data v2.4.0 / LICENSE
 litemap v0.8.3 / LICENSE
 potential_utf v0.1.6 / LICENSE
 tinystr v0.8.5 / LICENSE

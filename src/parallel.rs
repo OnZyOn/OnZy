@@ -12,7 +12,7 @@ fn bullet(line: &str) -> Option<&str> {
 
 // Only flat lists of standalone requests may be distributed without shared context.
 pub fn parts(task: &str) -> Option<Vec<V>> {
-    let lower = task.to_lowercase();
+    let lower = routing::instruction_lower(task);
     let independent = lower.contains("nezávislé") || lower.contains("independent");
     if routing::ordered(&lower)
         || (!independent

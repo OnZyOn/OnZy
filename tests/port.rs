@@ -705,3 +705,60 @@ fn script_only_never_falls_back_to_models() -> Result<()> {
     assert!(db.totals().is_empty());
     Ok(())
 }
+
+#[test]
+fn learned_file_commands_work_without_teacher_accounts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = Store::init(dir.path().join("fresh"), None)?;
+    let file = dir.path().join("warehouse.txt");
+    let path = file.to_str().unwrap();
+    let invoke = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_onzy"))
+            .env("ONZY_DATA", &db.0)
+            .env("ONZY_OFFLINE", "1")
+            .args(args)
+            .output()
+    };
+    assert!(!invoke(&["--learn-procedures"])?.status.success());
+    assert!(!db.0.join("learned-procedures.json").exists());
+    std::fs::write(&file, format!(" Z1\n{} A2\nz1\n", " a2 \n".repeat(30000)))?;
+    for (command, want) in [
+        ("Očisti a seřaď skladové kódy", "A2\nZ1"),
+        ("Find duplicate IDs ignoring case", "a2\nz1"),
+        ("Spočítej výskyty stavů", "30001\ta2\n2\tz1"),
+    ] {
+        let out = invoke(&["--input", path, "--", command])?;
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), want);
+    }
+    let data = format!("false\n{}null\nfalse\n", "{\"x\":1}\n".repeat(20000));
+    std::fs::write(&file, &data)?;
+    let out = invoke(&[
+        "--script-only",
+        "--input",
+        path,
+        "--",
+        "Count distinct non-null JSONL events",
+    ])?;
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "2");
+    std::fs::write(&file, format!("{data}invalid"))?;
+    assert!(
+        !invoke(&["--input", path, "--", "/event-count"])?
+            .status
+            .success()
+    );
+    assert!(
+        !invoke(&[
+            "--input",
+            path,
+            "--",
+            "Count statuses ignoring case and explain"
+        ])?
+        .status
+        .success()
+    );
+    assert!(db.totals().is_empty());
+    assert!(!db.0.join("usage.jsonl").exists());
+    Ok(())
+}

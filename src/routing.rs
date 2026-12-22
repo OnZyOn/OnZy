@@ -1,5 +1,20 @@
 //! Offline preflight. Only models already selected and eligible can be ranked.
 use crate::{V, engine::Job, json, list, s};
+use unicode_normalization::UnicodeNormalization;
+
+// Use only for comparison. All task slices, filenames and payloads
+// passed to a worker or script must come from the original string.
+pub(crate) fn instruction_lower(text: &str) -> String {
+    let lower = text.to_lowercase();
+    if lower.is_ascii()
+        || unicode_normalization::is_nfc_quick(lower.chars())
+            == unicode_normalization::IsNormalized::Yes
+    {
+        lower
+    } else {
+        lower.nfc().collect()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Difficulty {
@@ -320,8 +335,11 @@ pub(crate) fn clock_range(word: &str) -> Option<(u32, u32)> {
 
 // Only derive a wall-clock interval when the day boundary is explicit.
 // Never infer an overnight shift from unordered timestamps alone.
-pub(crate) fn overnight_minutes(text: &str) -> Option<u32> {
-    let text = text.to_lowercase();
+fn overnight_minutes(text: &str) -> Option<u32> {
+    if !text.contains(':') {
+        return None;
+    }
+    let text = instruction_lower(text);
     let words = text
         .split_whitespace()
         .map(|w| w.trim_matches(['.', ',', ';', '!', '?']))
@@ -343,12 +361,189 @@ pub(crate) fn overnight_minutes(text: &str) -> Option<u32> {
     Some(1440 + clock_minutes(b)? - clock_minutes(a)?)
 }
 
+// Only constrain explicit single-value requests in mixed lists. A local
+// model should not infer the output language from the coordinator's prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShortFormat {
+    CzechName,
+    CzechPlace,
+    EnglishName,
+    Element,
+}
+impl ShortFormat {
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::CzechPlace => {
+                "Vrať správný český název. Používej české názvy (například Paříž místo Paris)."
+            }
+            Self::CzechName => {
+                "Pokud dotaz neurčuje jiný jazyk, odpověz česky. Použij běžný český název včetně diakritiky. Pouze prostý text bez Markdownu."
+            }
+            Self::EnglishName => {
+                "Unless another language is explicitly requested, answer in English. Use the standard English name, plain text only, without Markdown."
+            }
+            Self::Element => {
+                "One element symbol from the periodic table, a capital letter optionally followed by one lowercase letter. No molecular formula or digits."
+            }
+        }
+    }
+    pub fn valid(self, value: &str) -> bool {
+        match self {
+            Self::Element => matches!(value.as_bytes(), [b'A'..=b'Z'] | [b'A'..=b'Z', b'a'..=b'z']),
+            Self::CzechName | Self::CzechPlace | Self::EnglishName => !value.trim().is_empty(),
+        }
+    }
+}
+pub(crate) fn answer_format(task: &str) -> Option<ShortFormat> {
+    if task.len() > 512 {
+        return None;
+    }
+    let lower = task
+        .lines()
+        .next_back()?
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .nfc()
+        .collect::<String>()
+        .to_lowercase();
+    if lower.contains("markdown") || lower.contains("tučně") || lower.contains("bold") {
+        return None;
+    }
+    let instruction = lower.rsplit(['?', '.', '!']).next()?.trim();
+    if matches!(
+        instruction,
+        "pouze značka prvku"
+            | "jen značku prvku"
+            | "pouze značku prvku"
+            | "vrať pouze značku prvku"
+            | "vrať jen značku prvku"
+            | "element symbol only"
+            | "only the element symbol"
+            | "return only the element symbol"
+            | "reply with only the element symbol"
+    ) {
+        return Some(ShortFormat::Element);
+    }
+    if ["pouze název", "jen název", "pouze jméno", "jen jméno"]
+        .iter()
+        .any(|ending| lower.ends_with(ending))
+    {
+        // Preserve explicit language overrides. Only use the localized
+        // one-field reply for an unambiguous single-city question.
+        if let Some((question, request)) = lower.split_once('?')
+            && let Some(place) = question
+                .strip_prefix("jaké je hlavní město ")
+                .or_else(|| question.strip_prefix("které město je hlavním městem "))
+            && !place.is_empty()
+            && place.chars().all(char::is_alphabetic)
+            && matches!(
+                request.trim(),
+                "vrať pouze název" | "vrať jen název" | "pouze název" | "jen název"
+            )
+        {
+            return Some(ShortFormat::CzechPlace);
+        }
+        return Some(ShortFormat::CzechName);
+    }
+    if [
+        "only the name",
+        "only the english name",
+        "name only",
+        "only the name of the language",
+    ]
+    .iter()
+    .any(|ending| lower.ends_with(ending))
+    {
+        return Some(ShortFormat::EnglishName);
+    }
+    None
+}
+
+// Only restore diacritics on complete, unambiguous Czech place answers.
+// No country-to-capital mapping and no rewriting free text, IDs or scripts.
+pub(crate) fn place_spelling<'a>(task: &str, answer: &'a str) -> &'a str {
+    use std::{collections::HashMap, sync::LazyLock};
+    use unicode_normalization::char::is_combining_mark;
+    fn base(name: &str) -> String {
+        name.to_lowercase()
+            .nfd()
+            .filter(|c| !is_combining_mark(*c))
+            .collect()
+    }
+    if answer.len() > 160 || answer_format(task) != Some(ShortFormat::CzechPlace) {
+        return answer;
+    }
+    // Generated by scripts/czech-places.py from Unicode CLDR.
+    static NAMES: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
+        include_str!("cs-places.txt")
+            .lines()
+            .map(|name| (base(name), name))
+            .collect()
+    });
+    NAMES.get(&base(answer.trim())).copied().unwrap_or(answer)
+}
+
+#[test]
+fn czech_spellings_are_scoped_to_single_city_answers() {
+    for (country, raw, expected) in [
+        ("Itálie", "Rím", "Řím"),
+        ("Itálie", "R\u{30c}i\u{301}m", "Řím"),
+        ("Dánska", "Kodan", "Kodaň"),
+        ("Rakouska", "viden", "Vídeň"),
+        ("Maďarska", "Budapest", "Budapešť"),
+        ("Německa", "Berlin", "Berlín"),
+        ("Švédska", "Stockholm", "Stockholm"),
+        ("Itálie", "Praha", "Praha"),
+    ] {
+        let q = format!("Jaké je hlavní město {country}? Vrať pouze název.");
+        assert_eq!(place_spelling(&q, raw), expected);
+        assert_eq!(place_spelling(&q, "Rim a Viden"), "Rim a Viden");
+    }
+    for q in [
+        "What is the capital of Italy? Name only.",
+        "Jaké je hlavní město Itálie anglicky? Pouze název.",
+        "Vrať pouze název.",
+        "/clean-codes: RIM",
+    ] {
+        assert_eq!(place_spelling(q, "RIM"), "RIM");
+    }
+}
+
+#[test]
+fn terse_format_is_explicit_and_never_uses_payload_content() {
+    assert_eq!(
+        answer_format("Jaké je hlavní město Švédska? Jen název."),
+        Some(ShortFormat::CzechPlace)
+    );
+    assert_ne!(
+        answer_format("Jaké je hlavní město Švédska anglicky? Jen název."),
+        Some(ShortFormat::CzechPlace)
+    );
+    for request in [
+        "Nezávislé úkoly:\nVrať pouze název.",
+        "Return only the element symbol.",
+        "Name only!",
+    ] {
+        assert!(answer_format(request).is_some());
+    }
+    for request in [
+        "Napiš název a popis.",
+        "Name only, in bold.",
+        "Tučně pouze název.",
+        "Return only the name and explain why.",
+        "Return the molecular formula.",
+    ] {
+        assert!(answer_format(request).is_none());
+    }
+}
+
 // Constrain only explicit binary label requests, never arbitrary code tasks.
 pub(crate) fn label_choices(text: &str) -> Option<[&str; 2]> {
     if text.len() > 512 {
         return None;
     }
-    let lower = text.to_lowercase();
+    let normalized = text.nfc().collect::<String>();
+    let lower = normalized.to_lowercase();
     if !["pouze kód", "jediným kódem", "code only", "only the code"]
         .iter()
         .any(|marker| lower.contains(marker))
@@ -366,22 +561,52 @@ pub(crate) fn label_choices(text: &str) -> Option<[&str; 2]> {
                 .bytes()
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
     };
-    let mut labels = tokens.iter().copied().filter(|w| is_label(w));
-    let pair = [labels.next()?, labels.next()?];
-    if pair[0] == pair[1] || labels.next().is_some() {
+    // A definition can mention the two codes before the actual choice,
+    // even in reverse order. Determine the order from the choice itself.
+    let mut choices = tokens.windows(4).filter(|w| {
+        matches!(
+            w[0].nfc().collect::<String>().to_lowercase().as_str(),
+            "vyber" | "vrať" | "kód" | "kódem" | "choose" | "return" | "reply" | "code"
+        ) && is_label(w[1])
+            && matches!(w[2], "nebo" | "or" | "jinak" | "otherwise")
+            && is_label(w[3])
+            && w[1] != w[3]
+    });
+    let choice = choices.next()?;
+    let pair = [choice[1], choice[3]];
+    if choices.next().is_some() {
         return None;
     }
-    tokens
-        .windows(4)
-        .any(|w| {
-            matches!(
-                w[0].to_lowercase().as_str(),
-                "vyber" | "vrať" | "kód" | "kódem" | "choose" | "return" | "reply" | "code"
-            ) && w[1] == pair[0]
-                && matches!(w[2], "nebo" | "or" | "jinak" | "otherwise")
-                && w[3] == pair[1]
-        })
-        .then_some(pair)
+    // An abbreviation in the case (VAT ID, PDF, SKU...) is not a third
+    // option when the final instruction is a complete binary choice. For
+    // looser syntax keep the conservative check on all uppercase tokens.
+    let closed =
+        closed_choice(&normalized, pair).is_some_and(|case| case.ends_with(['.', '?', '!']));
+    (closed
+        || tokens
+            .iter()
+            .all(|word| !is_label(word) || pair.contains(word)))
+    .then_some(pair)
+}
+
+#[test]
+fn explicit_choice_ignores_acronyms_in_the_case_but_not_other_choices() {
+    for case in [
+        "Booking is confirmed. Please correct the VAT ID on my invoice. Choose TAX or HELP. Return only the code.",
+        "Dodávka je v pořádku. Prosím o opravu DIČ v PDF. Vyber TAX nebo HELP. Vrať pouze kód.",
+    ] {
+        let nfd = case.nfd().collect::<String>();
+        assert_eq!(label_choices(&nfd), Some(["TAX", "HELP"]));
+        assert!(classification_request(&nfd).contains("Request:"));
+    }
+    for ambiguous in [
+        "Choose AA or BB. Choose TAX or HELP. Return only the code.",
+        "Choose PDF or CSV or XML. Return only the code.",
+        "Choose PDF or CSV. Return only the code unless XML is requested.",
+        "Export ID. Choose PDF or CSV. If missing return XML. Return only the code.",
+    ] {
+        assert!(label_choices(ambiguous).is_none());
+    }
 }
 
 #[test]
@@ -394,7 +619,14 @@ fn labels_require_exactly_two_explicit_alternatives() {
         label_choices("Choose P1 or P2. Code only."),
         Some(["P1", "P2"])
     );
+    assert_eq!(
+        label_choices("For parcels use A1, for payments B2. Choose B2 or A1. Code only."),
+        Some(["B2", "A1"])
+    );
     for text in [
+        "Choose AA or BB or CC. Code only.",
+        "Vyber AA nebo BB. Vyber BB nebo AA. Vrať pouze kód.",
+        "Choose XX or XX. Code only.",
         "Napiš program v Rustu. Vrať pouze kód.",
         "Napiš program, který čte CSV nebo JSON. Vrať pouze kód.",
         "Čti CSV nebo JSON.",
@@ -403,6 +635,545 @@ fn labels_require_exactly_two_explicit_alternatives() {
     ] {
         assert!(label_choices(text).is_none());
     }
+}
+
+pub(crate) fn focus_label(instructions: &str) -> bool {
+    let task = instructions
+        .lines()
+        .next_back()
+        .unwrap_or(instructions)
+        .to_lowercase();
+    (task.contains("vyber ") || task.contains("choose "))
+        && classification_hint(instructions).is_none()
+}
+
+fn closed_choice<'a>(item: &'a str, [a, b]: [&str; 2]) -> Option<&'a str> {
+    item.trim_end_matches('.')
+        .strip_suffix(&format!(" Choose {a} or {b}. Return only the code"))
+        .or_else(|| {
+            item.trim_end_matches('.')
+                .strip_suffix(&format!(" Vyber {a} nebo {b}. Vrať pouze kód"))
+        })
+}
+
+// A single explicit exception is a rule, not background information.
+// Keep the original three sentences and only remove the closed choice
+// already enforced by the local worker's schema.
+struct ExceptionRule<'a> {
+    mapping: &'a str,
+    condition: &'a str,
+    request: &'a str,
+    pair: [&'a str; 2],
+    comparison: Option<Comparison>,
+}
+
+fn exception_rule(text: &str) -> Option<ExceptionRule<'_>> {
+    let pair = label_choices(text)?;
+    let body = closed_choice(text, pair)?;
+    let (mapping, tail) = body.split_once(". ")?;
+    let (rule, request) = tail.split_once(". ")?;
+    let condition = rule
+        .strip_prefix("Exception: ")
+        .or_else(|| rule.strip_prefix("Výjimka: "))?;
+    if !(request.starts_with("Please ") || request.starts_with("Prosím "))
+        || request.contains(". ")
+        || !request.ends_with('.')
+        || !pair.iter().all(|label| contains_label(mapping, label))
+        || pair
+            .iter()
+            .filter(|label| contains_label(condition, label))
+            .count()
+            != 1
+    {
+        return None;
+    }
+    Some(ExceptionRule {
+        mapping,
+        condition,
+        request,
+        pair,
+        comparison: exception_comparison(condition, request.trim_end_matches('.'), pair),
+    })
+}
+
+// Only resolve an unambiguous single-service request. A false exception
+// does not imply the first code if another service was requested.
+fn default_for_request(rule: &ExceptionRule<'_>) -> Option<String> {
+    let subject = rule.condition.split_whitespace().next()?;
+    let request = rule.request.trim_end_matches('.');
+    let (label, other) = if let Some(mapping) = rule.mapping.strip_prefix("Use ") {
+        let (first, rest) = mapping.split_once(" for ")?;
+        let category = rest.split_once(" and ").or_else(|| rest.split_once(", "))?;
+        let (second, _) = category.1.split_once(" for ")?;
+        let singular = subject.strip_suffix('s').unwrap_or(subject);
+        let tokens: Vec<_> = request.split_whitespace().collect();
+        if category.0 != subject
+            || !matches!(tokens.as_slice(),
+            ["Please", "check" | "book" | "correct" | "process" | "order", "a" | "an", noun, "of" | "for" | "weighing", _, _]
+            if *noun == singular)
+        {
+            return None;
+        }
+        (first, second)
+    } else {
+        let (category, rest) = rule.mapping.split_once(" řeší ")?;
+        let (first, rest) = rest.split_once(", ")?;
+        let (_, second) = rest.rsplit_once(' ')?;
+        let tokens: Vec<_> = request.split_whitespace().collect();
+        if category.to_lowercase() != subject
+            || !matches!(tokens.as_slice(),
+            ["Prosím","o","kontrolu" | "potvrzení" | "prověření" | "opravu", noun, "na", _, _] |
+            ["Prosím","o","kontrolu" | "potvrzení" | "prověření" | "opravu", noun, "ve", "výši", _, _] |
+            ["Prosím","o","kontrolu" | "potvrzení" | "prověření" | "opravu", noun, _, _]
+            if *noun == subject)
+        {
+            return None;
+        }
+        (first, second)
+    };
+    (label != other
+        && rule.pair.contains(&label)
+        && rule.pair.contains(&other)
+        && contains_label(rule.condition, other))
+    .then(|| label.to_owned())
+}
+
+// Review numerical exceptions independently. Reuse the same facts, omit
+// the worker's answer and keep both allowed codes available for correction.
+pub(crate) fn numeric_exception_review(instructions: &str) -> Option<V> {
+    if instructions.len() > 512 || instructions.lines().count() != 1 {
+        return None;
+    }
+    let text = instructions.trim().nfc().collect::<String>();
+    let rule = exception_rule(&text)?;
+    let comparison = rule.comparison.as_ref()?;
+    let mut facts = json!({
+        "codes":rule.pair,
+        "default":format!("{}.",rule.mapping),
+        "request":rule.request,
+        "comparison":comparison.fact
+    });
+    // The ordinary mapping still has two valid categories. Remove only
+    // the inapplicable override, never infer a category from the amount.
+    if !comparison.excluded {
+        facts["exception"] = json!(format!("{}.", rule.condition));
+    } else if let Some(label) = default_for_request(&rule) {
+        facts["verified"] = json!(label);
+    }
+    Some(facts)
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct ExceptionPrompt {
+    pub text: String,
+    pub code_only: bool,
+}
+
+pub(crate) fn exception_request(instructions: &str) -> Option<ExceptionPrompt> {
+    let line = instructions.lines().next_back()?.trim();
+    if line.len() > 512 {
+        return None;
+    }
+    let text = line.nfc().collect::<String>();
+    let ExceptionRule {
+        mapping,
+        condition,
+        request,
+        comparison,
+        ..
+    } = exception_rule(&text)?;
+    if comparison.is_none()
+        && let Some((_, target)) = request
+            .strip_prefix("Prosím ")
+            .and_then(|v| v.split_once(" pro "))
+        && !target.contains(" pro ")
+        && target.chars().any(char::is_alphabetic)
+    {
+        // Keep the inflected target as written. A full Czech question
+        // and a direct code choice avoid a second, conflicting decision.
+        let text = if condition.contains(" pro ") {
+            // Place the two explicit "pro ..." phrases next to each other.
+            format!(
+                "Kdo řeší tento požadavek? {request}\nPravidla: {mapping}. Výjimka: {condition}.\nPříjemce: {target} Vrať pouze kód."
+            )
+        } else {
+            format!(
+                "Požadavek: {request}\nPříjemce: {target}\nPravidla: {mapping}. Výjimka: {condition}.\nKdo požadavek řeší? Vrať pouze kód."
+            )
+        };
+        return Some(ExceptionPrompt {
+            code_only: true,
+            text,
+        });
+    }
+    if let Some(check) = &comparison
+        && check.excluded
+    {
+        return Some(ExceptionPrompt {
+            text: format!(
+                "Request: {request}\nDefault: {mapping}.\n{} Use the default mapping for this request. Return only the code.",
+                check.fact
+            ),
+            code_only: true,
+        });
+    }
+    let detail = comparison
+        .map(|check| format!("{}\n", check.fact))
+        .unwrap_or_default();
+    Some(ExceptionPrompt {
+        code_only: false,
+        text: format!(
+            "Request: {request}\nDefault: {mapping}.\nException: {condition}.\n{detail}Apply the exception ONLY when the request explicitly satisfies its condition. Otherwise use the default. Return JSON."
+        ),
+    })
+}
+
+fn contains_label(sentence: &str, label: &str) -> bool {
+    sentence
+        .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+        .any(|w| w == label)
+}
+
+// Provide just the numeric fact. The model still decides whether the
+// condition concerns the requested service. Never infer units or rounding.
+struct Comparison {
+    fact: String,
+    excluded: bool,
+}
+
+fn exception_comparison(condition: &str, request: &str, labels: [&str; 2]) -> Option<Comparison> {
+    fn amount<'a>(text: &'a str, labels: [&str; 2]) -> Option<(&'a str, u64, &'a str)> {
+        let words = text.split_whitespace().collect::<Vec<_>>();
+        let mut positions = words
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !labels.contains(w) && w.chars().any(char::is_numeric));
+        let (i, value) = positions.next()?;
+        if positions.next().is_some() || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let unit = *words.get(i + 1)?;
+        if !matches!(
+            unit,
+            "Kč" | "CZK"
+                | "EUR"
+                | "USD"
+                | "kg"
+                | "g"
+                | "mm"
+                | "cm"
+                | "km"
+                | "min"
+                | "ms"
+                | "s"
+                | "h"
+        ) {
+            return None;
+        }
+        Some((
+            if i == 0 { "" } else { words[i - 1] },
+            value.parse().ok()?,
+            unit,
+        ))
+    }
+    let (op, limit, unit) = amount(condition, labels)?;
+    let (prefix, value, actual) = amount(request, labels)?;
+    if actual != unit || matches!(prefix, "-" | "−" | "+" | "–" | "minus" | "mínus") {
+        return None;
+    }
+    let (symbol, met) = match op {
+        "over" | "above" | "nad" => (">", value > limit),
+        "under" | "below" | "pod" => ("<", value < limit),
+        _ => return None,
+    };
+    // Only prune a single positive condition with an explicit destination.
+    // Negations, alternatives and other qualifiers require the full rule.
+    let words: Vec<_> = condition.split_whitespace().collect();
+    let simple = matches!(words.as_slice(),
+        [subject,"nad" | "pod",_,_,"řeší",code] |
+        [subject,"over" | "above" | "under" | "below",_,_,"go","to",code]
+        if subject.chars().all(char::is_alphabetic) && labels.contains(code));
+    Some(Comparison {
+        fact: format!("Comparison: {value} {symbol} {limit} is {met}."),
+        excluded: simple && !met,
+    })
+}
+
+#[test]
+fn exception_keeps_the_czech_recipient_including_inflections() {
+    let item = "Výdej řeší K4, sklad T1. Výjimka: objednávky spolků řeší T1. Prosím o výdej pro místní spolek. Vyber T1 nebo K4. Vrať pouze kód.";
+    let prompt = exception_request(&item.nfd().collect::<String>()).unwrap();
+    assert!(prompt.code_only);
+    assert_eq!(prompt.text.matches("místní spolek.").count(), 2);
+    assert!(prompt.text.contains("objednávky spolků"));
+    for other in ["dnes", "pro výstavu pro děti"] {
+        assert!(
+            !exception_request(&item.replace("pro místní spolek", other))
+                .unwrap()
+                .code_only
+        );
+    }
+}
+
+#[test]
+fn false_limits_remove_only_the_override_in_work_and_review() {
+    let task = "Odezvy řeší L7, smlouvy R14. Výjimka: odezvy pod 875 ms řeší R14. Prosím o prověření odezvy 875 ms. Vyber L7 nebo R14. Vrať pouze kód.";
+    for text in [
+        task.nfd().collect::<String>(),
+        task.replace("odezvy 875", "odezvy 876"),
+    ] {
+        assert!(!exception_request(&text).unwrap().text.contains("pod 875"));
+        let facts = numeric_exception_review(&text).unwrap();
+        assert!(facts.get("exception").is_none());
+        assert_eq!(facts["default"], "Odezvy řeší L7, smlouvy R14.");
+        assert_eq!(facts["verified"], "L7");
+    }
+    for text in [
+        task.replace("prověření odezvy", "prověření smlouvy"),
+        task.replace("875 ms.", "876 s."),
+    ] {
+        assert!(numeric_exception_review(&text).is_none_or(|v| v.get("verified").is_none()));
+    }
+    for text in [
+        task.replace("odezvy 875", "odezvy 874"),
+        task.replace("ms řeší", "ms nebo výpadky řeší"),
+    ] {
+        assert!(numeric_exception_review(&text).unwrap()["exception"].is_string());
+    }
+}
+
+#[test]
+fn explicit_exceptions_keep_scope_and_exact_boundaries() {
+    for (task, comparison) in [
+        (
+            "Faktury řeší T1, dodávky V3. Výjimka: faktury pod 500 Kč řeší V3. Prosím o opravu faktury na 500 Kč. Vyber V3 nebo T1. Vrať pouze kód.",
+            "500 < 500 is false",
+        ),
+        (
+            "Use T1 for payments, V3 for refunds. Exception: payments over 99 EUR go to V3. Please check a payment of 100 EUR. Choose T1 or V3. Return only the code.",
+            "100 > 99 is true",
+        ),
+    ] {
+        let parsed = exception_request(task).unwrap();
+        assert!(parsed.text.contains(comparison));
+        assert_eq!(parsed.code_only, comparison.ends_with("false"));
+        assert_eq!(
+            exception_request(&task.nfd().collect::<String>()).unwrap(),
+            parsed
+        );
+        assert!(exception_request(&format!("{task} Another rule.")).is_none());
+        assert!(exception_request(&task.replace("V3.", "Z8.")).is_none());
+        for case in [
+            "100 USD",
+            "1 100 EUR",
+            "100.25 EUR",
+            "100 EUR and 9 EUR",
+            "-100 EUR",
+            "− 100 EUR",
+        ] {
+            assert!(
+                exception_comparison("payments over 99 EUR go to V3", case, ["V3", "T1"]).is_none()
+            );
+        }
+    }
+}
+
+fn current_request(case: &str) -> Option<(&str, &str)> {
+    let (context, request) = case.rsplit_once(". ")?;
+    (request.starts_with("Please ") || request.starts_with("Prosím ")).then_some((context, request))
+}
+
+// Keep the code definitions separate from the case. Only rewrite the
+// redundant, closed choice suffix, never a user-specified exception or rule.
+fn mapped_request(item: &str) -> Option<String> {
+    let [a, b] = label_choices(item)?;
+    let task = closed_choice(item, [a, b])?;
+    let mut prefix = task;
+    while let Some((sentence, case)) = prefix.split_once(". ") {
+        if [a, b].iter().all(|label| contains_label(sentence, label)) {
+            let rule = task.strip_suffix(case)?.strip_suffix(". ")?;
+            // Keep the mapping and context intact. A resolved issue can
+            // mention a different team than the action being requested.
+            let description = match current_request(case) {
+                Some((context, request)) => format!("Context: {context}.\nRequest: {request}"),
+                None => format!("Case: {case}"),
+            };
+            return Some(format!(
+                "{description}\nMapping: {rule}\nJSON: focus = only the unresolved request. label = matching code from the mapping."
+            ));
+        }
+        prefix = case;
+    }
+    if let Some((context, request)) = current_request(task) {
+        // A label also occurring as a word in the background can anchor
+        // small models on an already resolved issue. Lead with the request
+        // in that case, keeping the full context for pronouns and rules.
+        if context
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w.eq_ignore_ascii_case(a) || w.eq_ignore_ascii_case(b))
+        {
+            return Some(format!(
+                "{request}\nJSON: focus = which team can perform this request, label = corresponding code ({a} or {b}).\nContext: {context}."
+            ));
+        }
+        // Keep the entire background (including exceptions) without
+        // repeating either the completed action or the choice sentence.
+        return Some(format!(
+            "Context: {context}.\nRequest: {request}\nJSON: focus = what needs to change and who owns it, label = team ({a}, {b})."
+        ));
+    }
+    if task.starts_with("Please ") || task.starts_with("Prosím ") {
+        return Some(format!(
+            "{item}\nCurrent request: {task}\nJSON: focus = which team can perform this request, label = corresponding code."
+        ));
+    }
+    None
+}
+
+#[test]
+fn decomposed_czech_instructions_route_like_composed_text() {
+    let nfd = |s: &str| s.nfd().collect::<String>();
+    let city = nfd("Jaké je hlavní město Itálie? Vrať pouze název.");
+    assert_eq!(answer_format(&city), Some(ShortFormat::CzechPlace));
+    assert_eq!(place_spelling(&city, "Rim"), "Řím");
+    let code = nfd("Vrať YES, jinak NO. Vrať pouze kód.");
+    assert_eq!(label_choices(&code), Some(["YES", "NO"]));
+    let task = "Tisk řeší T7, účet A9. Prosím o opravu tiskárny. Vyber A9 nebo T7. Vrať pouze kód.";
+    assert_eq!(
+        classification_request(&nfd(task)),
+        classification_request(task)
+    );
+    assert_eq!(label_choices(&nfd(task)), Some(["A9", "T7"]));
+}
+
+#[test]
+fn separate_current_request_and_retain_context_and_rules() {
+    let anchored = classification_request(
+        "Repair is complete. Please update the invoice. Choose BILLING or REPAIR. Return only the code.",
+    );
+    assert!(anchored.starts_with("Please update the invoice."));
+    assert!(anchored.contains("Context: Repair is complete."));
+    for (background, request, choices) in [
+        (
+            "Cena je správná.",
+            "Prosím o přesun dodávky na pátek.",
+            "Vyber A1 nebo B2. Vrať pouze kód.",
+        ),
+        (
+            "Priority shipments go to B2. The fee is correct.",
+            "Please reschedule it.",
+            "Choose A1 or B2. Return only the code.",
+        ),
+    ] {
+        let prompt = classification_request(&format!("{background} {request} {choices}"));
+        assert!(prompt.contains(background));
+        assert_eq!(prompt.matches(request).count(), 1);
+        assert!(prompt.contains("A1") && prompt.contains("B2"));
+    }
+}
+
+#[test]
+fn explicit_mapping_separates_resolved_context_in_both_choice_orders() {
+    let rule = "Use U4 for logins and F3 for refunds";
+    let context = "The refund arrived. My password expired.";
+    let request = "Please restore SSO access.";
+    for choice in ["U4 or F3", "F3 or U4"] {
+        let prompt = classification_request(&format!(
+            "{rule}. {context} {request} Choose {choice}. Return only the code."
+        ));
+        assert!(prompt.starts_with(&format!(
+            "Context: {context}\nRequest: {request}\nMapping: {rule}\n"
+        )));
+        assert_eq!(prompt.matches(request).count(), 1);
+    }
+    let plain = classification_request(&format!(
+        "{rule}. My login failed. Choose F3 or U4. Return only the code."
+    ));
+    assert!(plain.starts_with("Case: My login failed."));
+}
+
+#[test]
+fn label_mapping_retains_the_case_and_user_exceptions() {
+    let cz = "Školení řeší tým R7, techniku tým P9. Školení skončilo. Prosím o nový kabel.";
+    let choice = "Vyber P9 nebo R7. Vrať pouze kód.";
+    let prompt = classification_request(&format!("{cz} {choice}"));
+    assert!(prompt.starts_with("Context: Školení skončilo.\nRequest: Prosím o nový kabel."));
+    assert!(prompt.contains("Mapping: Školení řeší tým R7, techniku tým P9"));
+    let en = "Service was restored. Please correct the name on my receipt. Choose AA or BB. Return only the code.";
+    assert!(classification_request(en).contains("Request: Please correct the name on my receipt."));
+    for other in [
+        format!("{cz} {choice} Výjimkou je pátek."),
+        format!("X1R7 a P9. Hlásím chybu. {choice}"),
+        format!("Bez definic. {choice}"),
+    ] {
+        assert!(mapped_request(&other).is_none());
+        assert!(classification_request(&other).contains(&other));
+    }
+}
+
+pub(crate) fn classification_request(instructions: &str) -> String {
+    let item = instructions
+        .lines()
+        .next_back()
+        .unwrap_or(instructions)
+        .trim();
+    // Normalize the short routing instruction, never user files, record IDs or script input.
+    let normalized = item.nfc().collect::<String>();
+    let item = normalized.as_str();
+    let lower = item.to_lowercase();
+    if focus_label(instructions) {
+        if let Some(request) = mapped_request(item) {
+            return request;
+        }
+        let contrast = lower.split(|ch: char| !ch.is_alphabetic()).any(|word| {
+            matches!(
+                word,
+                "but" | "however" | "although" | "yet" | "ale" | "avšak" | "jenže" | "přestože"
+            )
+        });
+        let hint = if contrast {
+            "When two issues are contrasted, exclude the one described as correct or resolved. Use explicit rules. JSON: focus = unresolved problem in two words, label = matching code."
+        } else {
+            "Classify by the type of action, not the product. A problem with payment for a service differs from a problem with the service itself. Use any explicit rules. Return JSON: focus = requested action in two English words, label = code."
+        };
+        return format!("{item}\n{hint}");
+    }
+    let hint = if lower.contains("kód") {
+        "Vyber kód podle toho, co je třeba vyřešit. Odliš skutečný požadavek od pouhé zmínky, negace nebo toho, co už je v pořádku. Dodrž výslovná pravidla."
+    } else {
+        "Select the code for the actual issue or request. Distinguish it from incidental mentions, negated issues and anything already resolved. Follow explicit rules."
+    };
+    format!("{hint}\n{item}")
+}
+
+#[test]
+fn classification_includes_the_case_without_neighbouring_tasks() {
+    for task in [
+        "Vyber AA nebo BB. Vrať pouze kód.",
+        "Choose GO or STOP. Return only the code.",
+    ] {
+        let prompt = classification_request(&format!("Tasks:\n{task}"));
+        assert!(prompt.contains(task));
+        assert!(prompt.contains("focus"));
+        assert!(prompt.contains("requested action"));
+        assert!(!prompt.contains("Tasks:"));
+    }
+}
+
+#[test]
+fn label_contrast_requires_a_whole_word_and_keeps_explicit_rules() {
+    for case in [
+        "Telefon funguje, ale nabíječka ne. Vyber AA nebo BB. Vrať pouze kód.",
+        "A refund was issued. However, the box is lost. Choose GO or STOP. Code only.",
+    ] {
+        let request = classification_request(case);
+        assert!(request.contains("unresolved problem"));
+        assert!(request.starts_with(case));
+    }
+    assert!(
+        !classification_request("The button failed. Choose AA or BB. Code only.")
+            .contains("unresolved problem")
+    );
 }
 
 // Return the common unit and its integral multiplier. Affine scales
@@ -419,12 +1190,117 @@ fn measurement_scale(unit: &str) -> Option<(&str, i128)> {
     })
 }
 
+// Distinguish an explicit part of a total from an instruction depending
+// on an earlier result. Require adjacent counts and matching nouns.
+pub(crate) fn counted_part(words: &[&str]) -> Option<(u64, u64)> {
+    let (n, part) = match words {
+        [
+            n,
+            "kusů" | "kusy" | "ks" | "položek",
+            "z",
+            "toho",
+            part,
+            "vadné" | "vadných" | "poškozené" | "poškozených" | "chybné" | "chybných",
+            ..,
+        ] => (*n, *part),
+        [
+            n,
+            "units" | "items" | "pieces",
+            "with",
+            part,
+            "defects" | "defective" | "damaged",
+            ..,
+        ] => (*n, *part),
+        _ => return None,
+    };
+    let (n, part) = (n.parse::<u64>().ok()?, part.parse::<u64>().ok()?);
+    (n > 0 && part <= n).then_some((n, part))
+}
+
+fn part_rate_hint(tokens: &[&str]) -> Option<String> {
+    let mut groups = (0..tokens.len()).filter_map(|i| counted_part(&tokens[i..]));
+    let (total, part) = groups.next()?;
+    if groups.next().is_some() || tokens.iter().filter(|v| v.contains('%')).count() != 1 {
+        return None;
+    }
+    let i = tokens.iter().position(|v| v.ends_with('%'))?;
+    let (limit, verb) = if tokens[i] == "%" {
+        (
+            tokens.get(i.checked_sub(1)?)?.parse::<u64>().ok()?,
+            *tokens.get(i.checked_sub(2)?)?,
+        )
+    } else {
+        (
+            tokens[i].strip_suffix('%')?.parse::<u64>().ok()?,
+            *tokens.get(i.checked_sub(1)?)?,
+        )
+    };
+    if limit > 100 || !matches!(verb, "přesáhne" | "překročí" | "exceed" | "exceeds") {
+        return None;
+    }
+    let left = u128::from(part) * 100;
+    let right = u128::from(total) * u128::from(limit);
+    let relation = if left > right {
+        "je vyšší než"
+    } else if left == right {
+        "se rovná"
+    } else {
+        "je nižší než"
+    };
+    Some(format!(
+        "Podíl {part}/{total} {relation} {limit} %. Podmínka {left} > {right} je {}.",
+        if left > right {
+            "splněna"
+        } else {
+            "nesplněna"
+        }
+    ))
+}
+
+#[test]
+fn quantities_do_not_depend_on_an_earlier_instruction() {
+    assert!(!ordered("obsahuje 120 kusů, z toho 6 vadných."));
+    for task in [
+        "z toho 6 vadných vyber",
+        "dále z toho 5 kusů odečti",
+        "60 kusů, z toho 2 vadné. z toho vypočti cenu",
+        "40 kusů, z toho 1 vadný, potom cenu",
+    ] {
+        assert!(ordered(task), "{task}");
+    }
+    for (task, expected) in [
+        (
+            "240 kusů, z toho 12 vadných. Podíl přesáhne 5 %",
+            "nesplněna.",
+        ),
+        (
+            "999 items with 50 defects. If defects exceed 5%",
+            "je splněna.",
+        ),
+        (
+            "1001 pieces with 50 damaged. If damage exceeds 5 %",
+            "nesplněna.",
+        ),
+    ] {
+        assert!(classification_hint(task).unwrap().ends_with(expected));
+    }
+    for task in [
+        "100 units with 101 defects exceed 2%",
+        "1 000 units with 1 defective. defects exceed 2%",
+        "120 units with 5 defects exceed 4.5%",
+        "100 units with 5 defects exceed 1% or 3%",
+        "0 ks, z toho 0 vadných, překročí 3 %",
+    ] {
+        assert!(classification_hint(task).is_none());
+    }
+}
+
 // Supply arithmetic only. Choosing the action is still the model's job.
 pub(crate) fn classification_hint(text: &str) -> Option<String> {
     if text.len() > 512 {
         return None;
     }
-    let text = text.to_lowercase().replace('−', "-");
+    let text = instruction_lower(text).replace('−', "-");
     let tokens = text
         .split_whitespace()
         .map(|w| w.trim_end_matches(['.', ',', ';', '!', '?']))
@@ -451,6 +1327,9 @@ pub(crate) fn classification_hint(text: &str) -> Option<String> {
         .any(|p| p.iter().all(|v| v.parse::<i64>().is_ok()))
     {
         return None;
+    }
+    if let Some(hint) = part_rate_hint(&tokens) {
+        return Some(hint);
     }
     let mut ranges = tokens
         .windows(5)
@@ -485,6 +1364,28 @@ pub(crate) fn classification_hint(text: &str) -> Option<String> {
     Some(format!(
         "Porovnání {values:?} {base} s uzavřeným intervalem [{lo}, {hi}]. Počet hodnot mimo interval je {outside}."
     ))
+}
+
+#[test]
+fn decomposed_units_discounts_and_times_match_without_normalizing_data() {
+    for case in [
+        "Hmotnost 2 až 4 kg včetně. 1800 g a 3 kg.",
+        "Více než 15 minut od 23:52 do 00:07 další den",
+        "240 kusů, z toho 12 vadných. Podíl přesáhne 5 %",
+    ] {
+        let expected = classification_hint(case);
+        assert!(expected.is_some());
+        assert_eq!(
+            classification_hint(&case.nfd().collect::<String>()),
+            expected
+        );
+    }
+    let linked = "- /sum: 123 310\n- Z této částky vypočítej 7 %. Vrať pouze výsledné číslo.";
+    let decomposed = linked.nfd().collect::<String>();
+    assert!(crate::parallel::parts(&decomposed).is_none());
+    let payload = "- /sum: 12 60\n- /upper: Ž";
+    let parts = crate::parallel::parts(payload).unwrap();
+    assert_eq!(parts[1]["instructions"], "/upper: Ž");
 }
 
 #[test]
@@ -980,7 +1881,6 @@ const EDIT_NEGATIONS: &[&str] = &[
 ];
 // A request to preserve one file does not prevent editing a different file.
 pub(crate) fn restrictions(task: &str) -> Restrictions {
-    use unicode_normalization::UnicodeNormalization;
     let mut scope = Restrictions::default();
     let task = task.trim().to_lowercase();
     for negative in EDIT_NEGATIONS {
@@ -1337,6 +2237,37 @@ fn ordered_for_profile(text: &str) -> bool {
 }
 
 pub(crate) fn ordered(text: &str) -> bool {
+    // A reference to the preceding amount must prevent parallel workers
+    // receiving only half of a calculation, even with irregular spacing.
+    if text.contains("toho") || text.contains('\n') {
+        for line in text.lines() {
+            if !contains(line, &["toho", "that", "this", "té", "něj", "něho", "ní"]) {
+                continue;
+            }
+            let words: Vec<_> = line
+                .split_whitespace()
+                .map(|w| w.trim_end_matches(['.', ',', ';', '!', '?', ':']))
+                .collect();
+            for (i, pair) in words.windows(2).enumerate() {
+                if pair == ["z", "toho"] && (i < 2 || counted_part(&words[i - 2..]).is_none()) {
+                    return true;
+                }
+                if matches!(
+                    pair,
+                    [
+                        "that" | "this",
+                        "total" | "amount" | "subtotal" | "result" | "output" | "sum"
+                    ] | [
+                        "této" | "té",
+                        "částky" | "částce" | "ceny" | "ceně" | "hodnoty" | "hodnotě"
+                    ] | ["tohoto", "součtu" | "výsledku"]
+                        | ["z", "něj" | "ní" | "něho"]
+                ) {
+                    return true;
+                }
+            }
+        }
+    }
     contains(
         text,
         &[
@@ -1344,7 +2275,6 @@ pub(crate) fn ordered(text: &str) -> bool {
             "potom",
             "následně",
             "na základě",
-            "z toho",
             "pak ",
             "až po ",
             "výstup kroku",
@@ -1389,7 +2319,7 @@ pub(crate) fn ordered(text: &str) -> bool {
 
 impl Profile {
     pub fn classify(task: &str) -> Self {
-        let lower = task.trim().to_lowercase();
+        let lower = instruction_lower(task.trim());
         let text = lower.as_str();
         let words = text.split_whitespace().count();
         let lines = text.lines().filter(|l| !l.trim().is_empty()).count();

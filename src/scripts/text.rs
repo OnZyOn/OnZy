@@ -1,6 +1,44 @@
 use super::*;
 
+use icu_segmenter::GraphemeClusterSegmenter;
 use unicode_segmentation::UnicodeSegmentation;
+
+fn grapheme_count(text: &str) -> usize {
+    GraphemeClusterSegmenter::new()
+        .segment_str(text)
+        .skip(1)
+        .count()
+}
+
+// Use the same forward boundaries for counting and reversal. A linker alone
+// cannot join the next consonant (UAX #29, GB9c).
+fn reverse_graphemes(text: &str) -> Result<String> {
+    let mut reversed = vec![0; text.len()];
+    let mut start = 0;
+    for end in GraphemeClusterSegmenter::new().segment_str(text).skip(1) {
+        reversed[text.len() - end..text.len() - start]
+            .copy_from_slice(&text.as_bytes()[start..end]);
+        start = end;
+    }
+    Ok(String::from_utf8(reversed)?)
+}
+
+#[test]
+fn reverse_and_count_share_grapheme_boundaries() {
+    for clusters in [
+        vec!["a\u{94d}", "त"],
+        vec!["\u{94d}\u{308}", "क"],
+        vec!["क्त", "e\u{301}", "🇨🇿", "👩‍💻", "\r\n"],
+        vec![],
+    ] {
+        let text = clusters.concat();
+        assert_eq!(grapheme_count(&text), clusters.len());
+        assert_eq!(
+            reverse_graphemes(&text).unwrap(),
+            clusters.into_iter().rev().collect::<String>()
+        );
+    }
+}
 
 fn capital(word: &str) -> String {
     let mut chars = word.chars();
@@ -38,7 +76,7 @@ pub(super) const ITEMS: &[Operation] = &[
         "Spočítej viditelné znaky včetně emoji",
         "A🇨🇿",
         "2",
-        |s| Ok(s.graphemes(true).count().to_string())
+        |s| Ok(grapheme_count(s).to_string())
     ),
     tool!("letters", "Spočítej písmena", "Čau 12!", "3", |s| Ok(s
         .chars()
@@ -93,7 +131,7 @@ pub(super) const ITEMS: &[Operation] = &[
         "myška",
         |s| Ok(s
             .unicode_words()
-            .max_by_key(|w| w.graphemes(true).count())
+            .max_by_key(|w| grapheme_count(w))
             .unwrap_or_default()
             .into())
     ),
@@ -139,7 +177,7 @@ pub(super) const ITEMS: &[Operation] = &[
         "Obrať text po celých znacích",
         "Č🇨🇿au",
         "ua🇨🇿Č",
-        |s| Ok(s.graphemes(true).rev().collect())
+        reverse_graphemes
     ),
     tool!(
         "reverse-words",

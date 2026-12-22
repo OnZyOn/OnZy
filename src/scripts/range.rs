@@ -1,7 +1,7 @@
 //! Exact, inclusive checks for measured values. Never infer units or a missing bound.
 use super::without_accents;
 
-fn quantity(value: &str, unit: &str) -> Option<(&'static str, i128)> {
+pub(super) fn quantity(value: &str, unit: &str) -> Option<(&'static str, i128)> {
     let (dimension, scale): (_, i128) = match unit {
         "mg" => ("mass", 1),
         "g" => ("mass", 1000),
@@ -17,6 +17,7 @@ fn quantity(value: &str, unit: &str) -> Option<(&'static str, i128)> {
         "ms" => ("time", 1),
         "s" => ("time", 1000),
         "min" => ("time", 60000),
+        "h" => ("time", 3600000),
         "%" => ("percent", 1),
         _ => return None,
     };
