@@ -322,7 +322,11 @@ esac"#,
             r#"case "$1 $2" in
 "auth status") echo '{"loggedIn":true,"authMethod":"claude.ai"}';;
 "-p /usage") echo '{"result":"Current session: 11% used"}';;
-*) case "$(cat)" in
+*) while [ "$#" -gt 1 ]; do
+     if [ "$1" = "--model" ]; then echo "$2" >> "$HOME/claude-models"; break; fi
+     shift
+   done
+   case "$(cat)" in
  *"Zkontroluj testy"*) echo '{"type":"result","result":"{\"answer\":13,\"failed\":[1]}","usage":{"input_tokens":23,"output_tokens":2}}';;
  *) echo '{"type":"result","result":"13","usage":{"input_tokens":23,"output_tokens":2}}';;
  esac;;
@@ -350,8 +354,15 @@ esac"#,
     assert!(!out.status.success());
     assert!(report.contains("Copilot není přihlášený"), "{report}");
     assert!(
-        report.contains("Závěrečná kontrola · opus · Model potvrdil"),
+        report.contains("Závěrečná kontrola · Opus 5.6 · Model potvrdil"),
         "{report}"
+    );
+    assert!(report.contains("Sonnet 5.6 · OK · 13"), "{report}");
+    assert_eq!(
+        fs::read_to_string(home.path().join("claude-models"))?
+            .lines()
+            .collect::<Vec<_>>(),
+        ["haiku", "claude-sonnet-5-6", "claude-opus-5-6"]
     );
     assert_eq!(report.matches(" · OK · 13").count(), 13, "{report}");
     assert_eq!(fs::read_dir(db.0.join("runs"))?.count(), 0);

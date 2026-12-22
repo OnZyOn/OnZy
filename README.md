@@ -1,4 +1,4 @@
-# OnZy 0.6.10 · macOS & Windows
+# OnZy 0.6.11 · macOS & Windows
 
 [**Download · Stáhnout stabilní verzi pro Mac a Windows**](https://github.com/OnZyOn/OnZy/releases/latest) · [Telefon a ZeroTier](docs/telefon.md)
 
@@ -10,9 +10,11 @@
 
 V prohlížeči telefonu můžete pokračovat v chatu, měnit Effort i modely, používat šablony, sledovat průběh úloh a upravovat Bibli projektu. V **Nastavení → Telefon** vyberte Wi-Fi nebo ZeroTier a naskenujte jednorázový QR kód.
 
-**OnZy 0.6.10 je multiplatformní aplikace v Rustu.**
+**OnZy 0.6.11 je multiplatformní aplikace v Rustu.**
 
 OnZy spojuje chat, práci na projektech, vestavěný prohlížeč a lokální modely v jedné aplikaci pro macOS 26 na Apple Silicon a Windows 10/11 x64. Modely a služby si vyberete při prvním spuštění nebo později v nastavení.
+
+**Claude 5.6** · V panelu **Modely** zapněte Opus 5.6 pro rozbor a kontrolu nebo Sonnet 5.6 pro kód a psaní. Můžete zapnout oba. Hvězda označuje řídicí model. Výběr se ukládá pro každý režim Effort zvlášť. Tlačítko **Test** prověří všechny připojené služby a může čerpat jejich kvóty. Kliknutím na zelenou značku u Claude zjistíte také identifikátor modelu, pokud ho služba vrátila jednoznačně.
 
 ![Hlavní okno OnZy](docs/onzy.png)
 
@@ -273,7 +275,7 @@ Všechny standardní instalátory a sestavení aplikace zahrnují angličtinu, �
 
 ## Sestavení pro macOS
 
-Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.10.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
+Na Macu s Xcode Command Line Tools a stabilním Rustem spusťte v kořeni repozitáře `scripts/build-app.sh`. Výsledkem je `dist/OnZy-0.6.11.zip`. Navazující příkaz `scripts/build-mac-installers.sh` vytvoří ze stejného ZIPu PKG s anglickým a českým průvodcem, DMG s návodem a kontrolní součty SHA-256. [Postup testování](#vývoj) najdete níže.
 
 ## První spuštění na čistém Macu
 
@@ -288,11 +290,11 @@ Desktopové rozhraní egui, řízení úloh, příkazový řádek a modul pro m�
 
 ## Spuštění
 
-Verze 0.6.10 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
+Verze 0.6.11 na Macu sdílí profil s verzí 0.4. Při prvním spuštění bez dřívějšího importu se data importují z ~/Library/Application Support/OnZy 0.3 do samostatné složky OnZy 0.4. Připojené projekty zůstávají na původních cestách. Pro samostatný testovací profil nastavte ONZY_DATA na prázdný adresář.
 
 ## Modely a stahování
 
-Panel Modely vychází z přihlášených účtů a úplných místních instalací se spouštěcím prostředím. Seznam pro ChatGPT se skládá z modelů vrácených účty přes Codex, u Gemini se ověřují varianty Medium a u Groq připojené klíče. Claude používá názvy rodin modelů, Copilot automatickou volbu. Dostupná kvóta se může změnit i po načtení seznamu. Pro ruční obnovení otevřete Účty a limity.
+Panel Modely vychází z přihlášených účtů a úplných místních instalací se spouštěcím prostředím. Seznam pro ChatGPT se skládá z modelů vrácených účty přes Codex, u Gemini se ověřují varianty Medium a u Groq připojené klíče. Claude používá [Opus 5.6 a Sonnet 5.6](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) s přesnými identifikátory a pro Haiku ponechává verzi na Claude Code. Výběr v Effort a součty spotřeby zůstávají podle rodiny modelu. Copilot používá automatickou volbu. Dostupná kvóta se může změnit i po načtení seznamu. Pro ruční obnovení otevřete Účty a limity.
 
 U Ollamy se průběh zobrazuje po vrstvách. U Hugging Face se odhaduje z velikosti souborů na disku. Rychlost a zbývající čas se zpřesňují během přenosu. U instalačních nástrojů, které neposkytují velikost ani stav přenosu, se zobrazuje jen probíhající krok.
 

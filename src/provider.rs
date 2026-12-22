@@ -7,6 +7,23 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+// Family keys stay stable for effort preferences, quotas, live counters and routing.
+// Only the CLI boundary uses the pinned Claude Code model ID.
+pub struct ClaudeModel<'a> {
+    pub id: &'a str,
+    pub label: &'a str,
+}
+
+pub fn claude_model(family: &str) -> ClaudeModel<'_> {
+    let (id, label) = match family {
+        "opus" => ("claude-opus-5-6", "Opus 5.6"),
+        "sonnet" => ("claude-sonnet-5-6", "Sonnet 5.6"),
+        "haiku" => ("haiku", "Haiku"),
+        _ => (family, family),
+    };
+    ClaudeModel { id, label }
+}
+
 pub const SERVICES: [(&str, &str, &str); 5] = [
     ("chatgpt", "ChatGPT", "codex"),
     ("claude", "Claude", "claude"),
@@ -441,6 +458,7 @@ pub fn parse(service: &str, raw: &str) -> Result<Reply> {
 
 fn parse_stream(service: &str, raw: &str, project_tool: bool) -> Result<Reply> {
     let mut truncated = false;
+    let mut reported_model = None;
     let mut text = String::new();
     let mut deltas = String::new();
     let mut summary = None;
@@ -474,6 +492,11 @@ fn parse_stream(service: &str, raw: &str, project_tool: bool) -> Result<Reply> {
                     return Err(s(&v["result"]).to_owned().into());
                 }
                 text = s(&v["result"]).to_owned();
+                // Record only unambiguous IDs from the final provider event.
+                reported_model = v["modelUsage"]
+                    .as_object()
+                    .filter(|models| models.len() == 1)
+                    .and_then(|models| models.keys().next().cloned());
                 cached = n(&u["cache_read_input_tokens"]);
                 input += cached + n(&u["cache_creation_input_tokens"]);
             }
@@ -554,10 +577,11 @@ fn parse_stream(service: &str, raw: &str, project_tool: bool) -> Result<Reply> {
     if text.trim().is_empty() {
         return Err(crate::lang::tr("Chybí odpověď služby").into());
     }
-    Ok(Reply {
-        text,
-        usage: json!({"input":input,"cached":cached,"output":output}),
-    })
+    let mut usage = json!({"input":input,"cached":cached,"output":output});
+    if let Some(id) = reported_model {
+        usage["providerModel"] = V::String(id);
+    }
+    Ok(Reply { text, usage })
 }
 
 pub fn login(service: &str, index: usize, logout: bool, stop: &AtomicBool) -> Result<()> {
@@ -918,7 +942,7 @@ fn attempt_with(
                 "--effort",
                 effort.reasoning(),
                 "--model",
-                name,
+                claude_model(name).id,
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -1436,6 +1460,35 @@ fn copilot_usage_is_scoped_and_ignores_non_usage_events() -> Result<()> {
     );
     Ok(())
 }
+#[test]
+fn claude_pins_families_and_records_only_reported_versions() -> Result<()> {
+    for (family, id, label) in [
+        ("sonnet", "claude-sonnet-5-6", "Sonnet 5.6"),
+        ("opus", "claude-opus-5-6", "Opus 5.6"),
+    ] {
+        let model = claude_model(family);
+        assert_eq!((model.id, model.label), (id, label));
+        let event = json!({"type":"result","result":"13","modelUsage":{(id):{}}});
+        assert_eq!(
+            parse("claude", &event.to_string())?.usage["providerModel"],
+            id
+        );
+    }
+    for key in ["haiku", "claude-sonnet-5-5", "other"] {
+        assert_eq!(claude_model(key).id, key);
+    }
+    for models in [V::Null, json!({}), json!({"one":{},"two":{}})] {
+        let event = json!({"type":"result","result":"13","modelUsage":models});
+        assert!(
+            parse("claude", &event.to_string())?
+                .usage
+                .get("providerModel")
+                .is_none()
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn streamed_final_usage() -> Result<()> {
     let reply = parse(

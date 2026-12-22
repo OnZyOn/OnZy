@@ -261,10 +261,11 @@ function renderModels(){
     for(const m of rows){
       const b=el('button','row');b.style.setProperty('--accent',m.color);
       const identity=el('span','grow');identity.append(el('span','',(m.leader?'★ ':'')+m.label));
+      if(m.specialty)identity.append(el('small','specialty',m.specialty));
       if(m.held)identity.append(el('small','',(new Date(m.held*1000)).toLocaleString(document.documentElement.lang)));
       b.setAttribute('aria-pressed',String(m.selected));
       b.append(el('span','dot'+(m.active?' lit':'')),identity,
-        el('span','tokens',(m.estimate?'≈':'')+amount(monthly?m.monthly:m.tokens)),el('span','tick',m.selected?'✓':''));
+        el('span','tokens',(m.estimate?'≈':'')+amount(monthly?m.monthly:m.tokens)),m.specialty?el('span','modelSwitch'):el('span','tick',m.selected?'✓':''));
       b.onclick=()=>{
         const paid=!m.selected&&['claude','chatgpt','copilot'].includes(m.provider);
         if(paid&&!confirm(m.label+' · '+uiText('Tento model může čerpat předplatné.')))return;

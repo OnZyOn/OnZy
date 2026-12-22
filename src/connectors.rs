@@ -104,7 +104,7 @@ impl Session {
             "manual",
             "--no-chrome",
             "--model",
-            "sonnet",
+            provider::claude_model("sonnet").id,
         ]);
         Self::spawn(cmd)
     }

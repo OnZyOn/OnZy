@@ -1809,7 +1809,11 @@ fn bonus(bucket: &str, leader: &V, worker: &V) -> i32 {
 }
 
 pub(crate) fn specialty(model: &V) -> &'static str {
-    match (s(&model["provider"]), s(&model["model"])) {
+    model_specialty(s(&model["provider"]), s(&model["model"]))
+}
+
+pub fn model_specialty(provider: &str, id: &str) -> &'static str {
+    match (provider, id) {
         ("claude", "opus") => "analýza, složité souvislosti a kontrola",
         ("claude", "sonnet") => "kód, text a syntéza",
         ("claude", "haiku") => "rychlá práce s textem",

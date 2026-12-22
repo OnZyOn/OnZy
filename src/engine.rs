@@ -3262,6 +3262,8 @@ pub fn check_traced(
             entry.name
         } else if model["provider"] == "copilot" {
             "Copilot"
+        } else if model["provider"] == "claude" {
+            claude_model(s(&model["model"])).label
         } else {
             s(&model["model"])
         };
@@ -3332,7 +3334,11 @@ pub fn check_traced(
             s(&model["model"]),
             passed,
             if passed {
-                tr("Test proběhl v pořádku.").into()
+                let ok = tr("Test proběhl v pořádku.");
+                match item["usage"]["providerModel"].as_str() {
+                    Some(id) => format!("{ok} · {id}"),
+                    None => ok.into(),
+                }
             } else {
                 s(&item["reason"]).to_owned()
             },

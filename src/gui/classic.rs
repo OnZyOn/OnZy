@@ -52,13 +52,64 @@ pub(super) fn model_label<'a>(
         "gpt-6.2-astra" => "GPT-6.2 Astra",
         "gemini-4-hydrogen-medium" => "Gemini 4 Hydrogen",
         "gemini-helium-medium" => "Gemini Helium",
-        "opus" => "Opus",
-        "sonnet" => "Sonnet",
-        "haiku" => "Haiku",
+        "opus" | "sonnet" | "haiku" if !local => claude_model(id).label,
         _ if local => local_name(),
         _ => online::lookup(id).map_or(id, |m| m.name),
     }
 }
+// Keep the same click and confirmation path as the model name and star.
+fn claude_control(ui: &mut Ui, family: &str, selected: bool, reduce_motion: bool) -> Response {
+    let model = claude_model(family);
+    let role = tr(routing::model_specialty("claude", family));
+    let dark = ui.visuals().dark_mode;
+    let width = ui.available_width();
+    let text = ui.painter().layout(
+        role.into(),
+        FontId::proportional(11.5),
+        ui.visuals().weak_text_color(),
+        (width - 56.).max(1.),
+    );
+    let (row, response) =
+        ui.allocate_exact_size(vec2(width, (text.size().y + 4.).max(22.)), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), selected, model.label)
+    });
+    let t = if reduce_motion {
+        if selected { 1. } else { 0. }
+    } else {
+        ui.ctx().animate_bool(response.id.with(family), selected)
+    };
+    let track = Rect::from_center_size(row.right_center() - vec2(15., 0.), vec2(30., 17.));
+    let fill = if selected {
+        orbit::color_for(0, family, dark)
+    } else {
+        color(dark, 0xb9b9b5, 0x60605e)
+    };
+    ui.painter().rect_filled(track, 9, fill);
+    ui.painter().circle_filled(
+        track.left_center() + vec2(8.5 + 13. * t, 0.),
+        6.5,
+        Color32::WHITE,
+    );
+    if response.has_focus() || response.hovered() {
+        ui.painter().rect_stroke(
+            track.expand(1.5),
+            10,
+            Stroke::new(1_f32, ui.visuals().text_color()),
+            StrokeKind::Outside,
+        );
+    }
+    let indent = 11. + ui.spacing().item_spacing.x;
+    ui.painter().galley(
+        row.left_center() + vec2(indent, -text.size().y * 0.5),
+        text,
+        ui.visuals().weak_text_color(),
+    );
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(model.id)
+}
+
 pub(super) fn local_path(v: &V) -> Option<PathBuf> {
     url::Url::parse(s(v)).ok()?.to_file_path().ok()
 }
@@ -890,13 +941,13 @@ impl App {
                         ui.weak(tr("Žádné stažené modely"));
                     }
                     for (model, n) in &rows[i] {
+                        let service=engine::service_for(i,model);
+                        let selected=engine::selected(&self.settings,service,model);
                         ui.horizontal(|ui| {
                             let running = active.contains(*model);
-                            let service=engine::service_for(i,model);
                             let text_model=i!=3||self.panels.models.iter().any(|m|m["source"]==*model && m["engine"]=="Ollama");
                             let enabled=candidates.iter().any(|m|m["provider"]==service&&m["model"]==*model);
                             let can_toggle=text_model;
-                            let selected=engine::selected(&self.settings,service,model);
                             let review=top.as_ref().is_some_and(|m|m["provider"]==service&&m["model"]==*model);
                             let (mark, mark_response) = ui.allocate_exact_size(
                                 vec2(11., 16.),
@@ -929,7 +980,8 @@ impl App {
                                     let mut tip=if !text_model{tr("Mediální model se používá v nástroji Local.")}else if !engine::permitted(&self.settings,service){tr("Kliknutím povolíte službu a vyberete model.")}else if !selected && self.settings["effort"]=="Free" && matches!(service,"claude"|"chatgpt"|"copilot"){tr("Zapnutí může čerpat předplatné.")}else if selected&&!enabled{tr("Zapnuto, ale model nepodporuje aktuální typ úlohy. Kliknutím vypnete.")}else if review{tr("Plánování a závěrečná kontrola · kliknutím vypnete")}else if enabled{tr("Kliknutím vypnete model")}else{tr("Kliknutím zapnete model")};
                                     let pause=if i==2 {availability::paused(model)} else {None};
                                     if let Some(reason)=pause.as_deref(){tip=reason;}
-                                    let response=ui.add(Label::new(text).truncate().sense(if can_toggle{Sense::click()}else{Sense::hover()})).on_hover_text(format!("{model}\n{tip}"));
+                                    let request_id = if service == "claude" { claude_model(model).id } else { model };
+                                    let response=ui.add(Label::new(text).truncate().sense(if can_toggle{Sense::click()}else{Sense::hover()})).on_hover_text(format!("{request_id}\n{tip}"));
                                     if can_toggle&&response.on_hover_cursor(CursorIcon::PointingHand).clicked(){change=Some((service,model.to_string()));}
                                 },
                             );
@@ -950,6 +1002,9 @@ impl App {
                                 }
                             });
                         });
+                        if service == "claude" && claude_control(ui,model,selected,self.settings["reduceMotion"]==true).clicked() {
+                            change=Some((service,model.to_string()));
+                        }
                     }
                 }
             });
@@ -982,7 +1037,8 @@ impl App {
         if let Some((service, model, mode)) = self.classic.confirm_model.clone() {
             let result = Modal::new(Id::new("enable_effort_model")).show(ui.ctx(), |ui| {
                 ui.set_width(330.);
-                if modal_heading(ui, &trf("Zapnout {} v režimu {}?", &[&(model), &(mode)])) {
+                let label = model_label(&model, service == "local", || &model);
+                if modal_heading(ui, &trf("Zapnout {} v režimu {}?", &[&label, &mode])) {
                     ui.close();
                     return;
                 }
@@ -2021,4 +2077,76 @@ fn live_test_button() -> onzy::Result<()> {
 #[ignore = "Uses only installed local models and a disposable profile"]
 fn live_local_test_button() -> onzy::Result<()> {
     exercise_button(TestProfile::Local)
+}
+
+#[test]
+fn claude_switch_updates_only_current_effort() -> onzy::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut app = App::new(Store::init(dir.path().into(), None)?)?;
+    app.settings = json!({"effort":"Custom","priority":"claude","reduceMotion":true});
+    app.panels.profiles = vec![(
+        "claude",
+        0,
+        accounts::Status {
+            signed: true,
+            ..Default::default()
+        },
+    )];
+    let ctx = Context::default();
+    ctx.set_fonts(czech_fonts());
+    let frame = |app: &mut App, events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(286., 760.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.usage(ui));
+            },
+        )
+    };
+    for (family, expected) in [("sonnet", "sonnet"), ("opus", "opus"), ("opus", "sonnet")] {
+        let out = frame(&mut app, vec![]);
+        let role = tr(routing::model_specialty("claude", family));
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|s| {
+                if let Shape::Text(t) = &s.shape
+                    && t.galley.text() == role
+                {
+                    assert!(t.pos.x + t.galley.size().x + 32. < s.clip_rect.right());
+                    Some(t.pos + t.galley.size() / 2.)
+                } else {
+                    None
+                }
+            })
+            .expect("Claude switch");
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![
+                    eframe::egui::Event::PointerMoved(pos),
+                    eframe::egui::Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        let saved = app.db.load("settings.json", json!({}))?;
+        assert_eq!(
+            saved["effortModels"]["Custom"]["claude"][family],
+            expected == family
+        );
+        assert!(saved["effortModels"]["High"].is_null());
+        assert_eq!(
+            engine::reviewer(&app.runtime_settings(), false, false, &[]).unwrap()["model"],
+            expected
+        );
+    }
+    Ok(())
 }

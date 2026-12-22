@@ -286,7 +286,8 @@ impl App {
                                 ) {
                                     let mut on = chosen.contains(&m);
                                     let id = s(&m["model"]);
-                                    let label = online::lookup(id).map_or(id, |entry| entry.name);
+                                    let label =
+                                        classic::model_label(id, m["provider"] == "local", || id);
                                     if ui.checkbox(&mut on, label).changed() {
                                         chosen.retain(|v| v != &m);
                                         if on {

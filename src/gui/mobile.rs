@@ -89,7 +89,9 @@ impl App {
                     .find(|m| m["source"] == name)
                     .map_or(name, |m| s(&m["name"]))
             });
-            rows.push(json!({"provider":provider,"id":name,"label":label,"color":palette(provider,name),
+            let specialty =
+                (provider == "claude").then(|| tr(routing::model_specialty(provider, name)));
+            rows.push(json!({"provider":provider,"id":name,"label":label,"color":palette(provider,name),"specialty":specialty,
                 "leader":leader.as_ref().is_some_and(|m|m["provider"]==provider&&m["model"]==name),
                 "selected":engine::selected(cfg,provider,name),"held":cfg["_held"][provider][name],
                 "active":live.active.contains(name),"tokens":totals[0].saturating_add(pending),"estimate":pending>0,
@@ -458,6 +460,25 @@ mod tests {
         a.totals.insert("opus".into(), [1399, 23454]);
         Ok((a, d))
     }
+    #[test]
+    fn phone_claude_versions_keep_family_keys_and_effort() -> onzy::Result<()> {
+        let (mut app, _d) = fixture()?;
+        for (effort, leader) in [("Medium", "sonnet"), ("High", "opus")] {
+            app.settings["effort"] = json!(effort);
+            let rows = app.mobile_models(&app.runtime_settings());
+            for (id, label) in [("opus", "Opus 5.6"), ("sonnet", "Sonnet 5.6")] {
+                let row = rows
+                    .iter()
+                    .find(|r| r["provider"] == "claude" && r["id"] == id)
+                    .unwrap();
+                assert_eq!(row["label"], label);
+                assert_eq!(row["leader"], id == leader);
+                assert_eq!(row["selected"], id == "sonnet" || effort == "High");
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn phone_bible_points_respect_selected_visible_chat() -> onzy::Result<()> {
         let (mut a, _d) = fixture()?;
