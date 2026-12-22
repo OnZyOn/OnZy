@@ -225,7 +225,28 @@ fn check_with_tests(
         .arg(format!("HOME={}", dir.display()))
         .arg(format!("TMPDIR={}", dir.display()));
         if label == "Python" {
-            cmd.args(["/usr/bin/python3", "-I", "-B", "-c", PYTHON]);
+            // /usr/bin/python3 is an Xcode launcher. Resolve the system tool
+            // from a fixed working directory before entering the sandbox. Only
+            // the sandboxed interpreter ever sees project files or test code.
+            let found = Command::new("/usr/bin/xcrun")
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .current_dir("/")
+                .args(["--find", "python3"])
+                .output()?;
+            if !found.status.success() {
+                return Err(
+                    format!("Python · {}", String::from_utf8_lossy(&found.stderr).trim()).into(),
+                );
+            }
+            let interpreter = Path::new(std::str::from_utf8(&found.stdout)?.trim());
+            if !interpreter.is_absolute()
+                || !interpreter.ends_with("python3")
+                || !interpreter.is_file()
+            {
+                return Err("Missing Python 3".into());
+            }
+            cmd.arg(interpreter).args(["-I", "-B", "-c", PYTHON]);
         } else {
             cmd.arg(provider::find("node").ok_or("Missing Node.js")?)
                 .args([
@@ -236,14 +257,7 @@ fn check_with_tests(
         }
         let out = provider::run(&mut cmd, &dir, "", stop).map_err(|e| {
             let diagnostic = e.to_string().replace(&*dir.to_string_lossy(), "<project>");
-            let lines = diagnostic
-                .lines()
-                .filter(|line| {
-                    !(line.starts_with("python3: error: couldn't create cache file")
-                        && line.contains("/xcrun_db-"))
-                })
-                .collect::<Vec<_>>();
-            format!("{label} · {}", lines.join("\n"))
+            format!("{label} · {diagnostic}")
         })?;
         let n = out
             .lines()
